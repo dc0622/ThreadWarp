@@ -180,7 +180,8 @@ h2{font-size:17px;line-height:1.4;letter-spacing:-.025em}
 .ev-list{display:grid;gap:5px;padding:8px 0}
 .ev-row{padding:4px 7px;background:var(--rail);border-radius:8px;overflow-wrap:anywhere}
 .chip-btn{max-width:100%;text-align:left;overflow-wrap:anywhere}
-.search-hit{margin-top:5px;background:var(--honey);color:var(--amber)}
+.search-hit{display:inline-block;white-space:pre-wrap;margin-top:5px;background:var(--honey);color:var(--amber)}
+.search-hit svg{vertical-align:middle;margin-right:4px}
 .tray,.choice,#toast{position:fixed;z-index:50;box-shadow:var(--floating);border:1px solid var(--rule);overflow-wrap:anywhere}
 .tray{right:calc(var(--tools) + 8px);top:14px;max-height:calc(100dvh - 28px);overflow:auto;overscroll-behavior:contain;
   width:min(322px,calc(100% - var(--tools) - 16px));padding:16px}
@@ -208,6 +209,12 @@ select{width:100%;background:var(--rail);border:1px solid var(--rule);font-size:
 #choice-text{font-size:12px;color:var(--soft);line-height:1.5;border-bottom:1px solid var(--rule);padding:6px 8px 10px;margin-bottom:4px}
 .choice button{width:100%;justify-content:flex-start;padding:9px;gap:10px;font-size:13px}
 .choice button[data-choice=jump]{color:var(--teal);font-weight:600}
+.choice button[aria-disabled=true]{color:var(--soft);cursor:progress;background:none}
+#anchor-menu:not([hidden]) ~ #toast{visibility:hidden}
+.choice[data-compact]{width:min(306px,calc(100% - 16px));display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:2px}
+.choice[data-compact] #choice-text{grid-column:1/-1;padding:3px 5px 6px;margin:0}
+.choice[data-compact] button{font-size:12px;min-height:34px;justify-content:center;padding:6px 1px}
+.choice[data-compact] button svg{display:none}
 #toast{bottom:16px;left:calc((100% - var(--tools)) / 2);transform:translateX(-50%);width:max-content;max-width:calc(100% - var(--tools) - 24px);padding:9px 16px;font-size:12px;line-height:1.5;background:var(--ink);border:none;color:var(--flat);border-radius:14px;pointer-events:none;z-index:64}
 .match{padding:5px 15px 15px;margin-top:12px}
 .match h3{margin-top:12px;font-size:15px}
@@ -218,7 +225,51 @@ select{width:100%;background:var(--rail);border:1px solid var(--rule);font-size:
 .search-back{position:sticky;top:6px;z-index:3;box-shadow:var(--shadow);border:1px solid var(--rule)}
 .search-back span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .search-back~.turn{scroll-margin-top:48px}
-.foot{padding:9px 0 22px;text-align:center}
+.foot{padding:9px 0 22px;text-align:center;overflow-wrap:anywhere}
+#runtime-version{display:inline-block;margin-inline-start:.75em;font-variant-numeric:tabular-nums}
+#update-open{padding:4px 7px;color:var(--teal);gap:7px;flex-wrap:wrap;font-size:12px;max-width:100%}
+#update-open #runtime-version{margin:0;color:var(--soft)}
+#update-brand{display:inline-block;position:relative;font:inherit;letter-spacing:inherit;padding:0;text-align:left;border-radius:5px}
+#update-brand:hover{background:none}
+#update-brand[data-badge]::after{content:'';position:absolute;right:-6px;top:0;width:6px;height:6px;border-radius:50%;background:var(--teal)}
+#update-card{
+  position:fixed;z-index:48;bottom:12px;left:calc((100% - var(--tools)) / 2);transform:translateX(-50%);
+  width:min(342px,calc(100% - var(--tools) - 20px));max-height:calc(100dvh - 24px);
+  padding:16px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  border:1px solid var(--edge);box-shadow:var(--floating);border-radius:19px;color:var(--ink);
+  background:linear-gradient(150deg,var(--mint),var(--flat) 45%);font-size:13px;line-height:1.5;overflow-wrap:anywhere;
+}
+#update-close{position:absolute;top:8px;right:8px;width:30px;height:30px;color:var(--soft)}
+#update-close:hover{color:var(--teal)}
+#update-heading{padding-right:26px;font-size:16px;text-wrap:balance}
+#update-card[aria-busy=true] #update-heading::before{
+  content:'';display:inline-block;margin-right:7px;vertical-align:-1px;width:11px;height:11px;
+  border:2px solid var(--edge);border-top-color:var(--teal);border-radius:50%;animation:spin .84s linear infinite
+}
+.update-versions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px;margin:6px 0;color:var(--soft);font-variant-numeric:tabular-nums}
+#update-new{color:var(--teal);font-weight:600}
+#update-new::before{content:'→';margin-right:9px;color:var(--soft)}
+#update-info{color:var(--sub);font-size:12px}
+#update-card[data-state=error] #update-info{color:var(--danger-ink)}
+#update-actions,#update-settings{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin-top:12px}
+#update-actions button{min-height:32px}
+#update-later{padding-inline:13px;border-radius:99px}
+#update-skip{color:var(--soft)}
+#update-settings{border-top:1px solid var(--rule);padding-top:9px;justify-content:space-between;color:var(--sub);font-size:12px}
+#update-card[data-prompt][data-state=available] #update-settings{display:none}
+#update-settings label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;min-height:26px}
+#update-auto{margin:0;width:15px;height:15px;accent-color:var(--teal);cursor:pointer}
+#update-policy{flex-basis:100%;font-size:11.5px;color:var(--soft)}
+#update-card [aria-disabled=true]{cursor:progress;opacity:.68}
+@media (max-width:340px),(max-height:350px) {
+  #update-card{padding:12px;bottom:7px;max-height:calc(100dvh - 14px)}
+  #update-heading{font-size:15px}
+  #update-close{top:4px;right:4px}
+  #update-actions,#update-settings{gap:3px 7px;margin-top:8px}
+  #update-install,#update-later{font-size:12px;padding:5px 9px;min-height:29px}
+  #update-settings{padding-top:5px}
+  #update-policy{font-size:11px}
+}
 .empty{display:flex;flex-direction:column;gap:12px;align-items:center;padding:32px 10px;text-align:center;color:var(--soft)}
 .meta-tag{display:inline-block;padding:4px 7px}
 /* Decision & Evolution Cards */

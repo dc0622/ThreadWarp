@@ -38,7 +38,7 @@ for(const [,id] of read('index.html').matchAll(/\bid="([^"]+)"/g)){
 const element=id=>{assert(nodes.has(id),id);return nodes.get(id);};
 const document={hidden:false,getElementById:element,querySelectorAll(){return [];}};
 const cid=randomUUID();
-const calls=[];
+const calls=[],startupEvidence=[];
 let hold;
 async function until(test,label,limit=1750){
   const end=Date.now()+limit;
@@ -69,7 +69,7 @@ async function check(root,firstOpen=false){
   // Test the production native response shape through the real service.
   // Only the synthetic selection socket above is used for model reads.
   const address=navigationAddress(root,cid,'00000000');
-  let listening=false,modelReplies=0,pauseRead;
+  let listening=firstOpen==='late-selector'||firstOpen==='late-listener',modelReplies=0,pauseRead;
   const desktop={status:id=>({available:listening && existsSync(address.dir),connected:id===cid && listening && modelReplies>0}),
     async renew(){assert(existsSync(address.dir));}};
   const nativeService=createRecapService({appDataDir:root,native:true,desktop,allowModel:false});
@@ -79,7 +79,7 @@ async function check(root,firstOpen=false){
     assert.equal(params.conversationId,cid);
     calls.push(params.action);
     assert(['current','cached'].includes(params.action));
-    const result=(firstOpen==='reopen' && params.action==='current')?
+    const result=(typeof firstOpen==='string' && params.action==='current')?
       await nativeService.handleAssist(params):await service.handle(parsed,params);
     if(params.action==='current' && pauseRead){
       const held=pauseRead;
@@ -126,19 +126,92 @@ async function check(root,firstOpen=false){
     await until(()=>!smart.livePending && (model?modelShown(model):local()),label||'unavailable');
   }
 
+  // Record every transition, including brief errors that a final-state check would miss.
+  const labels=[],observed=['model-label','live-model','models-status'];
+  if(typeof firstOpen==='string' && firstOpen!=='reopen') {
+    for(const id of observed) {
+      const node=element(id);
+      let text=node.textContent;
+      Object.defineProperty(node,'textContent',{configurable:true,
+        get(){return text;},set(value){text=value;labels.push(value);}});
+    }
+  }
   ui.render();
   assert.equal(element('search-input').getAttribute('aria-describedby'),'search-guide search-usage');
   assert.match(element('search-usage').textContent,/搜索词.*整段会话.*问答.*进度.*账号额度/);
-  const start=calls.length;
+  const start=calls.length,opened=Date.now();
   ui.afterRecap();
   assert.deepEqual(calls.slice(start),['current']);
-  if(firstOpen==='reopen') {
+  if(typeof firstOpen==='string') {
     const checking=()=>{
       assert.doesNotMatch(element('model-label').textContent,/手选|仅参考|最近回复/);
       assert.match(element('model-label').textContent,/正在识别/);
       assert(!smart.liveChecked && !smart.live && local());
       assert(element('quick-row').hidden);
     };
+    if(firstOpen!=='reopen'){
+      if(firstOpen==='late-selector'){
+        // Each native read of an empty selector does its own second socket check.
+        for(let i=0;i<6;i++)await select('');
+      }
+      if(firstOpen==='late-listener'){
+        // The desktop is available but the pane has not yet armed its
+        // receiver. Allow both real socket timeouts to expire before listening.
+        await until(()=>calls.length===start+2,'recheck the newly attached pane',4500);
+        assert.equal(modelReplies,0);
+        assert(smart.livePending && !smart.liveChecked && local());
+        assert.match(element('model-label').textContent,/连接主窗口.*可指定模型/);
+        assert(!element('model-label').disabled);
+        await select(high.label);await select(high.label);
+        await until(()=>!smart.livePending && modelShown(high),'late native receiver');
+        assert.equal(smart.live,high.label);
+        assert.deepEqual(calls.slice(start),['current','current','cached']);
+        assert.doesNotMatch(labels.join('\n'),/手选|仅参考|最近回复|未识别/);
+      }else if(firstOpen==='offline'){
+        await until(()=>!smart.livePending,'cold start without enhanced mode',3200);
+        assert.match(element('model-label').textContent,/手选.*最近回复.*仅参考/);
+        assert(!element('connection-help').hidden && local() && !smart.live);
+        assert.match(element('connection-help').textContent,/启动增强模式/);
+        assert.equal(modelReplies,0);
+        assert(calls.slice(start).every(a=>a==='current'));
+      }else{
+        await wait(Math.max(0,1300-(Date.now()-opened)));
+        checking();
+        assert(!calls.slice(start).includes('cached'));
+        if(firstOpen==='manual'){
+          smart.list=catalog;
+          ui.chooseModel(low.id);
+          await until(()=>modelShown(low),'manual choice during startup');
+          const count=calls.length;
+          listening=true;
+          await wait(Math.max(0,2600-(Date.now()-opened)));
+          assert.equal(calls.length,count);
+          assert.equal(smart.model,low.id);
+          assert(modelShown(low) && !smart.livePending && !smart.live);
+        }else{
+          await wait(Math.max(0,2300-(Date.now()-opened)));
+          checking();
+          listening=true;
+          await select(high.label);
+          await select(high.label);
+          await until(()=>!smart.livePending && modelShown(high),'late first selection');
+          assert.equal(smart.live,high.label);
+          assert.match(element('model-label').textContent,/跟随当前对话.*Fast \(High\)/);
+          assert.equal(calls.slice(start).filter(a=>a==='cached').length,1);
+          assert(Date.now()-opened<3200,'late window should recover without the next polling cycle');
+        }
+        assert.doesNotMatch(labels.join('\n'),/手选|仅参考|最近回复|未识别/);
+      }
+      for(const id of observed){
+        const node=element(id),text=node.textContent;
+        delete node.textContent;
+        node.textContent=text;
+      }
+      assert.equal(agyStats.requests,0);
+      startupEvidence.push({firstOpen,ms:Date.now()-opened,modelReplies,
+        reads:calls.slice(start),labels:[...new Set(labels)]});
+      return;
+    }
     // A pane can be ready before its parent window starts listening.
     await wait(60);
     checking();
@@ -150,6 +223,40 @@ async function check(root,firstOpen=false){
     assert.equal(calls.slice(start).filter(a=>a==='cached').length,1);
     const close=()=>{document.hidden=true;ui.pauseLive();checking();};
     const open=()=>{document.hidden=false;ui.syncLive();checking();};
+    // A window ready near the middle of the startup interval must not
+    // wait until the final 2.4 s check. Change the model while hidden.
+    for(const delay of [400,800,1200]){
+      listening=false;
+      close();
+      const began=Date.now(),readStart=calls.length;
+      open();
+      await wait(delay);
+      checking();
+      listening=true;
+      const chosen=delay===800?high:low;
+      await select(chosen.label);await select(chosen.label);
+      await until(()=>!smart.livePending && modelShown(chosen),'midpoint after reopening');
+      assert.equal(smart.live,chosen.label);
+      assert.deepEqual(calls.slice(readStart),['current','current','cached']);
+      assert(Date.now()-began<1750,'ordinary reopen waited for the final probe');
+      startupEvidence.push({firstOpen:'midpoint',delay,ms:Date.now()-began,model:chosen.label});
+    }
+    // An already identified conversation may reopen before its window.
+    // Retain the same three checks for an offline window and no stale cache.
+    listening=false;
+    close();
+    const reopened=Date.now(),firstRead=calls.length;
+    open();
+    await wait(1300);
+    checking();
+    await wait(Math.max(0,2300-(Date.now()-reopened)));
+    checking();
+    listening=true;
+    await select(high.label);await select(high.label);
+    await until(()=>!smart.livePending && modelShown(high),'slow window after reopening');
+    assert.deepEqual(calls.slice(firstRead),['current','current','current','cached']);
+    assert(Date.now()-reopened<3200);
+    startupEvidence.push({firstOpen:'resumed-window',ms:Date.now()-reopened,reads:calls.slice(firstRead)});
     const heldRead=()=>pauseRead={ready:Promise.withResolvers(),release:Promise.withResolvers()};
     const highSearch=await service.handle(parsed,{action:'local',query:'侧边栏',fingerprint:parsed.fingerprint});
     assert(highSearch.ok && highSearch.hits.length);
@@ -220,6 +327,23 @@ async function check(root,firstOpen=false){
     assert.match(element('models-status').textContent,/正在识别/);
     await select(high.label);await select(high.label);
     await until(()=>modelShown(high),'follow after timeout');
+    // A manual choice can outlive its original window. Returning to
+    // follow should check the new window on the same schedule as reopening.
+    ui.chooseModel(low.id);
+    await until(()=>modelShown(low),'manual before window restart');
+    listening=false;
+    const back=Date.now(),restartRead=calls.length;
+    ui.chooseModel('follow');
+    await wait(1300);
+    checking();
+    await wait(Math.max(0,2300-(Date.now()-back)));
+    checking();
+    listening=true;
+    await select(high.label);await select(high.label);
+    await until(()=>!smart.livePending && modelShown(high),'follow after window restart');
+    assert.deepEqual(calls.slice(restartRead),['current','current','current','cached']);
+    assert(Date.now()-back<3200);
+    startupEvidence.push({firstOpen:'return-to-follow',ms:Date.now()-back,reads:calls.slice(restartRead)});
     smart.local=true;
     for(const label of ['Fast (XHigh)','Fast 极高','Fast (High)','Fast 低']){
       high.label=label;
@@ -318,13 +442,15 @@ async function check(root,firstOpen=false){
   assert.equal(agyStats.requests,0);
   assert(calls.every(a=>a==='current'||a==='cached'));
   console.log(JSON.stringify({selectionReads:calls.filter(a=>a==='current').length,
-    cacheReads:calls.filter(a=>a==='cached').length,modelCalls:agyStats.requests}));
+    cacheReads:calls.filter(a=>a==='cached').length,modelCalls:agyStats.requests,startupEvidence}));
 }
 
 assert.equal(process.platform,'darwin','This test uses the macOS selection socket');
 const root=mkdtempSync(join(realpathSync('/tmp'),'rcs-'));
 const {dir}=navigationAddress(root,cid,'00000000');
 try {
+  for(const mode of ['late-window','late-selector','offline','manual'])await check(root,mode);
+  await check(root,'late-listener');
   await check(root,'reopen');
   await check(root,true);
   await check(root);

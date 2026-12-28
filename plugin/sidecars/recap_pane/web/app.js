@@ -531,7 +531,7 @@ function renderBanners() {
 }
 
 function renderTopMeta() {
-  $('page-title').textContent=({chat:'ThreadWarp',decisions:'决定清单',history:'模块演变'})[state.view];
+  ($('update-brand') || $('page-title')).textContent=({chat:'ThreadWarp',decisions:'决定清单',history:'模块演变'})[state.view];
   renderTools();
   const shortId = state.boundConvId ? state.boundConvId.slice(0, 8) : '未绑定';
   const turnsCount = state.recap?.analyzedThroughTurn ?? state.index?.stats?.turnCount ?? 0;
@@ -780,7 +780,7 @@ function setCopyPermission({ allowed, quote = '', rawQuote = '', convId = '', me
   state.activeRawQuote = state.activeQuoteAllowed ? (rawQuote || quote) : '';
   state.activeQuoteConvId = state.activeQuoteAllowed ? convId : '';
   $('btn-copy').disabled = !state.activeQuoteAllowed;
-  $('drawer-host').disabled = !state.activeQuoteAllowed;
+  $('drawer-host').disabled = !state.activeQuoteAllowed || !!smart.jumpBusy;
   if ($('btn-copy-raw')) $('btn-copy-raw').disabled = !state.activeQuoteAllowed;
   $('drawer-excerpt').textContent = state.activeQuoteAllowed ? quote : message || '当前定位未确认，已禁用复制旧引用';
   $('manual-copy').hidden = true;
@@ -1096,7 +1096,7 @@ async function performVerifiedCopy(mode = 'ref') {
 // Event Wiring
 // =========================================================================
 $('btn-refresh').onclick = () => refreshRecap({ force: false });
-$('btn-top').onclick = () => {smart.readingTarget=0;window.scrollTo({ top: 0, behavior: 'smooth' });updateReading();};
+$('btn-top').onclick = () => {++smart.readRevision;smart.readingTarget=0;window.scrollTo({ top: 0, behavior: 'smooth' });updateReading();};
 $('drawer-close').onclick = closeDrawer;
 $('drawer-details').onclick = () => showDrawerDetails($('drawer-detail-body').hidden);
 $('drawer').oncancel = invalidateDrawer;
@@ -1121,7 +1121,25 @@ if ($('btn-copy-raw')) $('btn-copy-raw').onclick = () => performVerifiedCopy('ra
 
 let searchTimer;
 let searchController;
-function searchOriginals() {
+// Narrow panes put the question above the answer, reversing their DOM order.
+// Keep the filter count with the first visible source whenever both will fit.
+function revealSearchMatch() {
+  if(!state.query || state.view!=='chat')return window.scrollTo(0,0);
+  if(smart.results || smart.source || $('drawer').open)return;
+  const line=$('content').querySelector('.query-line');
+  const first=$('content').querySelector('.turn');
+  const hits=Array.from(first?.querySelectorAll('.search-hit mark')||[]);
+  const match=hits.map(el=>el.getBoundingClientRect()).sort((a,b)=>a.top-b.top)[0] ||
+    first?.querySelector('.bubble mark')?.getBoundingClientRect();
+  if(!line || !match)return line?.scrollIntoView({block:'nearest',behavior:'instant'});
+  const top=line.getBoundingClientRect().top;
+  if(top>=0 && match.bottom<=innerHeight-12)return;
+  // A long pasted quote needs room below its first line. Keep it all in view
+  // when possible, otherwise start at the top and let the page scroll normally.
+  const inset=Math.max(12,Math.min(innerHeight*.35,(innerHeight-match.height)/2));
+  window.scrollBy({top:match.bottom-top<=innerHeight-28?top-12:match.top-inset,behavior:'instant'});
+}
+function searchOriginals(reveal=false) {
   clearTimeout(searchTimer);
   searchController?.abort();
   state.searchHits.clear();
@@ -1132,8 +1150,12 @@ function searchOriginals() {
   state.searchNote = '正在搜索当前会话原文…';
   const isCurrent = () => !ctrl.signal.aborted && state.recap === recap && state.query === query &&
     state.view === 'chat' && readBoundConversationId() === boundConvId;
+  // A manual scroll can precede the request. Filtering itself can shrink
+  // the page, so leave the scroll position check until the request starts.
+  const readAtStart=smart.readRevision;
   searchTimer = setTimeout(async () => {
     if (!isCurrent()) return;
+    const position=window.scrollY;
     const params = new URLSearchParams({ conversationId:boundConvId, search:query, fingerprint:recap.fingerprint });
     try {
       const result = await sidecarGetJson('/api/original?' + params.toString(), ctrl.signal);
@@ -1148,7 +1170,9 @@ function searchOriginals() {
       if (!isCurrent()) return;
       state.searchNote = '当前只显示摘要匹配。' + error.message;
     }
+    const align=reveal && smart.readRevision===readAtStart && window.scrollY===position;
     render();
+    if(align)revealSearchMatch();
   }, 140);
 }
 $('search-input').oninput = (e) => {
@@ -1156,7 +1180,7 @@ $('search-input').oninput = (e) => {
   leaveSearch();
   smart.readingTarget=0;
   state.query = e.target.value.trim();
-  searchOriginals();
+  searchOriginals(true);
   render();
 };
 
@@ -1249,6 +1273,240 @@ window.addEventListener('message', (ev) => {
 });
 setInterval(pollIndexChanges, 4000);
 
+// Only the native sidecar has an update service. No conversation fields,
+// links or filenames are needed for any of these requests.
+function installUpdateControls() {
+  const card=$('update-card'), title=$('page-title'), entry=$('update-open');
+  const brand=document.createElement('button');
+  brand.type='button';
+  brand.id='update-brand';
+  brand.textContent=title.textContent;
+  brand.setAttribute('aria-controls',card.id);
+  brand.setAttribute('aria-expanded','false');
+  title.replaceChildren(brand);
+  entry.prepend($('runtime-version'));
+  entry.hidden=false;
+  const close=$('update-close'), auto=$('update-auto'), install=$('update-install'), check=$('update-check');
+  const actions=$('update-actions'), later=$('update-later'), skip=$('update-skip');
+  const labels={
+    idle:'ThreadWarp 更新', checking:'正在检查更新', current:'已是最新版本',
+    available:'ThreadWarp 有新版本', installing:'正在更新 ThreadWarp',
+    installed:'新版已安装', error:'更新遇到问题', unsupported:'当前无法更新',
+  };
+  let info={state:'idle',current:runtimeVersion}, owner=null, offer=null, frame=0, active=null, timer, awaitingInstall=false;
+  const write=(node,text)=>{if(node.textContent!==text)node.textContent=text;};
+  const working=()=>info.state==='checking' || info.state==='installing';
+  const canPrompt=()=>!document.hidden && !smart.panel && !smart.source && !smart.job &&
+    !smart.fastLoading && !smart.jumpBusy && !$('drawer').open && $('toast').hidden &&
+    !document.activeElement?.matches('input,textarea,select,[contenteditable=true]');
+  function paint(){
+    const focused=document.activeElement;
+    const stage=active?.action==='install'?'installing':active?.action==='check'?'checking':info.state;
+    const busy=stage==='installing' || stage==='checking';
+    const ready=stage==='available', retry=stage==='error' && info.canRetry===true && !!info.latest;
+    const offered=ready || retry;
+    const restart=stage==='installed' || (stage==='unsupported' && !!info.latest);
+    const badge=(ready && info.enabled && !info.muted) || restart || retry;
+    const label=restart?'重启后生效':stage==='installing'?'更新中':badge?'有新版本':'版本与更新';
+    brand.toggleAttribute('data-badge',badge);
+    brand.title='ThreadWarp '+runtimeVersion+' · '+label;
+    brand.setAttribute('aria-description',brand.title);
+    write($('update-label'),label);
+    card.dataset.state=stage;
+    card.setAttribute('aria-busy',String(busy));
+    write($('update-heading'),restart && stage==='unsupported'?'重启后生效':labels[stage]);
+    write($('update-current'),'当前 v'+runtimeVersion);
+    const next=$('update-new');
+    next.hidden=!info.latest || info.latest===runtimeVersion || !(offered || stage==='installed' || stage==='installing');
+    write(next,next.hidden?'':'v'+info.latest);
+    const when=new Date(info.checkedAt);
+    const message={
+      idle:'检查是否有可用的新版本。', checking:'正在向 GitHub 查询正式版。',
+      current:info.checkedAt>0 && !isNaN(when)
+        ?'上次检查 '+when.toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'已完成检查。',
+      available:'安装后，请完全退出并重新打开 Antigravity。',
+      installing:'正在下载、校验并安装。请保持 Antigravity 运行。',
+      installed:'请先另存未发送的草稿，等回复结束并保存工作，再用 ⌘Q 完全退出并重新打开 Antigravity。',
+      unsupported:info.error || '请在 Mac 版 Antigravity 中检查更新。',
+      error:info.error || '暂时无法检查更新，请稍后重试。',
+    };
+    write($('update-info'),message[stage]);
+    actions.hidden=!offered && stage!=='installing';
+    later.hidden=skip.hidden=!ready;
+    write(install,retry?'重试更新':stage==='installing'?'正在更新…':'立即更新');
+    $('update-settings').hidden=stage==='installed' || stage==='unsupported';
+    write(check,stage==='checking'?'正在检查…':stage==='error'?'重新检查':'检查更新');
+    if(active?.action!=='configure')auto.checked=info.enabled===true;
+    const locked=busy || !!active && !active.read;
+    for(const button of [install,check,later,skip])button.setAttribute('aria-disabled',String(locked));
+    auto.setAttribute('aria-disabled',String(stage==='installing' || !!active && !active.read || typeof info.enabled!=='boolean'));
+    if(!card.hidden && card.contains(focused) && !focused.getClientRects().length)
+      close.focus({preventScroll:true});
+  }
+  function clearOffer(){
+    offer=null;
+    if(frame)cancelAnimationFrame(frame);
+    frame=0;
+  }
+  function show(button){
+    if(button)clearOffer();
+    owner=button;
+    card.toggleAttribute('data-prompt',!button);
+    card.hidden=false;
+    card.scrollTop=0;
+    for(const item of [entry,brand])item.setAttribute('aria-expanded','true');
+    // A background prompt never grabs focus from the reader.
+    if(button)close.focus({preventScroll:true});
+  }
+  function dismiss(restore=false,action='',silent=false){
+    if(card.hidden)return;
+    // A manual visit may have shown a new release before the next poll.
+    // Closing it should not immediately produce a second, automatic prompt.
+    const defer=action || (info.state==='available' && !info.muted && (!offer || restore)?'later':'');
+    const target=owner;
+    card.hidden=true;
+    clearOffer();
+    owner=null;
+    for(const item of [entry,brand])item.setAttribute('aria-expanded','false');
+    if(restore)target?.focus({preventScroll:true});
+    if(defer && !silent)void request(defer,{version:info.latest});
+  }
+  function expireOffer(){
+    if(!offer)return;
+    // Count from the start of the poll. A suspended or slow window cannot
+    // revive an old 90-second reservation now owned by another window.
+    const age=Date.now()-offer.start;
+    if(age>=0 && age<90000)return;
+    clearOffer();
+    if(!owner && !card.hidden)dismiss(false,'',true);
+  }
+  function presentOffer(){
+    expireOffer();
+    if(!offer || owner || !canPrompt())return;
+    if(card.hidden)show(null);
+    if(frame)return;
+    const ticket=offer;
+    // Allow a paint before checking that the prompt actually reached the
+    // visible pane. A hidden window or covered button is not an impression.
+    frame=requestAnimationFrame(()=>{
+      frame=requestAnimationFrame(()=>{
+        frame=0;
+        expireOffer();
+        if(offer!==ticket || owner || !canPrompt() || card.hidden || !card.isConnected ||
+           card.dataset.state!=='available' || info.latest!==ticket.version ||
+           !card.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return;
+        const r=install.getBoundingClientRect();
+        if(!r.width || !r.height || !install.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)))return;
+        clearOffer();
+        // This receipt cannot lock the controls or redraw over a later click.
+        void postTo('update',{action:'shown',version:ticket.version},AbortSignal.timeout(5000)).catch(()=>{});
+      });
+    });
+  }
+  async function request(action,params={}){
+    const read=action==='status' || action==='poll';
+    if(active && (read || !active.read))return;
+    active?.controller.abort();
+    clearTimeout(timer);
+    const task=active={action,read,start:Date.now(),controller:new AbortController()};
+    if(!read)paint();
+    let timeout;
+    try{
+      const result=await Promise.race([
+        postTo('update',{action,...params},task.controller.signal),
+        new Promise((_,reject)=>{timeout=setTimeout(()=>{task.controller.abort();reject(Error());},action==='install'?90000:20000);}),
+      ]);
+      if(active!==task)return;
+      if(!result || !Object.hasOwn(labels,result.state) || result.current!==runtimeVersion ||
+        (result.latest && (typeof result.latest!=='string' || !/^\d+\.\d+\.\d+$/.test(result.latest))) ||
+        (result.state==='available' && (!result.latest || result.ok!==true)))throw Error();
+      // Other windows share these preferences. Retire a muted or superseded
+      // offer without writing a new snooze over the other window's choice.
+      if(action==='status' && !card.hidden && !owner && info.state==='available' && result.state!=='unsupported'){
+        if(result.muted || !result.enabled || result.state==='current' || result.state==='idle' ||
+           (result.state==='available' && result.latest!==info.latest))dismiss(false,'',true);
+        else if(result.state==='checking' || result.state==='error' && !result.canRetry)return;
+      }
+      info=result;
+      if(action==='poll' && result.prompt===true && card.hidden)offer={version:result.latest,start:task.start};
+      if(info.state!=='available' || info.latest!==offer?.version || info.muted || !info.enabled)clearOffer();
+    }catch{
+      if(active!==task)return;
+      info={...info,ok:false,state:'error',canRetry:false,error:'未能连接更新服务。请稍后重新检查。'};
+      clearOffer();
+    }finally{
+      clearTimeout(timeout);
+      if(active===task){
+        active=null;
+        paint();
+        presentOffer();
+        // A user may have put the progress card away while reading.
+        if(awaitingInstall && !working() && (!card.hidden || canPrompt())){
+          awaitingInstall=false;
+          if(card.hidden)show(null);
+        }
+        if((action==='later' || action==='skip') && !info.ok)toast('未能保存提醒设置，请稍后重试。');
+        if(working() && !document.hidden)timer=setTimeout(refresh,1000);
+      }
+    }
+  }
+  function refresh(){
+    expireOffer();
+    if(document.hidden)return;
+    void request(card.hidden && !working() && canPrompt()?'poll':'status');
+  }
+  for(const button of [entry,brand])button.onclick=()=>{
+    if(!card.hidden && owner){dismiss();return;}
+    show(button);
+    void request('status');
+  };
+  check.onclick=()=>{if(check.getAttribute('aria-disabled')!=='true')void request('check');};
+  auto.onclick=e=>{
+    if(auto.getAttribute('aria-disabled')==='true'){e.preventDefault();return;}
+    void request('configure',{enabled:auto.checked});
+  };
+  install.onclick=e=>{
+    if(!e.isTrusted || card.hidden || actions.hidden || install.getAttribute('aria-disabled')==='true' || !info.latest ||
+       !(info.state==='available' || (info.state==='error' && info.canRetry===true)))return;
+    awaitingInstall=true;
+    void request('install',{version:info.latest});
+  };
+  close.onclick=()=>dismiss(true);
+  for(const [button,action] of [[later,'later'],[skip,'skip']]){
+    button.onclick=()=>{if(button.getAttribute('aria-disabled')!=='true')dismiss(true,action);};
+  }
+  document.addEventListener('click',e=>{
+    if(!card.hidden && !card.contains(e.target) && !entry.contains(e.target) && !brand.contains(e.target))dismiss();
+  },true);
+  document.addEventListener('keydown',e=>{
+    if(card.hidden)return;
+    if(e.key==='Escape' && !e.isComposing){
+      e.preventDefault();
+      dismiss(card.contains(e.target));
+    }else if((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==='f')dismiss();
+    else if(e.key==='Tab' && card.contains(e.target)){
+      const buttons=[...card.querySelectorAll('button,input')].filter(el=>el.getClientRects().length);
+      if(e.target===(e.shiftKey?buttons[0]:buttons.at(-1))){
+        if(owner)e.preventDefault();
+        dismiss(true);
+      }
+    }
+  },true);
+  paint();
+  refresh();
+  setTimeout(refresh,2000);
+  setTimeout(refresh,8000);
+  setInterval(refresh,15000);
+  document.addEventListener('visibilitychange',refresh);
+  card.addEventListener('scroll',presentOffer,{passive:true});
+  window.addEventListener('resize',presentOffer);
+}
+
 // Initial boot
+if(typeof runtimeVersion==='string' && $('runtime-version')){
+  $('runtime-version').textContent='v'+runtimeVersion;
+  $('page-title').title='ThreadWarp '+runtimeVersion;
+}
 installFeatures();
+if(typeof nativeUpdates==='boolean' && nativeUpdates)installUpdateControls();
 loadIndexAndMaybeRecap({ autoGenerate: !lazyInitMode });

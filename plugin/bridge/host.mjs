@@ -1,7 +1,8 @@
 /**
  * Desktop-only, coextensive with the registered Antigravity sidecar.
  * Only the local Antigravity application can be a host. No network listener,
- * general-purpose page command API, source downloads, or settings changes.
+ * general-purpose page command API or page-directed URLs. Only a fixed update
+ * request for a version already offered by the native service can leave here.
  */
 import {lstatSync,readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
@@ -11,9 +12,30 @@ import {get} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {createRecapReceiver} from './receiver.mjs';
 import {navigationAddress} from './navigation.mjs';
-import {attachRecap} from './desktop.mjs';
+import {attachRecap,attachUpdates} from './desktop.mjs';
 import {createTurnAdapter} from './turns.mjs';
 import {isValidConversationId} from '../sidecars/recap_pane/lib/paths.mjs';
+import {isNewer,validVersion} from '../sidecars/recap_pane/lib/github-release.mjs';
+
+// Each running sidecar can relinquish only its own connections. Read both
+// manifests because uninstall/install and rollback can briefly leave a
+// missing, partial, unrelated or mixed tree at this path.
+const paneManifest='../sidecars/recap_pane/package.json';
+function versionOf(path,name){
+  try {
+    const file=new URL(path,import.meta.url);
+    const stat=lstatSync(file);
+    if(!stat.isFile() || stat.size>65536)return '';
+    const data=JSON.parse(readFileSync(file,'utf8'));
+    return data.name===name && typeof data.version==='string' && /^\d+\.\d+\.\d+$/.test(data.version) ? data.version : '';
+  }catch{return '';}
+}
+const paneVersion=()=>versionOf(paneManifest,'conversation-recap-sidecar-pane');
+const runtimeVersion=paneVersion();
+export function installedVersion(){
+  const version=versionOf('../plugin.json','conversation-recap-sidecar');
+  return version && version===paneVersion()?version:'';
+}
 
 const profile=()=>join(homedir(),'Library','Application Support','Antigravity');
 const command=(bin,args)=>execFileSync(bin,args,{encoding:'utf8',timeout:1800,maxBuffer:64000,stdio:'pipe'}).trim();
@@ -90,12 +112,13 @@ export async function desktopWindows(){
 // Lives only in the top-level Antigravity conversation window. The return
 // object is private to this connection. No binding is installed on window,
 // no listener accepts code, and messages from web content are not used.
-function startInWindow(origin,makeAdapter,mount) {
+function startInWindow(origin,makeAdapter,mount,version,mountUpdates) {
   if(window!==window.top || location.origin!==origin || !document.body ||
      !document.querySelector('[data-testid="conversation-view"],.surface-composer-card [data-testid="model-selector-trigger"]') ||
      document.querySelector('[data-testid="recap-lifetime"]'))return null;
   const life=document.createElement('meta');
   life.dataset.testid='recap-lifetime';
+  life.dataset.recapVersion=version;
   document.head.append(life);
   let closed=false,serial=0,wake,detach,last=Date.now();
   const pending=new Map(),waiting=[];
@@ -131,7 +154,7 @@ function startInWindow(origin,makeAdapter,mount) {
   // If the sidecar is disabled, crashes, or is upgraded, leave no dead button.
   const guard=setInterval(()=>{if(Date.now()-last>12500 || !life.isConnected)dispose();},2500);
   window.addEventListener('pagehide',dispose,{once:true});
-  try {detach=mount(makeAdapter(),request);} catch {dispose();return null;}
+  try {detach=mount(makeAdapter(),request,mountUpdates);} catch {dispose();return null;}
   return {
     dispose,reply,
     pane(){return !closed && location.origin===origin ? detach.pane() : null;},
@@ -164,9 +187,37 @@ async function uniquePane(port,entries,cid){
   if(!states.every(s=>s==='' || s===cid) || states.filter(s=>s===cid).length!==1)return false;
   return targets[states.indexOf(cid)].id;
 }
-function openWindow(port,target,root,receive,active,onChange,entries) {
+// A short-lived offer belongs only to this window. Nothing from the chat,
+// a page-supplied path, URL or service internals crosses this boundary.
+function updateChannel(updates) {
+  let offer='',busy=false;
+  return async function update({action,version}) {
+    const read=action==='poll'||action==='status';
+    const choice=['shown','install','later','skip'].includes(action);
+    if(busy || !(read || choice) || (choice && (!offer || version!==offer)) ||
+       (read && version!==undefined))return {ok:false};
+    if(choice && installedVersion()!==runtimeVersion)return {ok:false};
+    busy=true;
+    try {
+      const result=await updates.handle(read?{action}:{action,version});
+      if(!result || result.current!==runtimeVersion)return {ok:false};
+      const {state,latest}=result;
+      if(!['idle','checking','current','available','installing','installed','error','unsupported'].includes(state))return {ok:false};
+      const prompt=action==='poll' && result.ok===true && state==='available' &&
+        result.enabled===true && !result.muted && result.prompt===true && isNewer(latest,runtimeVersion);
+      if(prompt)offer=latest;
+      if((['later','skip'].includes(action) && result.ok) || result.muted ||
+        (state==='available' && latest!==offer) || state==='installed' || state==='current')offer='';
+      return {ok:result.ok===true,state,latest:validVersion(latest)?latest:'',current:runtimeVersion,prompt,
+        muted:result.muted===true,enabled:result.enabled===true,canRetry:result.canRetry===true && !!offer && latest===offer};
+    } catch {return {ok:false};}
+    finally {busy=false;}
+  };
+}
+function openWindow(port,target,root,receive,active,onChange,entries,updates=null) {
   const socket=new WebSocket('ws://127.0.0.1:'+port+'/devtools/page/'+target.id);
   const sender=randomUUID();
+  const update=typeof updates?.handle==='function' ? updateChannel(updates) : null;
   let count=0,objectId,stopping=false,listening='';
   const pending=new Map();
   // This function is private. Only fixed methods and function bodies below
@@ -201,6 +252,7 @@ function openWindow(port,target,root,receive,active,onChange,entries) {
       if(conversationId==='' || isValidConversationId(conversationId))listening=conversationId;
       value={ok:true,enabled:true};
     }
+    else if(method==='recap.update' && update)value=await update(item);
     else if((method==='recap.next' && isValidConversationId(conversationId)) ||
        (['recap.ack','recap.release'].includes(method) && typeof nonce==='string'&&nonce.length===36)) {
       try { value=await receive(root,sender,{method,conversationId,nonce,level,model}); }
@@ -246,7 +298,7 @@ function openWindow(port,target,root,receive,active,onChange,entries) {
   });
   socket.addEventListener('open',async()=>{
     try{
-      const expression='('+startInWindow+')('+JSON.stringify(target.origin)+','+createTurnAdapter+','+attachRecap+')';
+      const expression='('+startInWindow+')('+JSON.stringify(target.origin)+','+createTurnAdapter+','+attachRecap+','+JSON.stringify(runtimeVersion)+','+(update?attachUpdates:'null')+')';
       const result=await send('Runtime.evaluate',{expression,silent:true});
       objectId=result.result?.objectId;
       if(result.exceptionDetails||!objectId||result.result?.type!=='object'||stopping)return;
@@ -265,7 +317,7 @@ function openWindow(port,target,root,receive,active,onChange,entries) {
 
 // Keep the authenticated port check in connectDesktop. Track active panes
 // here so a renderer running in another conversation cannot suppress discovery.
-function trackWindows(root) {
+function trackWindows(root,updates=null) {
   const receive=createRecapReceiver(navigationAddress);
   const open=new Map(),ready=new Set();
   function forget(id){
@@ -281,7 +333,7 @@ function trackWindows(root) {
       const entry=openWindow(current,t,root,receive,active,success=>{
         if(!active())return;
         if(success)ready.add(t.id);else{open.delete(t.id);ready.delete(t.id);}
-      },open);
+      },open,updates);
       open.set(t.id,entry);
     }
   }
@@ -289,11 +341,38 @@ function trackWindows(root) {
   return {clear,attach,connected};
 }
 
-export function connectDesktop(root) {
-  const tracker=trackWindows(root);
+export function connectDesktop(root,updates=null) {
+  const tracker=trackWindows(root,updates);
   let timer,stopped=false,current=0,stamp='',lastCheck=0,polling;
+  let candidate='',firstSeen=0,retired=false;
   async function refresh() {
     if(stopped)return;
+    const version=installedVersion();
+    if(version && runtimeVersion && version!==runtimeVersion){
+      // A candidate can already have both manifests in place while agy is
+      // still checking it. Keep the previous connection alive through a
+      // possible rollback. A manual upgrade or restore has no installation
+      // receipt and is reported separately as an unsupported stale window.
+      if(updates){
+        let result;
+        try{result=await updates.handle({action:'status'});}catch{}
+        if(stopped)return;
+        if(!['installed','unsupported'].includes(result?.state) || result.current!==runtimeVersion ||
+           result.latest!==version || installedVersion()!==version){
+          candidate='';
+          return;
+        }
+      }
+      if(candidate!==version){candidate=version;firstSeen=Date.now();}
+      // Allow a transaction to settle. A concurrent refresh should never
+      // close a healthy connection just because the installer is in flight.
+      if(Date.now()-firstSeen>=1000){
+        retired=true;
+        dispose();
+      }
+      return;
+    }
+    candidate='';
     try{
       let latest='';
       try{const s=lstatSync(join(profile(),'DevToolsActivePort'));latest=s.ino+'-'+s.mtimeMs;}catch{}
@@ -319,9 +398,10 @@ export function connectDesktop(root) {
     return polling;
   }
   function dispose(){
-    stopped=true;clearTimeout(timer);
+    stopped=true;current=0;clearTimeout(timer);
     tracker.clear();
   }
   if(process.platform==='darwin')void renew();
-  return {status:id=>({available:!!current,connected:tracker.connected(id)}),renew,dispose};
+  return {status:id=>retired?{available:false,connected:false,retiredVersion:runtimeVersion}:
+    {available:!!current,connected:tracker.connected(id)},renew,dispose};
 }

@@ -55,6 +55,11 @@ function run(temp) {
   const major=Number(current.split('.')[0])+1;
   // These two distinct versions collide if their dots are simply removed.
   const first=major+'.3.10', second=major+'.31.0', third=major+'.31.1';
+  const archiveTargets=targets.map(read);
+  for(const args of [[first],[first,'--write']])invoke(args,/源码压缩包.*完整仓库.*MAINTAINING/);
+  assert.deepEqual(targets.map(read),archiveTargets,'源码压缩包中的文件不得被版本准备工具改写');
+  assert(!fs.existsSync(path('.prepare-next')) && !fs.existsSync(path('.git')));
+  console.log('✓ 源码快照缺少 Git 历史时，预览与写入均会说明如何取得完整仓库');
   const links=v=>'当前版本 '+v+'\n[版本](/releases/tag/v'+v+')\n'+
     '[下载](/releases/download/v'+v+'/conversation-recap-mac-v'+v+'.zip)\n';
   const history='\n## 历史版本\n'+links(current);

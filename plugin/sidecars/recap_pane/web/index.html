@@ -53,7 +53,10 @@
   <div id="banner-slot"></div>
   <div class="sub-controls" id="sub-controls"></div>
   <main id="content" aria-label="复盘内容"></main>
-  <footer class="foot"><span id="status-bar" role="status">本地复盘</span></footer>
+  <footer class="foot">
+    <span id="status-bar" role="status">本地复盘</span><span id="runtime-version" title="当前窗口运行的插件版本"></span>
+    <button type="button" id="update-open" aria-controls="update-card" aria-expanded="false" hidden><span id="update-label">版本与更新</span></button>
+  </footer>
 </div></div>
 <aside id="rail" aria-label="复盘工具">
   <div class="rail-progress" aria-hidden="true"></div>
@@ -117,9 +120,30 @@
     <button class="quiet full" id="local-mode">显示本地摘要</button>
   </section>
 </div>
+<section id="update-card" aria-labelledby="update-heading" hidden>
+  <button type="button" id="update-close" aria-label="收起更新提示"><svg aria-hidden="true"><use href="#ic-close"/></svg></button>
+  <div role="status" aria-atomic="true">
+    <h2 id="update-heading"></h2>
+    <div class="update-versions">
+      <span id="update-current"></span>
+      <strong id="update-new" hidden></strong>
+    </div>
+    <p id="update-info"></p>
+  </div>
+  <div id="update-actions">
+    <button type="button" id="update-install" class="primary-btn">立即更新</button>
+    <button type="button" id="update-later" class="icon-btn" title="24 小时后再提醒">稍后</button>
+    <button type="button" id="update-skip" class="text-link">跳过此版</button>
+  </div>
+  <div id="update-settings">
+    <label><input id="update-auto" type="checkbox" role="switch" aria-describedby="update-policy">自动检查更新</label>
+    <button type="button" id="update-check" class="text-link">检查更新</button>
+    <p id="update-policy">只查询 GitHub 正式版。由你决定是否安装。</p>
+  </div>
+</section>
 <section class="choice" id="anchor-menu" aria-label="原文操作" role="dialog" hidden>
   <div id="choice-text"></div>
-  <button data-choice="jump"><svg><use href="#ic-pop"/></svg>跳到主对话</button>
+  <button data-choice="jump" id="keyword-jump"><svg><use href="#ic-pop"/></svg><span>跳到主对话</span></button>
   <button data-choice="read"><svg><use href="#ic-lines"/></svg>查看原文</button>
   <button data-choice="copy"><svg><use href="#ic-copy"/></svg>复制原句</button>
 </section>

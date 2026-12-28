@@ -17,6 +17,10 @@ export const release033='838122b99be70b915ddd4815e0663add3bf979d214b81ee846f07dd
 export const release_0_3_4='a54de1ec6f015e317baf40df51827c7af1f62ee902e7b36a95243252f8fd4921';
 export const release_0_3_5='372ce3d6c8e0be85a9d7f890bfb18703b085b8792981df65ae3dc3bb6f909899';
 export const release_0_3_6='bf6e5ffcc2215d243f751d173825cf26500d95013413fce74ed1d193231c7090';
+export const release_0_3_7='0f6b63b031ba719411e5a2d2b5a469369d443838059ccfaa06112718a5010455';
+export const release_0_3_8='1f8da082750de3ec36e6c5d4c4b43334d31c7d1aed36538d1e546699a01fa81d';
+export const release_0_3_9='5047c6c5de80d4265216fd48600781c41effdfb0b3ddccda3ea4b66038e1bcda';
+export const release_0_3_10='df84045e5b9ac4719ae3e60692b564d6721ba2424e8b90a344084fff092af65d';
 export const previousRelease='83c829127f00367dde5c9b40be94bbdf8fe00766fe764c2a33ec45313ae9dd82';
 export const intermediate='91874de68d7fff88c6de6f5672e6807421e94d38e82a6649a1e51940c794177a';
 export const development024='84cc99fe1a1cdf0d75c0774c98d4527ac86df627ccea7f94da7f52ee07f2f975';
@@ -51,7 +55,7 @@ function exclusive(path,fn) {
   fs.writeFileSync(path,JSON.stringify({pid:process.pid}),{flag:'wx',mode:0o600});
   try{return fn();}finally{fs.rmSync(path,{force:true});}
 }
-export function manage(action='status',target='') {
+export function manage(action='status',target='',expected=null) {
   requireValid(['status','install','restore','remove','recover'].includes(action),'可用操作为 status、install、restore、remove、recover。');
   const home=target?fs.realpathSync(resolve(target)):homedir();
   // Only a separate directory underneath this checkout can override HOME.
@@ -67,7 +71,7 @@ export function manage(action='status',target='') {
   const receipt=join(backupRoot,'installation.json');
   const cli=cliFor(home), pkg=release(cli);
   const legacy=new Set([development021,development022,development023,development024]);
-  const independent=new Set([candidate030,release031,release032,release033,release_0_3_4,release_0_3_5,release_0_3_6]);
+  const independent=new Set([candidate030,release031,release032,release033,release_0_3_4,release_0_3_5,release_0_3_6,release_0_3_7,release_0_3_8,release_0_3_9,release_0_3_10]);
   const known=new Set([pkg.digest,...independent,previousRelease,intermediate,...legacy]);
   const snapshot=digest=>join(versions,digest);
   const installedIdentity=()=>identity(installed)+'/'+identity(join(installed,'plugin.json'));
@@ -230,6 +234,8 @@ export function manage(action='status',target='') {
     }
     const recoveredInstall=fs.existsSync(pending) && rollback();
     const state=getState();
+    if(expected)requireValid(action==='install' && state.enabled && state.version===expected.version &&
+      state.digest===expected.digest,'当前安装已变化，请重新检查更新。');
     if(action==='recover')return {...describe(state),recovered};
     // Restore already did its job when an interrupted installation was
     // rolled back. Do not read a discarded first-install baseline or apply
@@ -309,7 +315,7 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
       if(info.enabled && info.matchesRelease && !info.pending) {
         console.log('点会话顶部的 '+displayName+'。找不到时可从「概览 → 插件」打开。');
         if(info.desktop.ready)console.log('已检测到本机增强模式端口。连接后也可以点输入框旁的 W。');
-        else console.log('若要使用输入框入口、跳转和跟随模型，请完全退出后双击“启动增强模式.command”。');
+        else console.log('若要使用输入框入口、跳转和跟随模型，请先另存未发送的草稿，等回复结束并保存工作，再用 ⌘Q 完全退出 Antigravity。然后双击“启动增强模式.command”。');
       }
       if(!info.enabled && info.matchesRelease && !info.pending)
         console.log('如需使用，请在「概览 → 插件」启用 '+displayName+'。');

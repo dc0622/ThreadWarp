@@ -20,10 +20,11 @@ SCRIPTS = {
     'verify-release.py', 'check-distribution.py', 'check-docs.py',
     'prepare-next.mjs', 'check-version.mjs', 'doc-images.json', 'test-browser.cjs', 'check-interactions.cjs', 'check-stop.cjs',
     'check-source.mjs', 'check-bridge.mjs', 'check-navigation.cjs', 'check-editorial.mjs', 'check-usage.mjs',
-    'recap-cases.mjs', 'plugin-files.json', 'check-paragraphs.mjs', 'check-headline.mjs', 'check-host.mjs', 'check-privacy.mjs', 'check-selection.mjs', 'test-shell.cjs',
+    'recap-cases.mjs', 'plugin-files.json', 'check-paragraphs.mjs', 'check-headline.mjs', 'check-host.mjs', 'check-privacy.mjs', 'check-selection.mjs',
+    'check-updates.mjs', 'check-update-install.mjs', 'check-update-ui.cjs', 'test-shell.cjs',
 }
 IMAGES = {'docs/images/' + name + '.png' for name in
-          ('recap', 'search', 'dark', 'keyword-menu', 'source-highlight', 'entry-wide', 'entry-compact')}
+          ('recap', 'search', 'dark', 'keyword-menu', 'source-highlight', 'entry-wide', 'entry-compact', 'update-prompt')}
 PANE = 'plugin/sidecars/recap_pane/'
 inventory = ROOT / 'scripts/plugin-files.json'
 if inventory.resolve() != inventory or not inventory.is_file():
@@ -45,6 +46,25 @@ IMPORTS = re.compile(r'''(?:(?<!['"])\b(?:from|import)\s*|\b(?:require|import)\s
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def check_upgrades(manager, notes, version):
+    # Match prepare-next's declarations and the actual installer's membership.
+    exports = re.findall(r"(?m)^export const (candidate030|release03[123]|release_\d+_\d+_\d+)='([a-f0-9]{64})';\r?$", manager)
+    sets = re.findall(r'(?m)^[ \t]*const independent=new Set\(\[([\w,]+)\]\);\r?$', manager)
+    members = sets[0].split(',') if len(sets) == 1 else []
+    names = {name for name, _ in exports}
+    # Keep all pre-public builds. Future releases may skip numbers or change major versions.
+    required = {'candidate030', 'release031', 'release032', 'release033'}
+    required.update(f'release_0_3_{n}' for n in range(4, 10))
+    headings = re.findall(r'(?m)^##[ \t]+v?(\d+\.\d+\.\d+)(?=[ \t]|$)', notes)
+    required.update('release_' + v.replace('.', '_') for v in headings[1:]
+                    if tuple(map(int, v.split('.'))) > (0, 3, 9))
+    current = tuple(map(int, version.split('.')))
+    require(required <= names == set(members) and len(names) == len(members) == len(exports) ==
+            len({digest for _, digest in exports}) and all(
+                tuple(map(int, name[8:].split('_'))) < current for name in names if name.startswith('release_')),
+            'scripts/manage.mjs 的旧版升级记录缺失、重复或与版本不符。')
 
 
 def sources():
@@ -83,6 +103,16 @@ def sources():
         if path.suffix == '.py':
             compile(text, rel, 'exec')
         inputs[rel] = data
+    # Reject stale notes at the shared entry point used by documentation,
+    # source packaging, and release verification.
+    version = json.loads(inputs['plugin/plugin.json'])['version']
+    notes = inputs['CHANGELOG.md'].decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
+    notes = re.sub(r'(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[ \t]*$|\Z)|<!--.*?(?:-->|\Z)', '', notes)
+    entries = re.split(r'(?m)^##[ \t]+', notes, maxsplit=2)
+    title, _, body = entries[1].partition('\n') if len(entries) > 1 else ('', '', '')
+    require(re.match(r'^v?' + re.escape(version) + r'(?:[ \t]|$)', title) and body.strip(),
+            '请在 CHANGELOG.md 的第一个二级标题写入 ' + version + '，并补充本次变更。')
+    check_upgrades(inputs['scripts/manage.mjs'].decode('utf-8'), notes, version)
     return inputs
 
 

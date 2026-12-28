@@ -25,7 +25,7 @@ async function run() {
   let expectedId=id;
   let server, proc, ws;
   let external = 0, copyRequests = 0, wrongConversation = 0, recapReplies=0;
-  const searches=[];
+  const searches=[], jumps=[];
   try {
     const logs = path.join(dir, 'brain', id, '.system_generated/logs');
     fs.mkdirSync(logs, {recursive:true});
@@ -52,6 +52,7 @@ async function run() {
       if (r.url.endsWith('/api/copy')) copyRequests++;
       const data=JSON.parse(r.postData||'{}');
       if (r.url.endsWith('/api/assist') && ['local','search'].includes(data.action)) searches.push(data.action);
+      if (r.url.endsWith('/api/assist') && data.action==='jump') jumps.push(data.anchor);
       if (r.url.endsWith('/api/original') && data.search) searches.push('original');
       if (r.url.includes('/api/') && JSON.parse(r.postData||'{}').conversationId!==expectedId) wrongConversation++;
     });
@@ -157,6 +158,65 @@ async function run() {
       await click('#rail [data-panel=turns]');
       await click('[data-end=last]');
     }
+    await scenario('运行版本',async()=>{
+      const version=require('../plugin/plugin.json').version;
+      const view=await js(`(()=>{
+        const label=document.querySelector('footer #runtime-version');
+        const rect=label.getBoundingClientRect();
+        return {version:label.innerText,title:document.querySelector('#page-title').title,
+          fits:rect.width>0 && rect.height>0 && rect.right<=innerWidth && document.documentElement.scrollWidth<=innerWidth};
+      })()`);
+      check('窄窗页脚与标题显示正在运行的版本',view.fits && view.version==='v'+version &&
+        view.title==='ThreadWarp '+version,view);
+    },280,310);
+    await scenario('窄窗键盘焦点',async()=>{
+      const press=async(key,shift=false)=>{
+        const code={Enter:13,Tab:9,Escape:27}[key];
+        for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{
+          type,key,code:key,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code,modifiers:shift?8:0,
+          ...(type==='keyDown'&&key==='Enter'?{text:'\r'}:{})
+        });
+        await frames();
+      };
+      const focus=async selector=>{
+        await js('document.querySelector('+JSON.stringify(selector)+').focus()');
+        await frames();
+      };
+      const at=selector=>js('document.activeElement.matches('+JSON.stringify(selector)+')');
+      const panels=[];
+      for(const opener of ['#rail [data-panel=model]','#rail [data-panel=turns]','#model-label']){
+        await focus(opener);
+        await press('Enter');
+        const inside=await at('#tray-close');
+        if(opener==='#model-label')await press('Enter');
+        else {
+          await press('Tab');
+          if(!await at('#tool-panel section :focus'))throw Error('Tab 离开已打开的工具栏 '+opener);
+          await press('Escape');
+        }
+        panels.push(inside && await at(opener) && await js("document.querySelector('#tool-panel').hidden"));
+      }
+      const owner='#turn-2 .ai .keyword';
+      await focus(owner);
+      const back=async()=>await at(owner) && await js("document.querySelector('#anchor-menu').hidden");
+      await press('Enter');
+      const opened=await at('#keyword-jump');
+      await press('Tab',true);
+      const previous=await back();
+      await press('Enter');
+      await press('Tab');
+      const read=await at('[data-choice=read]');
+      await press('Tab');
+      const copy=await at('[data-choice=copy]');
+      await press('Tab');
+      const next=await back();
+      await press('Enter');
+      await press('Escape');
+      const escape=await back(),label=await js("document.querySelector('#rail-ai').getAttribute('aria-label')");
+      check('窄窗键盘可进入模型和轮次，收起返回原入口，关键词菜单边界可退出',
+        panels.every(Boolean) && opened && previous && read && copy && next && escape && label==='AI 复盘',
+        {panels,opened,previous,read,copy,next,escape,label});
+    },280,310);
     await scenario('精确搜索',async()=>{
       await search();
       await click('#rail [data-panel=search]');
@@ -166,6 +226,119 @@ async function run() {
       const s=await snapshot();
       check('语义结果晚到时保留精确命中和原文高亮',clean(s) && s.mode==='literal' && s.input==='索引' && s.turns.join(',')==='2' && s.highlighted,s);
     });
+    await scenario('窄窗搜索命中位置',async()=>{
+      const field='#rail [data-panel=search]';
+      const read=()=>js(`(()=>{
+        const visible=selector=>{
+          const el=document.querySelector(selector),r=el.getBoundingClientRect();
+          return r.top>=0 && r.bottom<=innerHeight && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        };
+        return {closed:document.querySelector('#tool-panel').hidden,bar:visible('.query-line'),hit:visible('#turn-1 .mine .search-hit mark'),y:scrollY,
+          text:document.querySelector('#turn-1 .mine .search-hit mark').innerText};
+      })()`);
+      await latest();
+      await delay(850);
+      const start=await snapshot();
+      await click(field);
+      await click('[data-match=literal]');
+      await send('Input.insertText',{text:'4.6.1'});
+      await wait("document.querySelectorAll('#turn-1 .search-hit mark').length===2");
+      await click('#tray-close');
+      const closed=await read();
+      // Prove that Enter repositions a hit, even if automatic alignment
+      // already ran before the input regained focus.
+      await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:66,y:182,deltaX:0,deltaY:-1100});
+      await wait('window.scrollY===0');await frames();
+      const away=await read();
+      await click(field);
+      for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{
+        type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13,...(type==='keyDown'?{text:'\r'}:{})
+      });
+      await frames();
+      const submitted=await read();
+      await click(field);
+      hold={match:data=>data.search==='4.6'};
+      await send('Input.insertText',{text:'4.6'});
+      await until(()=>hold.event,'未捕获原文定位响应');
+      await click('#tray-close');
+      await js("window.scrollTo({top:0,behavior:'instant'})");
+      await frames();
+      const response=await release();
+      const moved=await read();
+      check('窄窗从末轮精确搜索，收起或回车均可见首处原文，迟到结果不拉回已滚动的页面',
+        start.lastVisible && start.counter==='5/5' && !away.hit && [closed,submitted].every(v=>v.closed&&v.bar&&v.hit&&v.text==='4.6.1') &&
+        response.state==='finished' && moved.text==='4.6' && moved.y===0,{closed,away,submitted,moved,response});
+    },280,310);
+    // Each boundary case uses only the public sample and the same temporary log.
+    const longChinese=requests[2][1].repeat(9).slice(0,256);
+    const longWord=testRows[1].model.replace(/[^a-z]/g,'').repeat(22).slice(0,256);
+    const longEnglish=(testRows[1].model.replace(/-/g,' ')+' ').repeat(13).slice(0,255).trimEnd();
+    for (const [label,text] of [['原句',requests[0][1]],['长段',longChinese],['单词',longWord],['英文',longEnglish]]) {
+      const name='窄窗精确搜索完整显示'+label;
+      fs.writeFileSync(path.join(logs,'transcript_full.jsonl'),testRows.map((r,i)=>JSON.stringify(i===1?{...r,content:text}:r)).join('\n')+'\n');
+      await scenario(name,async()=>{
+        await latest();await delay(850);
+        const start=await snapshot();
+        await click('#rail [data-panel=search]');await click('[data-match=literal]');
+        await send('Input.insertText',{text});
+        await wait("!!document.querySelector('#turn-1 .ai .search-hit')");
+        await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13,text:'\r'});
+        await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13});
+        await frames();
+        const read=()=>js('('+function(){
+          const mark=document.querySelector('#turn-1 .ai .search-hit mark');
+          if(!mark)return {count:0};
+          const range=document.createRange();range.selectNodeContents(mark);
+          const rows=Array.from(range.getClientRects()).filter(r=>r.width&&r.height);
+          const seen=rows.map(r=>r.left>=0&&r.right<=document.documentElement.clientWidth&&r.top>=0&&r.bottom<=innerHeight&&
+            [.1,.5,.9].every(f=>mark.contains(document.elementFromPoint(r.x+r.width*f,r.y+r.height/2))));
+          return {count:rows.length,word:mark.textContent,first:seen[0],last:seen.at(-1),all:seen.every(Boolean),
+            fits:rows.at(-1).bottom-rows[0].top<=innerHeight-24,top:rows[0].top,bottom:rows.at(-1).bottom,
+            hidden:document.querySelector('#tool-panel').hidden,y:scrollY,
+            overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth};
+        }+')()');
+        const hit=await read();
+        if(hit.count&&!hit.fits){
+          await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:66,y:182,deltaX:0,deltaY:Math.ceil(hit.bottom-255)});
+          await wait('window.scrollY>'+hit.y);await frames();
+        }
+        const end=await read();
+        check(name,start.lastVisible && start.counter==='5/5' && hit.count>=2 && hit.word===text && hit.hidden && !hit.overflow && hit.first &&
+          (hit.fits?hit.all:end.y>hit.y&&end.last) && (!['长段','单词'].includes(label)||text.length===256),{hit,end});
+      },280,310);
+    }
+    fs.writeFileSync(path.join(logs,'transcript_full.jsonl'),testRows.map(r=>JSON.stringify(r)).join('\n')+'\n');
+    await scenario('窄窗输入后立即滚动',async()=>{
+      await latest();await delay(850);
+      const start=await snapshot(),field='#rail [data-panel=search]';
+      await click(field);await click('[data-match=literal]');
+      hold={match:data=>data.search==='4.6.1'};
+      await send('Input.insertText',{text:'4.6.1'});
+      const filtered=await js('window.scrollY');
+      await click('#tray-close');
+      // Scroll before waiting for the request. The result must respect a
+      // gesture even if it happened during the 140 ms input debounce.
+      await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:66,y:182,deltaX:0,deltaY:-1100});
+      await wait('window.scrollY===0');
+      await until(()=>hold.event,'未捕获快速滚动前的原文检索响应');
+      const response=await release();
+      const read=()=>js('('+function(){
+        const mark=document.querySelector('#turn-1 .mine .search-hit mark'),r=mark.getBoundingClientRect();
+        return {text:mark.textContent,closed:document.querySelector('#tool-panel').hidden,y:scrollY,
+          visible:r.top>=0&&r.bottom<=innerHeight&&mark.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
+      }+')()');
+      const moved=await read();
+      await click(field);
+      for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{
+        type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13,...(type==='keyDown'?{text:'\r'}:{})
+      });
+      await frames();
+      const entered=await read();
+      check('输入后立即滚动保留当前位置，再按回车主动回到命中',
+        start.lastVisible && start.counter==='5/5' && filtered>0 && response.state==='finished' &&
+        moved.y===0 && !moved.visible && entered.visible && entered.y>0 && [moved,entered].every(v=>v.closed && v.text==='4.6.1'),
+        {filtered,response,moved,entered});
+    },280,310);
     await scenario('末轮跳转',async()=>{
       await search();
       await latest();
@@ -370,6 +543,81 @@ async function run() {
       check('378×'+height+' 右栏数字和全部按钮无需滚动即可使用',
         s.controls===12 && !s.unavailable.length && !s.scrollTop && s.scrollHeight<=s.height && s.counter==='1/5',s);
     },378,height);
+    for(const [width,height,theme] of [[280,310,'dark'],[378,320,'light']]) {
+      await scenario('矮窗口菜单 '+width,async()=>{
+        const selector='#turn-2 .ai .keyword';
+        await js("document.documentElement.dataset.theme='"+theme+"'; document.querySelector('"+selector+"').scrollIntoView({block:'center',behavior:'instant'})");
+        await frames();
+        await click(selector);
+        await frames();
+        const evidence=await js(`(()=>{
+          const owner=document.querySelector('#turn-2 .ai .keyword'), menu=document.querySelector('#anchor-menu');
+          const r=owner.getBoundingClientRect(), box=menu.getBoundingClientRect();
+          const hits=el=>{
+            const b=el.getBoundingClientRect();
+            return b.width>0 && b.height>0 && b.top>=0 && b.left>=0 && b.right<=innerWidth && b.bottom<=innerHeight &&
+              el.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));
+          };
+          return {word:owner.innerText,preview:document.querySelector('#choice-text').innerText,
+            disjoint:box.top>=r.bottom || box.bottom<=r.top,reachable:hits(owner),
+            actions:[...menu.querySelectorAll('button')].filter(hits).map(el=>el.dataset.choice),
+            overflow:menu.scrollWidth>menu.clientWidth || menu.scrollHeight>menu.clientHeight};
+        })()`);
+        await click('[data-choice=read]');
+        await wait("document.querySelector('#drawer').open && document.querySelector('#drawer-body mark')");
+        const visible=await js("document.querySelector('#drawer-body mark').innerText");
+        check(width+'×'+height+' '+theme+' 菜单不挡关键词且三项均可点击',
+          evidence.word && evidence.preview.includes(evidence.word) && visible.includes(evidence.word) &&
+          evidence.disjoint && evidence.reachable && !evidence.overflow && evidence.actions.join(',')==='jump,read,copy',evidence);
+      },width,height);
+    }
+    await scenario('跳转时切换关键词',async()=>{
+      const target='#turn-2 .ai .keyword';
+      const pos=jumps.length;
+      await js("document.querySelector('"+target+"').scrollIntoView({block:'center',behavior:'instant'})");
+      await frames();
+      await click(target);
+      hold={match:data=>data.action==='jump'};
+      await click('#keyword-jump');
+      await until(()=>hold.event,'未捕获真实的主窗口定位响应');
+      await click(target);
+      await click('#keyword-jump');
+      const readMenu=()=>js(`(()=>{
+        const menu=document.querySelector('#anchor-menu'), button=document.querySelector('#keyword-jump');
+        const toast=document.querySelector('#toast'),box=menu.getBoundingClientRect();
+        return {visible:!menu.hidden,disabled:button.getAttribute('aria-disabled'),label:button.innerText,
+          toastVisible:!toast.hidden && getComputedStyle(toast).visibility==='visible',
+          fits:box.left>=8 && box.right<=document.documentElement.clientWidth-8 && box.bottom<=innerHeight};
+      })()`);
+      const during=await readMenu();
+      const network=await release();
+      const after=await readMenu();
+      await click('[data-choice=read]');
+      await wait("document.querySelector('#drawer').open && document.querySelector('#drawer-body mark')");
+      const quote=await js("document.querySelector('#drawer-body mark').innerText");
+      check('重复点击不会丢掉菜单，旧定位提示不遮挡操作，响应后原地恢复',
+        during.visible && during.disabled==='true' && during.label.includes('定位中') && during.fits &&
+        !during.toastVisible && after.visible && after.disabled==='false' && after.label.includes('跳到主对话') &&
+        after.fits && !after.toastVisible && jumps.length===pos+1 && quote===jumps[pos].exactQuote,
+        {during,after,network});
+    },280,310);
+    await scenario('跳转时换轮',async()=>{
+      await click('#turn-1 .ai .read-source');
+      await wait("document.querySelector('#drawer').open && document.querySelector('#drawer-body mark')");
+      hold={match:data=>data.action==='jump'};
+      await click('#drawer-host');
+      await until(()=>hold.event,'未捕获抽屉跳转响应');
+      await click('#drawer-next');
+      await wait("document.querySelector('#drawer-pos').innerText.includes('第 2/5 轮') && document.querySelector('#drawer-body mark')");
+      const readDrawer=()=>js(`({open:document.querySelector('#drawer').open,
+        disabled:document.querySelector('#drawer-host').disabled,mark:document.querySelector('#drawer-body mark')?.innerText,
+        note:document.querySelector('#copy-notice').innerText})`);
+      const during=await readDrawer(),network=await release(),after=await readDrawer();
+      check('定位回复晚到不覆盖下一轮原句或状态',
+        during.disabled && !after.disabled && during.open && after.open && during.mark===after.mark &&
+        requests[1][1].includes(after.mark) && during.note===after.note && !after.note.includes('主窗口'),
+        {during,after,network});
+    });
     // Replace only this temporary synthetic transcript. Keep all original five-turn tests unchanged.
     const samples = [
       ['-17%', '-17% 是订单量的同比变化吗？', '-17% 是订单量的同比变化。'],
@@ -422,6 +670,32 @@ async function run() {
           position:document.querySelector('#drawer-pos').innerText.split(' · ').slice(1).join(' · ')};
       })()`);
     };
+    await numericCase('点击的关键词传到主聊天',async()=>{
+      const target='#turn-1 .ai .keyword';
+      const selected=await js("document.querySelector('#turn-1 .ai .keyword').innerText");
+      const pos=jumps.length;
+      await click(target);
+      await click('[data-choice=jump]');
+      await until(()=>jumps.length===pos+1,'未收到关键词跳转');
+      await wait("document.querySelector('#toast').innerText.includes('主窗口')");
+      const initial=await js("!document.querySelector('#drawer').open");
+      await click(target);
+      await click('[data-choice=read]');
+      const drawer=await drawerEvidence();
+      await click('#drawer-host');
+      await until(()=>jumps.length===pos+2,'未收到抽屉跳转');
+      await wait("document.querySelector('#copy-notice').innerText.includes('主窗口')");
+      await click('#drawer-close');
+      await click('#turn-1 .ai .read-source');
+      await drawerEvidence();
+      await click('#drawer-host');
+      await until(()=>jumps.length===pos+3,'未收到普通原文跳转');
+      const [direct,fromDrawer,plain]=jumps.slice(pos);
+      check('关键词菜单与原文抽屉传递同一关键词，普通原文不沿用旧关键词',
+        initial && !!selected && drawer.mark.includes(selected) && direct.keyword===selected &&
+        fromDrawer.keyword===selected && direct.exactQuote===drawer.mark && fromDrawer.exactQuote===drawer.mark &&
+        !Object.hasOwn(plain,'keyword'),{selected,direct:direct.keyword,fromDrawer:fromDrawer.keyword,plain:plain.keyword??null});
+    });
     for (const [i,[token,ask,answer]] of samples.entries()) {
       const turn=i+1, tag='第 '+String(turn).padStart(2,'0')+' 轮';
       const isTarget=d=>d.visible && d.position.startsWith('第 '+turn+'/'+samples.length+' 轮') && d.position.endsWith('AI 原文');
@@ -730,8 +1004,13 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  report.passed=!report.errors.length && report.checks.length===50 && report.checks.every(c=>c.ok);
+  const expected=63;
+  report.passed=!report.errors.length && report.checks.length===expected &&
+    new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});
   fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');
-  if (!report.passed) {console.error('回归测试失败',report.errors);process.exitCode=1;}
+  if (!report.passed) {
+    console.error('回归测试失败，共 '+report.checks.length+' 项，预期 '+expected+' 项，失败 '+report.checks.filter(c=>!c.ok).length+' 项',report.errors);
+    process.exitCode=1;
+  }
 });

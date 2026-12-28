@@ -347,12 +347,20 @@ export async function navigateToAnchor(parsed,appDataDir,anchor,signal) {
       !['user','assistant'].includes(anchor.speaker)) return {ok:false,message:'未找到可定位的原句。'};
   const hit=resolveAnchorLocally(parsed.turns,anchor);
   if (!hit.autoJumpAllowed) return {ok:false,message:'原文已改变或有重复。请在原文中重新选择。'};
+  // A clicked word can help position the viewport only inside the original
+  // verified passage. It never replaces the quote or disambiguates a turn.
+  const {keyword}=anchor;
+  if (Object.hasOwn(anchor,'keyword') && (typeof keyword!=='string' || keyword.length>80 ||
+      !keyword.trim() || !anchor.exactQuote.includes(keyword))) {
+    return {ok:false,message:'关键词与原文不符，请刷新后重新选择。'};
+  }
   const turn=parsed.turns.find(t=>t.turnIndex===anchor.turnIndex);
   const block=(anchor.speaker==='user'?turn.userBlocks:turn.aiBlocks).find(b=>b.blockId===anchor.blockId);
   const step=turn.userBlocks[0]?.stepIndex;
   if (!Number.isSafeInteger(step) || step<0) return {ok:false,message:'当前记录缺少主聊天位置，请在插件里查看原文。'};
   const pos=hit.resolvedCharOffset, end=pos+anchor.exactQuote.length;
   return jumpAtSource(appDataDir,parsed.conversationId,{op:'jump',step,speaker:anchor.speaker,
+    ...(keyword?{keyword}:{}),
     ...promptForJump(parsed.turns,turn),
     turnIndex:turn.turnIndex,quote:anchor.exactQuote,occurrence:hit.resolvedMatchIndex,
     before:block.text.slice(Math.max(0,pos-32),pos),after:block.text.slice(end,end+32)},signal);

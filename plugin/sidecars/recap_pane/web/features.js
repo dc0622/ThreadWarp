@@ -1,5 +1,5 @@
 const smart = {panel:'',model:'follow',live:'',liveChecked:false,ambiguous:false,list:[],desktop:null,quickSeq:0,fastLoading:false,reviewTurns:new Set(),livePending:false,liveTime:0,entriesModel:null,pairs:new Map(),mode:'smart',
-  results:null,searchBack:null,job:null,stopping:false,noticeFor:'',readingTarget:0,sequence:0,source:null,drawerSource:null,selection:null,notice:'',issues:[],
+  results:null,searchBack:null,job:null,stopping:false,noticeFor:'',readingTarget:0,readRevision:0,sequence:0,source:null,drawerSource:null,selection:null,notice:'',issues:[],
   pendingOnly:false,viewScroll:{},liveGen:0,cacheGen:0,retryLiveCache:false,toast:0,identity:0,menuOwner:null,query:'',local:false,jumpSeq:0,modelGen:0};
 const stale = () => new DOMException('会话已改变','AbortError');
 const sleepUI = ms => new Promise(r=>setTimeout(r,ms));
@@ -35,37 +35,74 @@ function closeKeyword(restore=false) {
   if (restore && smart.menuOwner?.isConnected) smart.menuOwner.focus({preventScroll:true});
   smart.menuOwner=null;smart.source=null;
 }
+function keywordPreview(quote,word,size) {
+  const text=cleanExcerpt(quote,quote.length+1);
+  if(text.length<=size || !word || !text.includes(word))return shortText(text,size);
+  const chars=Array.from(text);
+  const pos=Array.from(text.slice(0,text.indexOf(word))).length;
+  const length=Array.from(word).length;
+  const width=Math.max(size-2,length);
+  const start=Math.max(0,Math.min(chars.length-width,pos-Math.floor((width-length)/2)));
+  return (start?'…':'')+chars.slice(start,start+width).join('')+(start+width<chars.length?'…':'');
+}
 function showKeyword(button) {
   const linked=state.links[Number(button.dataset.keyword)];
   if (!linked || readBoundConversationId()!==state.boundConvId) return;
   setPanel('');
+  toast('');
   const menu=$('anchor-menu');
-  smart.source=linked;
+  const quote=linked.anchor.exactQuote, label=linked.label;
+  const keyword=typeof label==='string' && label.length<=80 && label.trim() && quote.includes(label)?label:'';
+  // Copy per click. Multiple buttons can share an anchor, and a later
+  // "original text" action must not inherit an earlier button's word.
+  smart.source=keyword?{...linked,anchor:{...linked.anchor,keyword}}:linked;
   smart.menuOwner=button;
-  $('choice-text').textContent=smallLabel(linked.anchor.turnIndex)+' · '+cleanExcerpt(linked.anchor.exactQuote,72);
+  const preview=size=>smallLabel(linked.anchor.turnIndex)+' · '+keywordPreview(quote,keyword,size);
+  $('choice-text').textContent=preview(72);
+  delete menu.dataset.compact;
+  const width=document.documentElement.clientWidth;
+  menu.style.maxWidth=Math.max(0,width-16)+'px';
   menu.hidden=false;
-  const r=button.getBoundingClientRect(), box=menu.getBoundingClientRect();
-  menu.style.left=Math.max(8,Math.min(innerWidth-box.width-8,r.left+r.width/2-box.width/2))+'px';
-  menu.style.top=Math.max(8,Math.min(innerHeight-box.height-8,r.bottom+box.height+12<=innerHeight?r.bottom+7:r.top-box.height-7))+'px';
+  const r=button.getBoundingClientRect();
+  const above=r.top-15,below=innerHeight-r.bottom-15;
+  let box=menu.getBoundingClientRect();
+  if(box.height>Math.max(above,below)) {
+    menu.dataset.compact='true';
+    $('choice-text').textContent=preview(32);
+    box=menu.getBoundingClientRect();
+  }
+  menu.style.left=Math.max(8,Math.min(width-box.width-8,r.left+r.width/2-box.width/2))+'px';
+  menu.style.top=Math.max(8,Math.min(innerHeight-box.height-8,below>=box.height || below>above?r.bottom+7:r.top-box.height-7))+'px';
   menu.querySelector('button').focus({preventScroll:true});
+}
+function setJumpBusy(busy) {
+  smart.jumpBusy=busy;
+  // Keep keyboard focus in the menu. A second jump may only start after
+  // the previous navigation has finished. Read and copy remain available.
+  const action=$('keyword-jump');
+  action.setAttribute('aria-disabled',String(busy));
+  action.querySelector('span').textContent=busy?'定位中…':'跳到主对话';
+  $('drawer-host').disabled=busy || !state.activeQuoteAllowed;
+  for(const el of document.querySelectorAll('[data-direct]'))el.disabled=busy;
 }
 async function jump(anchor,drawer=false) {
   if (!anchor || smart.jumpBusy) return;
   const ticket=++smart.jumpSeq;
+  const sameTarget=()=>ticket===smart.jumpSeq && (!drawer || ($('drawer').open && smart.drawerSource===anchor));
   const announce=msg=>{if (drawer && $('drawer').open) $('copy-notice').textContent=msg;else toast(msg);};
-  smart.jumpBusy=true;
+  setJumpBusy(true);
   announce('正在定位第 '+anchor.turnIndex+' 轮…');
   try {
     const res=await assist('jump',{anchor});
-    if (ticket!==smart.jumpSeq) return;
+    if (!sameTarget() || smart.source || (!drawer && $('drawer').open)) return;
     if (drawer && $('drawer').open) $('drawer').close();
-    announce(res.level==='quote'?'主对话已高亮原句':res.level==='message'?'已定位到主对话中的这条消息':res.level==='fragment'?'主对话已高亮原文片段':'已定位到第 '+anchor.turnIndex+' 轮，原句可能已折叠。');
+    announce(res.level==='quote'?'主对话已高亮原句':res.level==='message'?'已定位到主对话中的这条消息。若原文折叠，请展开后再试。':res.level==='fragment'?'主对话已高亮原文片段':'已定位到第 '+anchor.turnIndex+' 轮，原句可能已折叠。');
   } catch(e) {
-    if (ticket!==smart.jumpSeq || e.name==='AbortError') return;
+    if (!sameTarget() || smart.source || (!drawer && $('drawer').open) || e.name==='AbortError') return;
     // Opening the original is a separate user action. A failed main-chat
     // jump must never scroll the recap or cover it with the source drawer.
     announce(e.message);
-  } finally { if (ticket===smart.jumpSeq) smart.jumpBusy=false; }
+  } finally { if (ticket===smart.jumpSeq) setJumpBusy(false); }
 }
 async function quickCopy(anchor) {
   const conversationId=state.boundConvId;
@@ -132,9 +169,15 @@ function retainPlace(draw=render) {
   if (after && window.scrollY>45 && top<innerHeight*.72) window.scrollBy({top:after.getBoundingClientRect().top-top,behavior:'instant'});
   $('turn-rail').scrollTop=indexTop;
 }
-function setPanel(kind) {
+function closePanel() {
+  const owner=smart.panelOwner;
+  setPanel('');
+  if(owner?.isConnected)owner.focus({preventScroll:true});
+}
+function setPanel(kind,owner) {
   closeKeyword();
   smart.panel=kind;
+  smart.panelOwner=kind?(owner||document.querySelector('#rail [data-panel="'+kind+'"]')):null;
   const tray=$('tool-panel');
   tray.hidden=!kind;
   for (const el of document.querySelectorAll('[data-panel]')) el.setAttribute('aria-expanded',String(el.dataset.panel===kind));
@@ -142,6 +185,10 @@ function setPanel(kind) {
   tray.dataset.open=kind;
   $('tool-title').textContent={model:'模型',search:'搜索',turns:'轮次导航'}[kind];
   for (const el of document.querySelectorAll('[data-tools]')) el.hidden=el.dataset.tools!==kind;
+  tray.scrollTop=0;
+  // With a keyboard the next Tab should reach the opened controls. Leave
+  // focus alone when a connection warning opens the model panel by itself.
+  if(owner && kind!=='search') $('tray-close').focus({preventScroll:true});
   if (kind==='search') {
     if (state.view!=='chat') smart.mode='literal';
     syncSearchMode();
@@ -202,7 +249,7 @@ function switchSearch(mode) {
   const q=$('search-input').value.trim();
   state.query=q;
   if (mode==='smart') state.view='chat';
-  searchOriginals();
+  searchOriginals(true);
   render();
   $('search-input').focus({preventScroll:true});
 }
@@ -294,6 +341,7 @@ function renderTools() {
   const name=tier?smart.live:uiModel(smart.model);
   const recent=uiModel(state.recap?.latestModel);
   const checking=tier && !smart.liveChecked;
+  const connecting=checking && smart.desktop?.available && smart.desktop.connected===false;
   const unknown=tier && smart.liveChecked && !smart.live;
   const usage=state.recap?.usage;
   const batches=usage?.summary;
@@ -303,7 +351,7 @@ function renderTools() {
   estimate.hidden=busy || !plan;
   estimate.textContent=plan;
   estimate.title='按未使用缓存的文字量估算，实际调用会扣除已复用的批次。';
-  $('model-label').textContent=checking?'正在识别当前模型…':unknown && smart.ambiguous?'多个窗口 · 请手选模型':unknown?('请手选模型'+(recent?' · 最近回复 '+recent+'（仅参考）':'')):
+  $('model-label').textContent=connecting?'正在连接主窗口 · 可指定模型':checking?'正在识别当前模型…':unknown && smart.ambiguous?'多个窗口 · 请手选模型':unknown?('请手选模型'+(recent?' · 最近回复 '+recent+'（仅参考）':'')):
     (tier?'跟随当前对话':'指定')+(name?' · '+name:'');
   $('model-label').title='更换模型。点击 AI 操作会使用 Antigravity 账号额度。';
   const fast=quickTarget(), quick=$('quick-summary');
@@ -322,12 +370,15 @@ function renderTools() {
     $('select-fast').title='仅选择此模型，点击复盘或提交搜索时才会使用额度。';
   }
   const help=$('connection-help');
-  help.hidden=checking || (!smart.desktop && !smart.ambiguous) || !!smart.live;
-  help.textContent=smart.ambiguous?'请只在一个窗口展开这段对话的复盘，再跟随模型或跳回主对话。也可以直接手选模型。':
+  const retired=smart.desktop?.retiredVersion;
+  help.hidden=!retired && (checking || (!smart.desktop && !smart.ambiguous) || !!smart.live);
+  help.textContent=retired?'插件已更新，此窗口仍在运行 ThreadWarp '+retired+'。请保存草稿，完全退出并重新打开 Antigravity。':
+    smart.ambiguous?'请只在一个窗口展开这段对话的复盘，再跟随模型或跳回主对话。也可以直接手选模型。':
     smart.desktop?.available?'请保持对话在主栏打开。暂时无法识别时仍可手选。':'跟随模型和跳回主聊天需要「启动增强模式」。请仅在信任本机其他程序时开启。';
   $('live-model').textContent=smart.ambiguous?'无法确认是哪个窗口':smart.live || (!smart.liveChecked?'正在识别主窗口选择':recent?'最近回复 · '+recent+'（仅参考）':'未识别当前模型，请手选');
   $('run-ai').querySelector('span').textContent=smart.stopping?'正在停止':busy?'停止':smart.pairs.size?'更新复盘':'AI 复盘';
   $('rail-ai').querySelector('span').textContent=busy||smart.stopping?'停止':'复盘';
+  $('rail-ai').setAttribute('aria-label',busy||smart.stopping?'停止当前任务':'AI 复盘');
   $('rail-ai').classList.toggle('is-busy',busy);
   $('run-ai').classList.toggle('is-busy',busy);
   const searchUsage='提交后将搜索词和整段会话的可见问答、进度交给'+(name?' '+name+' ':'所选模型')+
@@ -418,6 +469,7 @@ function chooseModel(id,readCache=true) {
     // manual-only state while rechecking, never a previous live selection.
     const standalone=smart.liveChecked && !smart.live && !smart.ambiguous && smart.standalone===true;
     smart.live='';smart.liveChecked=standalone;smart.ambiguous=false;
+    if(!standalone)smart.liveTime=0;
   }
   reflectSelection();
   if(id==='follow')syncLive();
@@ -540,24 +592,44 @@ async function syncLive() {
   // Bound the entire probe even if the host fetch ignores AbortSignal.
   const deadline=setTimeout(()=>reader.abort(),7600);
   const stopped=new Promise((_,reject)=>reader.signal.addEventListener('abort',()=>reject(stale()),{once:true}));
-  const delays=!smart.liveChecked || smart.live?[0,260,900]:[0];
+  const read=()=>Promise.race([assist('current',{},reader.signal),stopped]);
+  // Measure from entry, including time already spent reading the host.
+  const started=Date.now(),opening=!smart.liveChecked && !smart.liveTime;
+  const probes=opening?[0,260,1220,2400]:!smart.liveChecked || smart.live?[0,260,1160]:[0];
   smart.livePending=true;
   try {
-    for(const [index,delay] of delays.entries()){
-      if(delay)await Promise.race([sleepUI(delay),stopped]);
+    for(const [index,at] of probes.entries()){
+      const delay=at-(Date.now()-started);
+      if(delay>0)await Promise.race([sleepUI(delay),stopped]);
       if(!current())return;
       let res;
-      try { res=await Promise.race([assist('current',{},reader.signal),stopped]); }
+      try { res=await read(); }
       catch(e){
-        if(!current() || e.name==='AbortError' || reader.signal.aborted || index+1===delays.length)throw e;
+        if(!current() || e.name==='AbortError' || reader.signal.aborted || index+1===probes.length)throw e;
         setLiveModel('',false,false);
         renderTools();
         continue;
       }
       if(!current())return;
+      // The desktop may be up before its pane listens. Both 1.7 s
+      // socket timeouts can elapse in a single native read. Recheck
+      // once without a new timer or extending the original deadline.
+      if(opening && res.desktop?.available && res.desktop.connected===false &&
+        !res.live && !res.ambiguous && Date.now()-started>=probes.at(-1)){
+        smart.desktop=res.desktop;
+        renderTools();
+        res=await read();
+        if(!current())return;
+      }
       smart.standalone=!Object.hasOwn(res,'desktop') && !res.live && !res.ambiguous;
       if(res.desktop)smart.desktop=res.desktop;
-      const retry=res.desktop && !res.live && !res.ambiguous && index+1<delays.length;
+      const missing=res.desktop && !res.live && !res.ambiguous;
+      // A returning, completely offline window gets three evenly spaced
+      // checks. Keep the early 260 ms retry for a live but empty selector.
+      if(index===0 && opening && missing && !res.desktop.available && smart.probedIdentity===smart.identity)
+        probes.splice(1,1);
+      const retry=missing && index+1<probes.length && (!opening || Date.now()-started<probes.at(-1));
+      if(!retry)smart.probedIdentity=smart.identity;
       setLiveModel(res.live,res.ambiguous,!retry);
       renderTools();
       if(!retry)return;
@@ -611,7 +683,7 @@ function cancelJob(show=true) {
 function clearFeatures() {
   cancelJob(false);
   smart.viewScroll={};smart.noticeFor='';smart.readingTarget=0;smart.retryLiveCache=false;++smart.cacheGen;cancelLiveRead();
-  ++smart.identity;++smart.modelGen;++smart.jumpSeq;++smart.quickSeq;smart.jumpBusy=false;
+  ++smart.identity;++smart.modelGen;++smart.jumpSeq;++smart.quickSeq;setJumpBusy(false);
   smart.desktop=null;smart.standalone=false;smart.fastLoading=false;smart.livePending=false;smart.liveTime=0;smart.reviewTurns.clear();
   toast('');
   smart.pendingOnly=false;smart.live='';smart.liveChecked=false;smart.ambiguous=false;smart.results=null;smart.pausedSearch=null;smart.entriesModel=null;smart.pairs.clear();smart.list=[];
@@ -735,6 +807,7 @@ function installFeatures() {
     const d=b?.dataset || {};
     if (d.keyword!==undefined) { showKeyword(b);return; }
     if(d.choice) {
+      if(d.choice==='jump' && smart.jumpBusy)return;
       const source=smart.source;closeKeyword(true);
       if(!source) return;
       if(d.choice==='read') void openOriginalDrawer(source);
@@ -743,7 +816,7 @@ function installFeatures() {
       return;
     }
     if (!e.target.closest('#anchor-menu')) closeKeyword();
-    if (d.panel) return setPanel(smart.panel===d.panel?'':d.panel);
+    if (d.panel) return setPanel(smart.panel===d.panel?'':d.panel,b);
     if (!e.target.closest('#tool-panel') || d.jumpTurn || d.end || d.action==='reset-filters') setPanel('');
     if (d.pending) {
       leaveSearch();
@@ -766,7 +839,7 @@ function installFeatures() {
     if (box && !window.getSelection()?.toString()) void openOriginalDrawer(state.links[Number(box.dataset.bubble)]);
   },true);
   $('drawer-host').onclick=()=>{ if (state.activeQuoteAllowed) void jump(smart.drawerSource,true); };
-  $('tray-close').onclick=()=>setPanel('');
+  $('tray-close').onclick=closePanel;
   $('quick-summary').onclick=()=>void runQuick();
   $('select-fast').onclick=()=>{const fast=quickTarget();if(fast?.model)chooseModel(fast.model.id);};
   $('reload-models').onclick=()=>void modelList(true);
@@ -778,18 +851,25 @@ function installFeatures() {
   $('model-select').onchange=e=>chooseModel(e.target.value);
   for(const r of document.querySelectorAll('[name=mode]')) r.onchange=()=>chooseModel(r.value==='follow'?'follow':$('model-select').value);
   document.addEventListener('keydown',e=>{
-    if(e.key==='Escape') {
+    if(e.key==='Tab' && !$('anchor-menu').hidden && $('anchor-menu').contains(e.target)) {
+      const actions=$('anchor-menu').querySelectorAll('button');
+      const first=actions[0],last=actions[actions.length-1];
+      if(e.target===(e.shiftKey?first:last)) {
+        e.preventDefault();
+        closeKeyword(true);
+      }
+    } else if(e.key==='Escape') {
       if(!$('anchor-menu').hidden) closeKeyword(true);
-      else if(smart.panel) {const t=document.querySelector('#rail [data-panel="'+smart.panel+'"]');setPanel('');t?.focus();}
+      else if(smart.panel) closePanel();
     } else if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='f' && !$('drawer').open) {
       e.preventDefault(); setPanel('search');
     } else if(e.key==='Enter' && e.target===$('search-input') && !e.isComposing && e.keyCode!==229) {
       e.preventDefault();
       if (smart.mode==='smart') { if (!smart.job && !e.repeat) void startJob('search'); }
-      else {setPanel('');window.scrollTo(0,0);}
+      else {setPanel('');revealSearchMatch();}
     }
   });
-  const manualRead=()=>{smart.readingTarget=0;updateReading();};
+  const manualRead=()=>{++smart.readRevision;smart.readingTarget=0;updateReading();};
   for (const type of ['wheel','touchstart','pointerdown']) window.addEventListener(type,e=>{
     if(!e.target.closest?.('#rail,#tool-panel,#drawer,#anchor-menu'))manualRead();
   },{passive:true});
@@ -803,7 +883,10 @@ function installFeatures() {
   // Focus can stay in the main editor while its model changes. This only
   // reads the local selector while visible. It never refreshes the catalog.
   setInterval(()=>{
-    if(!smart.job && Date.now()-smart.liveTime>(smart.live?5500:2200))syncVisible();
+    // A desktop that was offline at the last startup check may have
+    // appeared since. Use the next regular tick, without another timer.
+    const offline=!smart.live && smart.desktop?.available===false;
+    if(!smart.job && (offline || Date.now()-smart.liveTime>(smart.live?5500:2200)))syncVisible();
   },3000);
   window.addEventListener('focus',syncVisible);
   window.addEventListener('pageshow',syncVisible);

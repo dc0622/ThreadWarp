@@ -246,6 +246,20 @@ def check(base):
         else:
             path.unlink()
 
+    manager = root/'scripts/manage.mjs'
+    original = manager.read_bytes()
+    for key in (b'release_0_3_7', b'release_0_3_8', b'release_0_3_9', b'release_0_3_10'):
+        line, = [row for row in original.splitlines(True) if row.startswith(b'export const ' + key + b'=')]
+        unlisted = original.replace(b',' + key + b',', b',').replace(b',' + key + b']', b']')
+        assert unlisted != original
+        for label, broken in [('set', unlisted), ('export', original.replace(line, b'')),
+                              ('both', unlisted.replace(line, b''))]:
+            manager.write_bytes(broken)
+            run('source', '旧版升级记录')
+            assert good == snapshot(dist), 'Invalid upgrade history changed a prior release'
+            rejected.append('source/' + key.decode() + '/' + label)
+        manager.write_bytes(original)
+
     run('standard', 'ENOENT', PATH=str(home))
     assert good == snapshot(dist), 'Missing zip command destroyed prior artifacts'
     # Force failure at the final rename boundary, after the other two moves.

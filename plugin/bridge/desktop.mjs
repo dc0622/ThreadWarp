@@ -2,7 +2,7 @@
  * Owned by this sidecar for the life of the local Antigravity window. Both
  * entry points use native UI actions. Never writes to the message editor.
  */
-export function attachRecap(adapter, request) {
+export function attachRecap(adapter, request, mountUpdates=null) {
   const tab = 'sidecar__conversation-recap-sidecar/recap_pane__/';
   const brand = 'ThreadWarp';
   // A native tab may keep its previous title until the next desktop restart.
@@ -486,7 +486,7 @@ export function attachRecap(adapter, request) {
           let score=0;
           for(let k=1;k<=before.length&&line[i-k]===before[before.length-k];k++)score++;
           for(let k=0;k<after.length&&line[next+k]===after[k];k++)score++;
-          hits.push({node,range,score,level});
+          hits.push({node,range,score,level,points:spans.slice(i,next),text:needle});
         }
       }
       if(hits.length<=1) return hits[0];
@@ -520,11 +520,123 @@ export function attachRecap(adapter, request) {
           range.setStart(...spans[i-left]);
           const last=spans[i+right-1];
           range.setEnd(last[0],last[1]+1);
-          best={node,range,length,level:'fragment'};
+          best={node,range,length,level:'fragment',points:spans.slice(i-left,i+right),text:piece};
         }
       }
     }
     return best;
+  }
+  // Retain the full quote for highlighting, but scroll to the clicked word.
+  // A keyword outside the verified match must never authorize a highlight.
+  function focusTarget(hit,keyword) {
+    if(!hit||keyword===null)return null;
+    let points=hit.points;
+    if(keyword) {
+      const at=hit.text.indexOf(keyword);
+      if(at<0)return null;
+      points=points.slice(at,at+keyword.length);
+    }
+    const [last,end]=points.at(-1), range=document.createRange();
+    range.setStart(...points[0]);range.setEnd(last,end+1);
+    // Element boxes inside a Range can include hidden text and empty space.
+    // Check the glyphs of each text node, including split Markdown emphasis.
+    const parts=[];
+    for(const [node,offset] of points) {
+      let part=parts.at(-1);
+      if(keyword || part?.startContainer!==node || offset!==part.endOffset) {
+        part=document.createRange();
+        part.setStart(node,offset);parts.push(part);
+      }
+      part.setEnd(node,offset+1);
+    }
+    return {range,parts};
+  }
+  function visibleText(part,mark,retry) {
+    const owner=part.startContainer.parentElement;
+    if(!shown(owner)||part.collapsed)return false;
+    const boxes=Array.from(part.getClientRects()).filter(r=>r.width&&r.height);
+    return boxes.length>0 && boxes.every(r=>{
+      const y=r.top+r.height/2;
+      // Stay inside the glyph run, away from punctuation edges that can
+      // overlap a transient native scrollbar on an otherwise readable line.
+      const xs=r.width<=24?[r.left+r.width/2]:[r.left+12,r.left+r.width/2,r.right-12];
+      return xs.every(x=>{
+        const top=document.elementFromPoint(x,y);
+        if(top!==owner) {
+          // An overlay scrollbar may intercept a point near a scrollport
+          // edge. This is a reason to wait, never proof of visibility.
+          if(top?.contains(owner)) {
+            const box=top.getBoundingClientRect(),style=getComputedStyle(top);
+            if((top.scrollHeight>top.clientHeight && /auto|scroll/.test(style.overflowY) && Math.min(x-box.left,box.right-x)<=24) ||
+               (top.scrollWidth>top.clientWidth && /auto|scroll/.test(style.overflowX) && box.bottom-y<=24))retry();
+          }
+          return false;
+        }
+        // Over a single-line scroller the owner can receive the event
+        // while its overlay scrollbar still intercepts highlight hit tests.
+        if(mark && CSS.highlights.highlightsFromPoint &&
+           !CSS.highlights.highlightsFromPoint(x,y).some(h=>h.highlight===mark)) {
+          retry();
+          return false;
+        }
+        return true;
+      });
+    });
+  }
+  const questionContent='div[data-testid="user-message-content"][tabindex="0"]';
+  function expandControl({node,id,job,hit,focus,list}) {
+    if(!node)return;
+    const user=isUser(node),bubble='[data-testid="user-message-bubble"]';
+    const field=unique(Array.from(node.querySelectorAll(user?bubble:'[data-markdown-root]')));
+    if(!field||field.closest(stepSelector)!==node||!shown(field))return;
+    const parent=field.parentElement,blocked=excluded+',a,[role=link],pre,code,form,label,[contenteditable=true],[role=dialog],[data-testid*="tool"]';
+    const clipped=el=>el.scrollHeight>el.clientHeight+2;
+    const candidates=clipped(field)?Array.from(parent.children).filter(el=>
+      el!==field && el.matches('button') && !el.closest(bubble+',[data-markdown-root]')):[];
+    // Never search the message body for a label or a clickable descendant.
+    if(user) {
+      if(!node.closest(viewSelector)||field.closest(viewSelector)!==node.closest(viewSelector)||
+         adapter.conflicts(field,id)||field.closest(blocked+',[data-markdown-root]')||
+         (hit&&(!field.contains(hit.range.startContainer)||!field.contains(hit.range.endContainer))))return;
+      const outer=parent!==node && parent.children.length===1 && parent.textContent===field.textContent;
+      const folded=el=>clipped(el)&&/hidden|clip/.test(getComputedStyle(el).overflowY);
+      // Antigravity 2.43.1 clips the direct content div inside an unclipped
+      // bubble. Once expanded it remains focusable but scrolls (overflow:auto).
+      const content=unique(Array.from(field.querySelectorAll('[data-testid="user-message-content"]')));
+      if(content?.parentElement===field && content.matches(questionContent) &&
+         field.matches('div.agy-user-bubble') && parent.matches('.agy-user-bubble-frame') &&
+         Array.from(field.childNodes).every(n=>n===content || n.nodeType===Node.COMMENT_NODE ||
+           (n.nodeType===Node.TEXT_NODE?!n.textContent.trim():n.matches?.('[aria-hidden=true]'))) &&
+         !content.matches('[role]:not([role=group]),[data-markdown-root]') &&
+         !content.closest('[contenteditable]:not([contenteditable=false]),[role=textbox],.surface-composer-card') &&
+         !content.querySelector('button,[role=button],[role=menuitem],input,textarea,select,form,[contenteditable],pre,code,[data-testid*="tool"]') &&
+         (!hit||(content.contains(hit.range.startContainer)&&content.contains(hit.range.endContainer))) &&
+         folded(content))candidates.push(content);
+      const rendered=!focus && job.promptUnique?promptKey(field.textContent):'';
+      const preview=rendered.replace(/(?:…|\.{3})$/u,'');
+      const prompt=promptKey(job.prompt||'');
+      const truncated=preview.length>=8 && prompt.length>=8 &&
+        ((preview.length<prompt.length && prompt.startsWith(preview)) ||
+         (rendered!==preview && preview.startsWith(prompt)));
+      if(folded(field)||(outer&&folded(parent))||truncated) {
+        for(const el of outer?[field,parent]:[field]) {
+          if(el.matches('div,span,button') && (!el.hasAttribute('role')||el.matches('[role=button],[role=group]')) &&
+             (el.getAttribute('aria-label')?.trim()||el.getAttribute('data-agy-original-aria-label')?.trim()||el.title?.trim()) &&
+             !el.querySelector('button,[role=button],input,textarea,select,form,[contenteditable=true],[data-testid*="tool"]'))candidates.push(el);
+        }
+      }
+      if(candidates.length && list.some(n=>n!==node&&isUser(n)&&getStep(n,id)===job.step))return;
+    }
+    return unique(candidates.filter(el=>{
+      if(!shown(el)||el.closest(blocked)||el.querySelector('a,[role=link]')||
+        el.parentElement.closest('button,[role=button],[role=menuitem]')||
+        el.matches(':disabled,[disabled],[aria-disabled=true],[aria-expanded=true]')||
+        el.closest(stepSelector)!==node||adapter.conflicts(el,id)||el.form)return false;
+      const forId=el.getAttribute('aria-controls');
+      if(forId&&forId!==field.id)return false;
+      const names=['aria-label','title','data-agy-original-aria-label'].map(k=>el.getAttribute(k)?.trim()).filter(Boolean);
+      return names.length>0&&names.every(s=>/^(?:展开消息|Expand message)$/i.test(s));
+    }));
   }
   function removeHighlight() {
     clearTimeout(clearFocus);
@@ -542,8 +654,22 @@ export function attachRecap(adapter, request) {
     }
     return false;
   }
-  function reveal(element,range) {
-    element.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+  function reveal(element,range,node) {
+    // scrollIntoView on inline text would also scroll an overflow:hidden
+    // ancestor and silently replace the first line of a collapsed message.
+    let root=element;
+    for(let p=element;p&&p!==node;p=p.parentElement) {
+      if(p.scrollHeight>p.clientHeight+2 && /hidden|clip/.test(getComputedStyle(p).overflowY)) {
+        root=p;
+        // A clipped tail has layout coordinates even when it is invisible.
+        // Keep the message in view if no trusted action can uncover it.
+        if(range) {
+          const box=p.getBoundingClientRect(),target=range.getBoundingClientRect();
+          if(target.top<box.top || target.bottom>box.bottom)range=null;
+        }
+      }
+    }
+    root.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
     if(!range) return;
     // The target may be a single line in a very tall paragraph, or inside a
     // horizontally scrolling code block nested in the vertical chat list.
@@ -553,7 +679,9 @@ export function attachRecap(adapter, request) {
       const horizontal=p.scrollWidth>p.clientWidth+2 && /auto|scroll/.test(style.overflowX);
       if(!vertical && !horizontal) continue;
       const v=p.getBoundingClientRect();
-      const r=Array.from(range.getClientRects()).find(r=>r.width&&r.height)||range.getBoundingClientRect();
+      const bounds=range.getBoundingClientRect();
+      const r=bounds.width<=p.clientWidth&&bounds.height<=p.clientHeight?bounds:
+        Array.from(range.getClientRects()).find(r=>r.width&&r.height)||bounds;
       const dx=horizontal && (r.left<v.left||r.right>v.right) ? r.left-v.left-12 : 0;
       const dy=vertical ? r.top-v.top-p.clientHeight*.35 : 0;
       p.scrollBy({left:dx,top:dy,behavior:'instant'});
@@ -565,6 +693,11 @@ export function attachRecap(adapter, request) {
     if(!active()) return 'changed';
     removeHighlight();
     const started=Date.now(), totalLimit=started+8200, deadline=started+6400;
+    // An invalid keyword authorizes neither expansion nor highlighting. A
+    // valid word may be missing from a truncated preview until it expands.
+    const key=job.keyword;
+    const keyword=key===undefined?'':typeof key==='string'&&key.length<=80&&job.quote.includes(key)
+      ? normalized(key)||null : null;
     let lastLoad = 0, readyAt=0, opened=false, attempt=0;
     // A turn anchor is available before the Markdown of its answer is mounted.
     // Wait for that second render. Don't confuse the initial skeleton with a
@@ -585,13 +718,17 @@ export function attachRecap(adapter, request) {
       if(!readyAt) readyAt=Date.now();
       const nodes=job.speaker==='user'?[current.user]:current.answers;
       const hit=quoteRange(nodes,job);
-      if(job.speaker==='user'&&!opened) {
-        const field=current.user.querySelector('[data-testid="user-message-bubble"]');
-        const toggle=Array.from(current.user.querySelectorAll('[aria-label],[title],[data-agy-original-aria-label]'))
-          .find(el=>visible(el)&&labels(el).some(t=>/^(?:展开消息|Expand message)$/i.test(t)));
-        if(toggle && (!field || field.scrollHeight>field.clientHeight+2 || toggle.scrollHeight>toggle.clientHeight+2 ||
-          !hit || !Array.from(hit.range.getClientRects()).some(r=>r.top>=toggle.getBoundingClientRect().top && r.bottom<=toggle.getBoundingClientRect().bottom))) {
-          opened=true;toggle.click();await delay(130);continue;
+      const focus=focusTarget(hit,keyword);
+      if(!opened && keyword!==null) {
+        const toggle=expandControl({node:hit?.node||unique(nodes),id,job,hit,focus,list});
+        if(toggle){
+          opened=true;
+          // This host ignores clicks during text selection. Send its own
+          // keyboard action directly, without focusing or clearing anything.
+          if(toggle.matches(questionContent)&&document.getSelection()?.isCollapsed===false){
+            toggle.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
+          }else toggle.click();
+          await delay(130);continue;
         }
       }
       const grace=lastLoad?1800:920;
@@ -602,34 +739,46 @@ export function attachRecap(adapter, request) {
       }
       attempt++;
       const node = hit?.node || current.user;
-      const element = hit?.range.startContainer.parentElement || node.querySelector('[data-testid="user-message-bubble"]') || node;
+      const element = focus?.range.startContainer.parentElement || node.querySelector('[data-testid="user-message-bubble"]') || node;
       const original=hit?.range.toString();
       const sameTurn=()=>{
         if(!node.isConnected) return false;
         const turn=locate(steps(),id,job);
         return turn && (node===current.user?turn.user===node:turn.answers.includes(node));
       };
-      const readable=()=>node.contains(hit.range.startContainer) && !hit.range.collapsed &&
-        hit.range.toString()===original && Array.from(hit.range.getClientRects()).some(rect=>inViewport(node,rect));
-      reveal(element,hit?.range);
+      reveal(element,focus?.range,node);
       await delay(100 + attempt * 42);
-      if(!active()) return 'changed';
-      if(!sameTurn()) continue;
-      if(hit && globalThis.Highlight && globalThis.CSS?.highlights && readable()) {
-        const mark=new Highlight(hit.range);
-        CSS.highlights.set('recap-source',mark);
-        // Native jumpTo can finish a smooth scroll or remount Markdown after
-        // the first paint. Only acknowledge a highlight that survived it.
-        await delay(140);
-        if(!active()) {
-          if(CSS.highlights.get('recap-source')===mark) CSS.highlights.delete('recap-source');
-          return 'changed';
+      // Re-scrolling would restart the scrollbar animation. Wait in place
+      // only for a transient hit-test miss, before and after marking.
+      let mark=null, pending=false, settleBy=Math.min(totalLimit,Date.now()+900);
+      const retry=()=>{pending=true;};
+      while(active() && sameTurn() && (!mark || CSS.highlights.get('recap-source')===mark)) {
+        pending=false;
+        if(!focus || !node.contains(hit.range.startContainer) || hit.range.collapsed ||
+           hit.range.toString()!==original)break;
+        if(!focus.parts.every(part=>visibleText(part,mark,retry))) {
+          if(!pending || Date.now()>=settleBy)break;
+          await delay(75);
+          continue;
         }
-        if(CSS.highlights.get('recap-source')!==mark) continue;
-        if(!sameTurn() || !readable()) {removeHighlight();continue;}
-        clearFocus = setTimeout(removeHighlight, 7200);
-        return hit.level;
+        if(mark) {
+          clearFocus = setTimeout(removeHighlight, 7200);
+          return hit.level;
+        }
+        if(!globalThis.Highlight || !globalThis.CSS?.highlights)break;
+        mark=new Highlight(hit.range);
+        CSS.highlights.set('recap-source',mark);
+        // The host may remount Markdown after the first paint.
+        await delay(140);
+        settleBy=Math.min(totalLimit,Date.now()+900);
       }
+      if(!active()) {
+        if(mark && CSS.highlights.get('recap-source')===mark) CSS.highlights.delete('recap-source');
+        return 'changed';
+      }
+      if(mark && CSS.highlights.get('recap-source')!==mark)continue;
+      if(mark)removeHighlight();
+      if(!sameTurn())continue;
       if(hit && attempt<3) continue;
       const box=node.querySelector('[data-testid="user-message-bubble"]')||node;
       if(!inViewport(box,box.getBoundingClientRect())) continue;
@@ -668,17 +817,22 @@ export function attachRecap(adapter, request) {
       await request('recap.ack',{nonce:job.nonce,level,model},3000);
     } catch { await delay(1100); }
   }
+  const canOffer=(active,id)=>!disposed && available && !active && !!id && !document.hidden &&
+    document.hasFocus() && !Array.from(document.querySelectorAll(':modal,[role=dialog][aria-modal=true]')).some(shown);
+  const updates=mountUpdates?.(request,()=>canOffer(isOpen(),conversation()));
   function sync() {
     frame = 0;
     if (disposed) return;
     if(lastPath!==location.pathname){lastPath=location.pathname;onResume();}
     if(!available){
+      updates?.sync(false);
       if(listening){listening='';generation++;removeHighlight();}
       if(btn.isConnected)btn.remove();
       if(composer.isConnected)composer.remove();
       return;
     }
     const active = isOpen(), id = conversation();
+    updates?.sync(canOffer(active,id));
     positionComposer(id);
     if(composer.isConnected || !id) {
       if(btn.isConnected)btn.remove();
@@ -719,7 +873,7 @@ export function attachRecap(adapter, request) {
   function schedule() { if (!frame && !disposed) frame = requestAnimationFrame(sync); }
   const observer = new MutationObserver(schedule);
   observer.observe(document.body, {childList:true,subtree:true,attributes:true,
-    attributeFilter:['src','hidden','aria-pressed','aria-selected','aria-hidden','inert','data-state','aria-controls','aria-checked','aria-expanded','aria-labelledby']});
+    attributeFilter:['src','hidden','aria-pressed','aria-selected','aria-hidden','inert','data-state','aria-controls','aria-checked','aria-expanded','aria-labelledby','open','aria-modal']});
   const events = ['visibilitychange','resize','popstate','focus'];
   for (const type of events) window.addEventListener(type,schedule);
   document.addEventListener('visibilitychange',schedule);
@@ -737,6 +891,7 @@ export function attachRecap(adapter, request) {
     disposed = true;
     generation++;
     observer.disconnect();sizeObserver?.disconnect();
+    updates?.dispose();
     for (const type of events) window.removeEventListener(type,schedule);
     document.removeEventListener('visibilitychange',schedule);
     window.removeEventListener('focus',onResume);
@@ -749,4 +904,195 @@ export function attachRecap(adapter, request) {
   }
   detach.pane=()=>!disposed && isOpen()?conversation():'';
   return detach;
+}
+
+// Only injected when the native updater is present. The closed shadow tree
+// keeps the controls out of the app's menu matching and click delegation.
+// Neither labels, data attributes nor DOM messages can supply an action.
+export function attachUpdates(request,eligible) {
+  const host=document.createElement('div');
+  host.dataset.agyExtRoot='conversation-recap-sidecar';
+  host.dataset.testid='recap-update';
+  const root=host.attachShadow({mode:'closed'});
+  root.innerHTML=`
+    <style>
+      :host{all:initial;display:block;position:fixed;top:82px;right:16px;z-index:99990;
+        width:min(322px,calc(100vw - 32px));color-scheme:light dark;-webkit-app-region:no-drag}
+      section{box-sizing:border-box;max-height:calc(100vh - 98px);overflow:auto;
+        background:var(--card,var(--background,light-dark(#fff,#202024)));
+        color:var(--foreground,light-dark(#1d1d1f,#f5f5f7));overflow-wrap:anywhere;
+        font:13px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+        padding:16px;border:1px solid color-mix(in srgb,currentColor 13%,transparent);
+        border-radius:18px;box-shadow:0 12px 42px #111a3624,0 2px 9px #18204512}
+      header,footer{display:flex;align-items:center;gap:9px}
+      svg{background:linear-gradient(145deg,#13b9e8,#146af2 43%,#6332e7);
+        border-radius:9px;padding:3px;flex:none}
+      strong{font-size:15px;letter-spacing:-.025em;line-height:1.25}
+      p{margin:9px 0 0;opacity:.82;font-variant-numeric:tabular-nums}
+      footer{justify-content:flex-end;flex-wrap:wrap;gap:5px;margin-top:14px}
+      footer:empty{display:none}
+      button{font:inherit;font-weight:500;cursor:pointer;color:inherit;white-space:nowrap;
+        padding:6px 11px;border-radius:999px;border:none;background:color-mix(in srgb,currentColor 7%,transparent)}
+      .skip{margin-right:auto;background:transparent;padding-inline:5px;font-size:12px}
+      .primary{background:#0666c8;color:white;font-weight:600;padding-inline:14px}
+      button:hover{box-shadow:inset 0 0 0 100px #80808023}
+      button:focus-visible{outline:2px solid #4289fc;outline-offset:2px}
+      progress{accent-color:#1781ed;width:100%;height:5px;margin-top:12px}
+      @media(max-height:300px){:host{top:8px}section{max-height:calc(100vh - 16px)}}
+    </style>
+    <section role="region" aria-label="ThreadWarp 更新">
+      <div role="status" aria-live="polite" aria-atomic="true">
+        <header><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.15" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M2.5 6.6 6.8 17.7 11.5 7.2 15.8 17.7 21 4.8M16.8 5.5 21 4.8 21.7 9"/></svg><strong></strong></header>
+        <p></p>
+      </div>
+      <progress hidden aria-label="正在更新"></progress><footer></footer>
+    </section>`;
+  const title=root.querySelector('strong'),description=root.querySelector('p');
+  const progress=root.querySelector('progress'),actions=root.querySelector('footer');
+  let active=false,disposed=false,busy='',queued=null,view=null,timer,step=0;
+  let needsReceipt=false,reservedAt=0,paint=0;
+  function trusted(event) {
+    return event.isTrusted && !disposed && active && host.parentNode===document.body && eligible();
+  }
+  function button(label,action,style='') {
+    const control=document.createElement('button');
+    control.type='button';
+    control.textContent=label;
+    control.className=style;
+    if(action==='later')control.title='24 小时后再提醒';
+    control.addEventListener('click',event=>{
+      event.stopPropagation();
+      if(trusted(event) && event.button===0 && control.parentNode===actions)choose(action);
+    });
+    actions.append(control);
+  }
+  function render() {
+    if(!active || !view || !eligible()){host.remove();return;}
+    const {state,latest,current,canRetry}=view;
+    const key=[state,latest,current,canRetry].join('|');
+    if(key!==title.dataset.view) {
+      title.dataset.view=key;
+      progress.hidden=state!=='installing';
+      actions.replaceChildren();
+      if(state==='available') {
+        title.textContent='ThreadWarp 有新版本';
+        description.textContent='当前 '+current+'  →  正式版 '+latest;
+        button('跳过此版','skip','skip');
+        button('稍后','later');
+        button('立即更新','install','primary');
+      } else if(state==='installing') {
+        title.textContent='正在更新 ThreadWarp';
+        description.textContent='请先保存草稿。安装 '+latest+' 后，完全退出并重新打开 Antigravity 即可生效。';
+      } else if(state==='installed') {
+        title.textContent='ThreadWarp '+latest+' 已安装';
+        description.textContent='请保存草稿，完全退出并重新打开 Antigravity。';
+        button('知道了','close','primary');
+      } else {
+        title.textContent='ThreadWarp 更新未完成';
+        description.textContent=canRetry?'未能安装 '+latest+'，请稍后重试。':'请点 ThreadWarp 侧栏底部的版本号，重新检查更新。';
+        button('关闭','close');
+        if(canRetry)button('重试','install','primary');
+      }
+    }
+    if(!host.isConnected)document.body.append(host);
+  }
+  root.addEventListener('keydown',event=>{
+    if(event.key==='Escape' && !event.isComposing && trusted(event) && view?.state!=='installing') {
+      event.stopPropagation();event.preventDefault();
+      choose(view?.state==='available'?'later':'close');
+    }
+  });
+  function refresh() {
+    // A suspended window must not reuse an unseen card after another window
+    // could have acquired the service's 90-second reservation.
+    if(needsReceipt && view?.state==='available' && Date.now()-reservedAt>=90000) {
+      view=null;
+      host.remove();
+    }
+    void run(view?'status':'poll');
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if(!active || disposed || busy)return;
+    // Recheck the local cache at 2 s and 8 s after activation, then every
+    // 15 s. Only the native service decides when to contact GitHub.
+    const interval=view?.state==='installing'?850:([2000,6000][step++]??15000);
+    timer=setTimeout(refresh,interval);
+  }
+  // A poll reserves a prompt briefly. Acknowledge it only after the card
+  // actually reaches a foreground frame with unobstructed controls.
+  function confirmVisible() {
+    if(paint || !needsReceipt || !host.isConnected || view?.state!=='available')return;
+    paint=requestAnimationFrame(()=>{
+      paint=0;
+      if(!active || busy || view?.state!=='available' || !eligible() ||
+         !host.isConnected || host.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})===false)return;
+      if(Array.from(actions.children).every(el=>{
+        const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+        return r.width>0 && r.height>0 && document.elementFromPoint(x,y)===host && root.elementFromPoint(x,y)===el;
+      }))void run('shown');
+    });
+  }
+  function choose(action) {
+    if(!view)return;
+    // A foreground click can coincide with a status read. Keep one real
+    // click, and only for the exact offer that was visible at that moment.
+    if(busy==='status' || busy==='shown'){queued??={action,view};return;}
+    if(busy)return;
+    if(action==='close'){view=null;render();schedule();return;}
+    void run(action);
+  }
+  async function run(action) {
+    if(disposed || busy || !active)return;
+    if(!eligible()){sync(false);return;}
+    clearTimeout(timer);
+    busy=action;
+    const choice=action!=='poll' && action!=='status';
+    if(action==='install') {view={...view,state:'installing'};render();}
+    const data=choice?{action,version:view.latest}:{action};
+    if(action==='poll')reservedAt=Date.now();
+    let reply;
+    try {reply=await request('recap.update',data,12000);} catch {}
+    busy='';
+    if(disposed)return;
+    if(action==='shown' && reply?.ok){needsReceipt=false;step=0;}
+    if(action==='poll') {
+      if(reply?.prompt===true){view=reply;needsReceipt=true;}
+    } else if(action==='skip'||action==='later') {
+      view=reply?.ok?null:{...view,state:'error',canRetry:false};
+    } else if(reply?.state==='installed' || reply?.state==='installing') {
+      view={...view,state:reply.state,latest:reply.latest||view.latest};
+    } else if(reply?.state==='error' || !reply?.ok) {
+      // A background network failure must not replace an untouched offer
+      // with an unsolicited error. Installation failures remain actionable.
+      if(view.state!=='available' || reply?.canRetry)
+        view={...view,state:'error',canRetry:reply?.canRetry===true && reply.latest===view.latest};
+    } else if(reply.muted || !reply.enabled || ['current','idle','unsupported'].includes(reply.state) ||
+              (reply.state==='available' && reply.latest!==view.latest)) {
+      view=null;
+    }
+    const pending=queued;
+    queued=null;
+    if(pending && pending.view===view && active && eligible()){choose(pending.action);return;}
+    render();schedule();
+    if(action!=='shown')confirmVisible();
+  }
+  function sync(visible) {
+    if(disposed || active===visible)return;
+    active=visible;step=0;
+    if(active)refresh();
+    else {queued=null;clearTimeout(timer);cancelAnimationFrame(paint);paint=0;host.remove();}
+  }
+  // Background windows may stop rendering animation frames immediately.
+  function suspend(){if(document.hidden || !document.hasFocus())sync(false);}
+  window.addEventListener('blur',suspend);
+  document.addEventListener('visibilitychange',suspend);
+  return {
+    sync,
+    dispose() {
+      sync(false);disposed=true;
+      window.removeEventListener('blur',suspend);
+      document.removeEventListener('visibilitychange',suspend);
+    },
+  };
 }

@@ -36,6 +36,9 @@ jobs:
       - name: 检查文档和截图
         run: python3 -IB scripts/check-docs.py
 
+      - name: 核对升级记录、安装包内容和校验失败时的回退
+        run: python3 -IB scripts/check-distribution.py
+
       - name: 构建标准插件
         run: node scripts/build.mjs
 

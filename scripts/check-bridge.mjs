@@ -6,6 +6,7 @@ import {createRecapReceiver} from '../plugin/bridge/receiver.mjs';
 import {navigationAddress,jumpAtSource} from '../plugin/bridge/navigation.mjs';
 import {RecapIntelligence,inferenceModel} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
 import {parseTranscriptText} from '../plugin/sidecars/recap_pane/lib/transcript.mjs';
+import {RecapCache} from '../plugin/sidecars/recap_pane/lib/analyzer.mjs';
 import {testRows} from './recap-cases.mjs';
 import {agyStats} from '../plugin/sidecars/recap_pane/lib/agy.mjs';
 const cid = 'aabbccddeeff';
@@ -33,6 +34,28 @@ try {
   }
   const pane = new RecapIntelligence(temp,{native:true,allowModel:false});
   const transcript={ok:true,...parseTranscriptText(testRows.map(r=>JSON.stringify(r)).join('\n'),{conversationId:cid})};
+  const indexed=new RecapCache().analyze(transcript).turnSummaries[1].aiSide.keywordAnchors;
+  const pick=indexed.find(item=>item.label==='中位耗时');
+  assert(pick && pick.anchor.exactQuote.includes(pick.label));
+  const jump=anchor=>pane.handle(transcript,{action:'jump',anchor,fingerprint:transcript.fingerprint});
+  for (const keyword of [pick.label,undefined]) {
+    const task=jump({...pick.anchor,...(keyword?{keyword}:{})});
+    const {job}=await receive(temp,'primary',{method:'recap.next',conversationId:cid});
+    assert.equal(job.op,'jump');
+    assert.equal(job.quote,pick.anchor.exactQuote);
+    assert.equal(job.keyword,keyword);
+    assert.equal(job.turnIndex,2);
+    assert.equal(job.speaker,'assistant');
+    assert((await receive(temp,'primary',{method:'recap.ack',nonce:job.nonce,level:'quote'})).ok);
+    assert.equal((await task).level,'quote');
+  }
+  for(const keyword of ['',' ','不在引用中的词','a'.repeat(81),null,42,['中位耗时']]) {
+    const response=await jump({...pick.anchor,keyword});
+    assert(!response.ok && response.message.includes('关键词'));
+  }
+  assert(!(await jump({...pick.anchor,keyword:pick.label,expectedBlockHash:'stale'})).ok);
+  assert(!Object.hasOwn(pick.anchor,'keyword'));
+  console.log('✓ 点击的关键词和整句共同抵达主窗口，非关键词入口不串词，错词与过期引用不定位');
   const model={id:transcript.latestModel,label:'Gemini Neon (XHigh)'};
   pane.last.set(model.id,model);
   const action=name=>pane.handle(transcript,{action:name,model:'follow',fingerprint:transcript.fingerprint});

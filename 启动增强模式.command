@@ -8,11 +8,11 @@ if (( $# > 1 )) || [[ $# == 1 && "${1:-}" != --check ]]; then
   exit 2
 fi
 if [[ -n "${SSH_CONNECTION:-}${SSH_CLIENT:-}" ]]; then
-  print -u2 '增强模式仅支持本机操作。请在 Mac 桌面上检查，标准侧栏仍可使用。'
+  print -u2 '增强模式仅支持本机操作。请在 Mac 桌面上检查。若已安装并启用插件，可使用标准侧栏。'
   exit 2
 fi
-if ! command -v node >/dev/null || ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exitCode=(a>22||a===22&&b>=4)&&typeof WebSocket==="function"?0:1'; then
-  print -u2 '请先安装 Node.js 22.4 或更高版本，建议用 24 LTS。'
+if ! command -v node >/dev/null || [[ "$(node -p 'const [a,b]=process.versions.node.split(".").map(Number); (a>22||a===22&&b>=4)&&typeof WebSocket==="function"' 2>/dev/null)" != true ]]; then
+  print -u2 '双击脚本未找到可用的 Node.js 22.4 或更高版本，建议用 24 LTS。请检查 ~/.local/bin、/opt/homebrew/bin 或 /usr/local/bin 中的 node。'
   exit 2
 fi
 
@@ -24,14 +24,16 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const checkOnly=process.argv[2]==='--check';
-const standard='仍可从 Antigravity 工具栏或插件菜单打开 ThreadWarp 标准侧栏。';
-const risk='同机程序可能通过调试接口查看或操作客户端。请只在可信电脑上使用。用 ⌘Q 完全退出后，从普通图标启动可结束本次增强启动。';
+const standard='若已安装并启用插件，可从 Antigravity 工具栏或插件菜单打开 ThreadWarp 标准侧栏。';
+const repair='安装包不完整。请保留原安装文件夹和隐藏备份，重新下载同版本的完整 Mac 安装包，解压到新文件夹。';
+const beforeQuit='请先另存未发送的草稿，等回复结束并保存工作，再用 ⌘Q 完全退出 Antigravity。';
+const risk='同机程序可能通过调试接口查看或操作客户端。请只在可信电脑上使用。结束本次增强启动时，'+beforeQuit+'然后从普通图标重新打开。';
 function fail(message,code=1){
   console.error(message);
   process.exit(code);
 }
 const bridge=await import('./plugin/bridge/host.mjs').catch(()=>null);
-if(typeof bridge?.desktopWindows!=='function')fail('安装包不完整，请重新解压完整的 Mac 安装包。',2);
+if(typeof bridge?.desktopWindows!=='function')fail(repair,2);
 
 function isRunning(){
   const result=spawnSync('/usr/bin/pgrep',['-x','-u',String(process.getuid()),'Antigravity'],{timeout:2000,stdio:'ignore'});
@@ -44,11 +46,11 @@ async function coldStart(){
   });
   if(!app)fail('请将 Antigravity 桌面版安装到系统或个人的“应用程序”文件夹。',2);
   const release=await import('./scripts/release.mjs').catch(()=>null);
-  if(!release)fail('安装包不完整，请重新解压完整的 Mac 安装包。',2);
+  if(!release)fail(repair,2);
   const {cliFor,pluginName}=release;
   let entries;
   try{entries=cliFor().list().filter(item=>item.name===pluginName);}
-  catch{fail('请检查官方 agy 命令及插件安装状态。未启动调试接口。',2);}
+  catch{fail('请检查 ~/.local/bin、/opt/homebrew/bin 或 /usr/local/bin 中的官方 agy 和插件安装状态。未启动调试接口。',2);}
   if(entries.length!==1 || !entries[0].enabled || entries[0].path!==join(homedir(),'.gemini/config/plugins',pluginName)){
     fail('请先安装并启用“ThreadWarp”，再启动增强模式。未启动调试接口。',2);
   }
@@ -70,7 +72,7 @@ let sessionDeadline;
 const unavailable=()=>{
   if(checkOnly)fail('没有确认可用的本机调试接口。'+standard);
   fail((launched?'等待本机调试接口超时。':'当前客户端的本机调试接口不可用。')+
-    '请确认客户端使用默认配置目录，保存工作并用 ⌘Q 完全退出后再试。'+standard);
+    '请确认客户端使用默认配置目录。'+beforeQuit+'然后再双击“启动增强模式.command”。'+standard);
 };
 const timeout=setTimeout(unavailable,limit);
 for(;;){

@@ -60,7 +60,7 @@ function sideBlock(ts,side,data,aiInfo,match) {
   const key=anchor?registerRef(anchor,who):null;
   const link=anchor ? '<button type="button" data-ref="'+key+'" class="chip-btn read-source" title="'+esc(tip)+
     '" aria-label="查看第 '+ts.turnIndex+' 轮'+who+'原文">原文'+icon('ic-pop')+'</button>' : '';
-  const matching=match?refChip(match,icon('ic-target')+'原文 · '+marked(shortText(match.exactQuote,60)),'chip-btn search-hit'):'';
+  const matching=match?refChip(match,icon('ic-target')+'原文 · '+marked(match.exactQuote),'chip-btn search-hit'):'';
   const details=state.tier==='detailed' && aiInfo ? anchors.map(ref=>{
     const excerpt=cleanExcerpt(ref.exactQuote,190);
     if (!excerpt || excerpt===data.text) return '';
@@ -241,7 +241,7 @@ function resultCard(hit,index) {
   return '<article class="match"><div class="marker"><span class="result-num">'+(index+1)+'</span>'+smallLabel(a.turnIndex)+' · '+
     (a.speaker==='user'?'我':hit.kind==='progress'?'AI 进度':'AI 答复')+'</div><h3>'+esc(hit.reason)+'</h3>'+
     '<button type="button" class="quote-match" data-ref="'+key+'">'+marked(cleanExcerpt(a.exactQuote,240))+'</button>'+
-    '<div class="match-actions"><button type="button" class="text-link" data-direct="'+key+'">跳到主对话'+icon('ic-pop')+'</button>'+
+    '<div class="match-actions"><button type="button" class="text-link" data-direct="'+key+'"'+(smart.jumpBusy?' disabled':'')+'>跳到主对话'+icon('ic-pop')+'</button>'+
     '<button type="button" class="text-link" data-ref="'+key+'">查看原文</button>'+
     '<button type="button" class="text-link" data-jump-turn="'+a.turnIndex+'">看这轮</button></div></article>';
 }

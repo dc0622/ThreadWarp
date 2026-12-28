@@ -10,11 +10,11 @@ import {fileURLToPath} from 'node:url';
 
 const core = [
   'check-source.mjs', 'check-editorial.mjs', 'check-paragraphs.mjs',
-  'check-headline.mjs', 'check-privacy.mjs', 'check-usage.mjs'
+  'check-headline.mjs', 'check-privacy.mjs', 'check-usage.mjs', 'check-updates.mjs'
 ];
 const desktop = [
   'check-bridge.mjs', 'check-selection.mjs', 'check-host.mjs', 'check-navigation.cjs',
-  'check-interactions.cjs', 'check-stop.cjs'
+  'check-interactions.cjs', 'check-stop.cjs', 'check-update-ui.cjs'
 ];
 const root = fs.realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const usage = 'node scripts/test-public.mjs [--desktop]';

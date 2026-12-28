@@ -23,8 +23,10 @@ import { RecapCache, computeDeltaSinceTurn } from './lib/analyzer.mjs';
 import { RecapIntelligence, usageEstimate } from './lib/intelligence.mjs';
 import { agyStats, modelKey } from './lib/agy.mjs';
 import { isSource } from './lib/evidence.mjs';
-import { connectDesktop } from '../../bridge/host.mjs';
+import { connectDesktop, installedVersion } from '../../bridge/host.mjs';
 import { copyLightQuoteWithVerify } from './lib/clipboard.mjs';
+import { createUpdates } from './lib/updates.mjs';
+import { installUpdate, readInstallOutcome } from './lib/install-update.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = join(__dirname, 'web');
@@ -40,10 +42,13 @@ const STATIC_ROUTES = new Map([
 
 // The native plugin:// view needs a classic script. Embed only these local, static
 // sources, keeping the clipboard helper identical to the one covered by Node tests.
-function readStaticAsset(asset) {
+function readStaticAsset(asset,nativeUpdates=false) {
   if (!asset.bundle) return readFileSync(asset.file);
   return [
     "(() => { 'use strict';",
+    // Use the loaded service's version even when an older window survives an update.
+    'const runtimeVersion='+JSON.stringify(VERSION)+';',
+    'const nativeUpdates='+JSON.stringify(nativeUpdates)+';',
     copyLightQuoteWithVerify.toString(),
     modelKey.toString(),
     readFileSync(join(WEB_DIR,'features.js'),'utf8'),
@@ -404,7 +409,8 @@ export function createRecapService({
         if(params.action==='current')return {...id,ok:true,live:'',latest:parsed.latestModel,enabled:allowModel};
         if(params.action==='cached')return {...id,ok:true,model:null,entries:[]};
         if(params.action==='jump'||follow)return {...id,ok:false,state:'disconnected',
-          error:params.action==='jump'?'主聊天未连接。请用「启动增强模式」打开 Antigravity。':'无法跟随主聊天。请手选模型，或用「启动增强模式」打开 Antigravity。'};
+          error:id.desktop.retiredVersion?'插件已更新，此窗口仍在运行 ThreadWarp '+id.desktop.retiredVersion+'。请保存草稿，完全退出并重新打开 Antigravity。':
+            params.action==='jump'?'主聊天未连接。请用「启动增强模式」打开 Antigravity。':'无法跟随主聊天。请手选模型，或用「启动增强模式」打开 Antigravity。'};
       }
       const result=await assistant.handle({...parsed,conversationId:idRes.conversationId},params);
       if(showConnection && desktop) result.desktop=connection();
@@ -553,7 +559,13 @@ async function boot() {
     const app = new sdk.SidecarApp();
     const hostBoundConvId = app.config.conversationId || '';
     const appDataDir=resolveAppDataDir(process.env);
-    const desktop=connectDesktop(appDataDir);
+    // Update actions belong exclusively to the authenticated native SDK.
+    // Standalone previews, remote shells and unauthenticated hosts have no
+    // update endpoint, background requests or access to the installation.
+    const nativeUpdates=process.platform==='darwin' && !process.env.SSH_CONNECTION &&
+      !process.env.SSH_CLIENT && Boolean(process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN);
+    const updates=nativeUpdates?createUpdates({current:VERSION,install:installUpdate,installedVersion,readOutcome:readInstallOutcome}):null;
+    const desktop=connectDesktop(appDataDir,updates);
     const service = createRecapService({
       appDataDir, desktop,
       defaultConversationId: hostBoundConvId,
@@ -565,11 +577,16 @@ async function boot() {
       app.page(route, () => {
         const headers = { 'Cache-Control': 'no-store' };
         if (route === '/' || route === '/index.html') headers['Content-Security-Policy'] = CSP_HEADER;
-        return new sdk.Response(readStaticAsset(asset), { contentType: asset.contentType, headers });
+        return new sdk.Response(readStaticAsset(asset,nativeUpdates), { contentType: asset.contentType, headers });
       });
     }
 
-    app.api('/api/health', () => service.handleHealth(), 'GET');
+    app.api('/api/health', () => ({...service.handleHealth(),nativeUpdates}), 'GET');
+    if(updates){
+      app.api('/api/update', async data => new sdk.Response(JSON.stringify(await updates.handle(data)), {
+        contentType: 'application/json; charset=utf-8', headers: { 'Cache-Control': 'no-store' },
+      }), 'POST');
+    }
     // Use the SDK's authenticated read/copy requests. Conversation text stays out of URLs.
     for (const [route, read] of [
       ['index', service.handleIndex],
@@ -584,6 +601,7 @@ async function boot() {
       }), 'POST');
     }
     await app.run();
+    updates?.start();
     return;
   }
 

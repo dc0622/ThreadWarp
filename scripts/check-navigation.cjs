@@ -388,6 +388,159 @@ function fixture(cid,otherId,turns,adapter,mount) {
     try {return adapter().intentUserStepIndex(row,cid);}
     finally {row.remove();for(const v of views)v.dataset.testid='conversation-view';}
   };
+  window.foldMessage=(kind,word)=>{
+    const user=kind==='user';
+    const box=panel.querySelector(user?'[data-testid=user-message-bubble]':'pre');
+    const original=user?turns[1].q:turns[1].a;
+    const i=original.indexOf(word);
+    for(const el of panel.querySelectorAll('[data-probe]'))el.remove();
+    const a=document.createElement('strong'),b=document.createElement('em');
+    a.textContent=word.slice(0,1);b.textContent=word.slice(1);
+    box.replaceChildren(original.slice(0,i),a,b,original.slice(i+word.length));
+    box.style.cssText='font:16px/24px sans-serif;white-space:pre-wrap;margin:0;overflow:hidden;max-height:24px;width:'+(user?34:148)+'px';
+    window.expansions=window.strayClicks=0;
+    function add(tag,parent=box.parentNode) {
+      const el=document.createElement(tag);el.dataset.probe='true';el.textContent='展开';
+      el.setAttribute('aria-label','Expand message');
+      el.onclick=e=>{e.preventDefault();window.strayClicks++;};
+      parent.append(el);return el;
+    }
+    if(kind==='decoys') {
+      add('button',box);
+      const link=add('a');link.href='#';link.setAttribute('role','button');
+      add('span');
+      add('button').dataset.testid='tool-action';
+      add('button').setAttribute('aria-controls','other-message');
+      add('button').disabled=true;
+    } else if(kind!=='clipped') {
+      const button=add('button');
+      if(kind==='fragment')box.textContent=original.slice(0,i);
+      if(user) {
+        button.removeAttribute('aria-label');
+        button.setAttribute('data-agy-original-aria-label','展开消息');
+      }
+      button.onclick=()=>{
+        if(kind==='fragment')box.textContent=original;
+        window.expansions++;box.style.maxHeight='none';button.remove();
+      };
+    }
+    return box.scrollHeight>box.clientHeight;
+  };
+  window.foldQuestion=kind=>{
+    const step=panel.querySelector('[data-testid=user-input-step]');
+    const field=document.createElement('div'),original=turns[2].q;
+    field.dataset.testid='user-message-bubble';
+    field.textContent=kind==='preview'?original.slice(0,42)+'…':original;
+    field.style.whiteSpace='pre-wrap';
+    const target=kind==='outer'?document.createElement('div'):field;
+    if(target!==field)target.append(field);
+    step.replaceChildren(target);
+    if(kind!=='preview')Object.assign(target.style,{maxHeight:'42px',overflow:'hidden'});
+    window.expansions=window.strayClicks=0;
+    const trap=e=>{e.preventDefault();window.strayClicks++;};
+    target.setAttribute(kind==='outer'?'data-agy-original-aria-label':'aria-label','展开消息');
+    target.onclick=trap;
+    if(kind==='decoys') {
+      target.removeAttribute('aria-label');
+      for(const tag of ['span','a','button']) {
+        const child=document.createElement(tag);
+        child.setAttribute('aria-label','展开消息');child.textContent='展开消息';
+        if(tag==='a')child.href='#';
+        if(tag==='button')child.dataset.testid='tool-action';
+        child.onclick=trap;
+        field.append(child);
+      }
+    } else if(kind==='conflict') {
+      const button=document.createElement('button');
+      button.setAttribute('aria-label','Expand message');button.textContent='展开';button.onclick=trap;
+      step.append(button);
+    } else if(kind==='foreign') {
+      field.fixtureFiber={stateNode:field,memoizedProps:{cascadeId:otherId}};
+    } else {
+      target.onclick=()=>{
+        window.expansions++;
+        target.style.maxHeight='none';
+        field.textContent=original;
+      };
+    }
+    return kind==='preview'?!field.textContent.includes('侧边栏'):target.scrollHeight>target.clientHeight;
+  };
+  // 2.43.1 clips the focusable content, not the wider bubble. After opening
+  // it becomes a second scrollport. A non-empty selection suppresses clicks.
+  window.foldContent=kind=>{
+    render(2);
+    const step=panel.querySelector('[data-testid=user-input-step]');
+    step.innerHTML='<h3>您说</h3><div class="agy-user-bubble-frame">'+
+      '<div class="agy-user-bubble overflow-hidden" data-testid="user-message-bubble" style="overflow:hidden">'+
+      '<div data-testid="user-message-content" tabindex="0"><div></div></div>'+
+      '<span aria-hidden="true">⌄</span></div></div>';
+    const frame=step.lastElementChild,field=frame.firstChild,content=field.firstChild;
+    const label=kind==='title'?'title':kind==='original'?'data-agy-original-aria-label':'aria-label';
+    content.setAttribute(label,kind==='title'?'Expand message':'展开消息');
+    content.style.cssText='white-space:pre-wrap;font:16px/24px sans-serif;cursor:pointer;max-height:9em;overflow:hidden;mask-image:linear-gradient(to bottom,black 85%,transparent 100%)';
+    content.firstChild.textContent=turns[2].q;
+    if(kind==='link'){
+      const link=document.createElement('a');link.href='#';frame.replaceWith(link);link.append(frame);
+    }
+    if(kind==='nested'){
+      const wrap=document.createElement('div');content.replaceWith(wrap);wrap.append(content);
+    }
+    if(kind==='unmarked')content.removeAttribute('data-testid');
+    if(kind==='foreign')content.fixtureFiber={stateNode:content,memoizedProps:{cascadeId:otherId}};
+    if(kind==='duplicate'){
+      const copy=content.cloneNode(false);copy.setAttribute('aria-hidden','true');field.append(copy);
+    }
+    if(kind==='inactive')content.tabIndex=-1;
+    if(kind==='disabled')content.setAttribute('aria-disabled','true');
+    if(kind==='editor')frame.setAttribute('role','textbox');
+    if(kind==='conflict')content.title='删除消息';
+    if(kind==='button')content.setAttribute('role','button');
+    if(kind==='tool')content.firstChild.dataset.testid='tool-action';
+    if(kind==='code'||kind==='a')content.append(document.createElement(kind));
+    const selection=document.getSelection();
+    if(kind==='selection')selection.selectAllChildren(step.firstChild);
+    let keys=0,clicks=0;
+    const active=document.activeElement;
+    window.expansions=window.strayClicks=0;
+    step.onclick=step.onkeydown=e=>{
+      e.preventDefault();
+      if(e.target!==content||!['native','selection','title','original'].includes(kind))return void window.strayClicks++;
+      if(e.type==='click'){
+        clicks++;
+        if(!selection.isCollapsed)return;
+      }else if(e.key==='Enter')keys++;
+      else return void window.strayClicks++;
+      window.expansions++;
+      // Some installations keep a translated control's original label.
+      if(kind!=='original')content.removeAttribute(label);
+      Object.assign(content.style,{maxHeight:'40vh',overflowY:'auto',maskImage:'none'});
+    };
+    panel.scrollTop=0;
+    window.contentInfo=()=>({keys,clicks,selection:selection.toString(),active:document.activeElement===active,
+      inside:content.scrollTop,outside:panel.scrollTop,root:field.scrollTop,open:getComputedStyle(content).overflowY==='auto',
+      unchanged:!state.sent&&draft.value==='草稿保留'});
+    window.resetScroll=()=>{content.scrollTop=0;panel.scrollTop=0;};
+    return field.scrollHeight===field.clientHeight&&content.scrollHeight>content.clientHeight+1000;
+  };
+  window.checkWord=(word,user=false)=>{
+    const box=panel.querySelector(user?'[data-testid=user-message-bubble]':'pre');
+    const mark=CSS.highlights.get('recap-source'),range=mark?.values().next().value;
+    const walker=document.createTreeWalker(box,NodeFilter.SHOW_TEXT);
+    const start=box.textContent.indexOf(word),points=[];
+    let pos=0;
+    for(let n;(n=walker.nextNode());)for(let j=0;j<n.length;j++,pos++) {
+      if(pos<start||pos>=start+word.length)continue;
+      const letter=document.createRange();letter.setStart(n,j);letter.setEnd(n,j+1);
+      const r=letter.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+      points.push({seen:!!r.width&&!!r.height&&document.elementFromPoint(x,y)===n.parentElement,
+        marked:!!mark&&range.comparePoint(n,j)===0&&range.comparePoint(n,j+1)===0&&
+          (!CSS.highlights.highlightsFromPoint||CSS.highlights.highlightsFromPoint(x,y).some(h=>h.highlight===mark))});
+    }
+    return {visible:points.length===word.length&&points.every(p=>p.seen&&p.marked),
+      anySeen:points.some(p=>p.seen),registered:!!mark,quote:range?.toString(),
+      x:box.scrollLeft,y:panel.scrollTop,clipped:box.clientHeight<box.scrollHeight,
+      clicks:window.expansions,stray:window.strayClicks};
+  };
   window.read=()=>{
     const range=CSS.highlights.get('recap-source')?.values().next().value;
     return {text:range?.toString(),inside:!!range&&panel.contains(range.startContainer),
@@ -496,13 +649,21 @@ function fixture(cid,otherId,turns,adapter,mount) {
   };
 }
 
-async function run() {
+// Keep the 35 second deadline per profile. Nested question scrollports run
+// separately from the composer and the inactive tab's full socket timeouts.
+async function run(profile) {
+  const primary=profile==='composer';
   const app=resolveTestShell();
-  const {navigationAddress,jumpAtSource}=await import('../plugin/bridge/navigation.mjs');
+  const {navigationAddress,jumpAtSource:sendJump}=await import('../plugin/bridge/navigation.mjs');
   const {createRecapReceiver}=await import('../plugin/bridge/receiver.mjs');
   const {createTurnAdapter}=await import('../plugin/bridge/turns.mjs');
   const {attachRecap}=await import('../plugin/bridge/desktop.mjs');
-  const {navigateToAnchor,promptForJump}=await import('../plugin/sidecars/recap_pane/lib/intelligence.mjs');
+  const {navigateToAnchor:sendAnchor,promptForJump}=await import('../plugin/sidecars/recap_pane/lib/intelligence.mjs');
+  // A timeout can interrupt a live request. Close this profile's sockets
+  // before removing its private directory, without affecting the other run.
+  const stop=new AbortController();
+  const jumpAtSource=(root,id,job)=>sendJump(root,id,job,stop.signal);
+  const navigateToAnchor=(data,root,anchor)=>sendAnchor(data,root,anchor,stop.signal);
   const {parseTranscriptText}=await import('../plugin/sidecars/recap_pane/lib/transcript.mjs');
   const {buildVerifiedAnchor}=await import('../plugin/sidecars/recap_pane/lib/anchor.mjs');
   const {testRows}=await import('./recap-cases.mjs');
@@ -518,42 +679,43 @@ async function run() {
   const sockets=navigationAddress(dir,cid,'01234567').dir;
   const receive=createRecapReceiver(navigationAddress);
   const {chrome,proc}=startChrome(app,path.join(dir,'profile'));
-  const timer=setTimeout(()=>{proc.kill();throw Error('Navigation check timed out');},35000);
-  let ended=false;
-  try {
-    const next={method:'recap.next',conversationId:cid};
-    // Exercise a newly armed watcher before each request. Rapidly creating
-    // and unlinking sockets can coalesce macOS directory notifications.
-    const seen=new Set();
-    for(let i=0;i<96;i++){
-      const listening=receive(dir,'burst',next);
-      await delay(1);
-      const answer=jumpAtSource(dir,cid,{op:'model'});
-      const first=await Promise.race([listening,answer]);
-      assert(first.job?.op==='model','Unix 套接字读取在第 '+(i+1)+' 次超时 '+JSON.stringify(first));
-      const {nonce}=first.job;
-      assert(!seen.has(nonce));
-      seen.add(nonce);
-      const model='test-'+i;
-      assert((await receive(dir,'burst',{method:'recap.ack',nonce,level:'model',model})).ok);
-      assert.deepEqual(await answer,{ok:true,model});
+  let ended=false,timer;
+  async function exercise(){
+    if(primary) {
+      const next={method:'recap.next',conversationId:cid};
+      // Exercise a newly armed watcher before each request. Rapidly creating
+      // and unlinking sockets can coalesce macOS directory notifications.
+      const seen=new Set();
+      for(let i=0;i<96;i++){
+        const listening=receive(dir,'burst',next);
+        await delay(1);
+        const answer=jumpAtSource(dir,cid,{op:'model'});
+        const first=await Promise.race([listening,answer]);
+        assert(first.job?.op==='model','Unix 套接字读取在第 '+(i+1)+' 次超时 '+JSON.stringify(first));
+        const {nonce}=first.job;
+        assert(!seen.has(nonce));
+        seen.add(nonce);
+        const model='test-'+i;
+        assert((await receive(dir,'burst',{method:'recap.ack',nonce,level:'model',model})).ok);
+        assert.deepEqual(await answer,{ok:true,model});
+      }
+      assert.deepEqual(fs.readdirSync(sockets),[]);
+      console.log('✓ 96 次连续真实 Unix 请求，逐条核对唯一回执，残留 0');
+      const old=receive(dir,'old',next);
+      const result=jumpAtSource(dir,cid,{op:'jump',step:0,speaker:'assistant',quote:'版本'});
+      const {job}=await old;
+      const pending=receive(dir,'main',next);
+      const drop={method:'recap.release',nonce:job.nonce};
+      assert(!(await receive(dir,'other',drop)).ok);
+      assert((await receive(dir,'old',drop)).ok);
+      const retry=await pending;
+      assert.equal(retry.job?.nonce,job.nonce);
+      const ack={method:'recap.ack',nonce:job.nonce,level:'missing'};
+      assert(!(await receive(dir,'old',ack)).ok);
+      assert((await receive(dir,'main',ack)).ok);
+      assert(!(await result).ok);
+      console.log('✓ 旧窗口交接、异窗释放与过期回执拒绝');
     }
-    assert.deepEqual(fs.readdirSync(sockets),[]);
-    console.log('✓ 96 次连续真实 Unix 请求，逐条核对唯一回执，残留 0');
-    const old=receive(dir,'old',next);
-    const result=jumpAtSource(dir,cid,{op:'jump',step:0,speaker:'assistant',quote:'版本'});
-    const {job}=await old;
-    const pending=receive(dir,'main',next);
-    const drop={method:'recap.release',nonce:job.nonce};
-    assert(!(await receive(dir,'other',drop)).ok);
-    assert((await receive(dir,'old',drop)).ok);
-    const retry=await pending;
-    assert.equal(retry.job?.nonce,job.nonce);
-    const ack={method:'recap.ack',nonce:job.nonce,level:'missing'};
-    assert(!(await receive(dir,'old',ack)).ok);
-    assert((await receive(dir,'main',ack)).ok);
-    assert(!(await result).ok);
-    console.log('✓ 旧窗口交接、异窗释放与过期回执拒绝');
     const {targetId}=await chrome.send('Target.createTarget',{url:'about:blank'});
     const {sessionId:sid}=await chrome.send('Target.attachToTarget',{targetId,flatten:true});
     await chrome.send('Page.enable',{},sid);
@@ -585,6 +747,39 @@ async function run() {
     await chrome.send('Runtime.addBinding',{name:'ipc'},sid);
     await js('('+fixture+')('+JSON.stringify(cid)+','+JSON.stringify(randomUUID())+','+JSON.stringify(turns)+','+createTurnAdapter+',location=>('+attachRecap+'))');
     await wait('composerInfo()?.pressed==="true"');
+    if(profile==='content'){
+      const word='侧边栏怎么改的',anchor=buildVerifiedAnchor(3,'user',parsed.turns[2].userBlocks[0],word);
+      const inspect='checkWord('+JSON.stringify(word)+',true)';
+      const accepted=['native','selection','title','original'];
+      const rejected=['link','nested','unmarked','foreign','duplicate','inactive','disabled','editor','conflict','button','tool','code','a'];
+      for(const kind of [...accepted,...rejected]){
+        assert(await js('foldContent('+JSON.stringify(kind)+')'),kind);
+        const open=accepted.includes(kind);
+        for(let pass=0;pass<(open?2:1);pass++){
+          if(pass)await js('resetScroll()');
+          assert(!(await js(inspect)).anySeen,kind);
+          const result=await navigateToAnchor(parsed,dir,{...anchor,keyword:word});
+          const target=await js(inspect),info=await js('contentInfo()');
+          const detail=kind+' '+JSON.stringify({result,target,info});
+          assert.equal(result.level,open?'quote':'message',detail);
+          assert(target.stray===0&&info.root===0&&info.active&&info.unchanged,detail);
+          assert.equal(info.selection,kind==='selection'?'您说':'',detail);
+          assert.equal(info.keys,Number(kind==='selection'),detail);
+          assert.equal(info.clicks,Number(open&&kind!=='selection'),detail);
+          if(open){
+            assert(info.open&&info.inside>1000&&info.outside>800&&target.visible&&
+              target.clicks===1&&target.quote===word,detail);
+          }else{
+            assert(!target.registered&&!target.anySeen&&!target.clicks&&!info.open&&!info.inside,detail);
+          }
+        }
+      }
+      await js('detach()');
+      assert.deepEqual(errors,[]);
+      assert.equal(agyStats.requests,0);
+      console.log('✓ 原生提问内容区只展开一次，保留选区与草稿，两次均滚动内外两层并逐字高亮，拒绝链接和伪造控件');
+      return;
+    }
     const models=parseModels('model-xh\tGemini Neon (XHigh)\nmodel-h\tGemini Neon (High)\nmodel-l\tGemini Neon (Low)');
     const live=async ()=>{
       const answer=await jumpAtSource(dir,cid,{op:'model'});
@@ -592,176 +787,178 @@ async function run() {
       return selectModel(models,'follow',answer.model).id;
     };
     assert.equal(await live(),'model-xh');
-    await js('modelLabel("Gemini Neon（高）","Gemini Neon (High)")');
-    assert.equal(await live(),'model-h');
-    await js('modelLabel("","Gemini Neon (XHigh)")');
-    assert.equal(await live(),'model-xh');
-    await js('modelLabel("Gemini Neon（非常に高い）","Gemini Neon (XHigh)")');
-    assert.equal(await live(),'model-xh');
-    await js('modelLabel("Gemini Neon（低い）","Gemini Neon (XHigh)")');
-    assert.equal(await live(),'model-l');
-    await js('modelLabel("Gemini Neon（低い）","Gemini Neon (XHigh)","Current model: Gemini Neon (XHigh)")');
-    assert.equal(await live(),'model-l');
-    for (const text of ['Gemini Neon (Très faible)','Gemini Neon (High + tools)','Gemini 2.5 (Low)']) {
-      const stale=text.includes('2.5')?'Gemini 25 (Low)':'Gemini Neon (XHigh)';
-      await js('modelLabel('+JSON.stringify(text)+','+JSON.stringify(stale)+')');
-      const answer=await jumpAtSource(dir,cid,{op:'model'});
-      assert(answer.ok);assert.equal(answer.model,text);
-      assert.throws(()=>selectModel(models,'follow',answer.model),/手动指定/);
-    }
-    console.log('✓ 日语低档覆盖过期 XHigh，未知档位和不同版本号拒绝套用旧档位');
-    await js('modelLabel("Gemini Neon","Gemini Neon (High)")');
-    assert.equal(await live(),'model-h');
-    await js('modelLabel("Gemini Neon","Gemini Neon (High)","Current model: Gemini Neon (Low)")');
-    assert.equal(await live(),'model-l');
-    await js('modelLabel("Gemini Neon (XHigh)","Gemini Neon (High)")');
-    assert.equal(await live(),'model-xh');
-    await js('modelLabel("Gemini Neon (High)","Gemini Neon (XHigh)")');
-    assert.equal(await live(),'model-h');
-    assert.equal(agyStats.requests,0);
-    console.log('✓ 分屏模型选择器、中英文档位和日语控件、纯图标回读、模型请求 0');
-    async function layout(width) {
-      await chrome.send('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:false},sid);
-      await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
-      const box=await js('composerInfo()');
-      assert(box && box.count===1 && box.visible && box.fits && box.separate,JSON.stringify(box));
-      assert.equal(box.draft,'草稿保留');
-      assert.equal(box.title,box.pressed==='true'?'收起 ThreadWarp':'展开 ThreadWarp');
-      assert.equal(box.accessible,'ThreadWarp');
-      assert.equal(box.content,'ThreadWarp');
-      assert.equal(box.iconCount,1);assert.equal(box.iconHidden,'true');
-      assert.equal(box.iconPath,'M2.5 6.6 6.8 17.7 11.5 7.2 15.8 17.7 21 4.8M16.8 5.5 21 4.8 21.7 9');
-      assert(box.iconWidth>=16,'宽窄布局均须保留清晰图标');
-      if(box.compact){
-        assert.equal(box.text,'');assert.equal(box.labelWidth,0);
-        assert(box.width>=27&&box.width<=34,'紧凑按钮只保留图标和完整悬停提示');
-      }else{
-        assert.equal(box.text,'ThreadWarp');
-        assert(box.labelWidth>55&&box.width>=box.labelWidth+box.iconWidth,'宽布局文字必须完整可见');
-      }
-      return box;
-    }
-    const clickComposer=async width=>{
-      const {x,y}=await layout(width);
-      for(const type of ['mousePressed','mouseReleased']) {
-        await chrome.send('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1},sid);
-      }
-    };
-    await clickComposer(850);
-    await wait('composerInfo()?.pressed==="false"');
-    assert((await js('composerInfo()')).focused);
-    await js('splitToolbar()');
-    await layout(850);
-    assert.equal(await js('composerInfo().pressed'),'false','折叠后不能把仍在的关闭按钮当成开关');
-    await clickComposer(850);
-    await wait('composerInfo()?.pressed==="true"');
-    assert.equal(await live(),'model-h');
-    await js('changeFromHeader()');
-    await wait('composerInfo()?.pressed==="false"');
-    await js('changeFromHeader()');
-    await wait('composerInfo()?.pressed==="true"');
-    await clickComposer(850);
-    await wait('composerInfo()?.pressed==="false"');
-    assert.deepEqual(await js('splitActions()'),{actions:['expand','collapse','expand','collapse'],hint:''});
-    assert.equal(await js('state.sent'),0);
-    await js('restoreSplit()');
-    console.log('✓ 辅助分栏包住主区和原生开关，收起保留路由和透明关闭按钮，原生入口与输入框双向同步，未误触同名消息');
-    await js('hostTabs()');
-    await clickComposer(850);
-    await wait('composerInfo()?.pressed==="true" && composerInfo().compact');
-    assert.equal(await live(),'model-h');
-    await clickComposer(850);
-    await wait('composerInfo()?.pressed==="false" || hostActions().hint.includes("多个")');
-    assert.deepEqual(await js('hostActions()'),{actions:['expand','collapse'],hint:''});
-    await wait('!composerInfo().compact');
-    assert.equal(await js('state.sent'),0);
-    console.log('✓ 侧栏展开后主栏变窄，普通标签、嵌套关闭按钮、同名历史回复均未误点，原生开关展开和收起各 1 次');
-    await js('addRealSwitch()');
-    await clickComposer(850);
-    await wait('hostActions().hint.includes("多个 ThreadWarp 入口")');
-    assert.deepEqual(await js('hostActions().actions'),['expand','collapse']);
-    assert.equal(await js('composerInfo().pressed'),'false');
-    await js('restoreHostTabs()');
-    console.log('✓ 真实 aria-pressed 开关出现两个，未点击任何一个');
-    await js('delayedNative()');
-    await clickComposer(850);
-    await wait('nativeState().open && nativeState().routed');
-    await delay(3200);
-    assert.deepEqual(await js('nativeState()'),{actions:['native'],open:true,routed:true},
-      '原生按钮打开后不得再点击概览、辅助栏或其他控件');
-    assert(await js('document.querySelector("[role=status]")?.textContent.includes("尚未确认")'));
-    assert.equal(await js('state.sent'),0);
-    await js('restoreNative()');
-    console.log('✓ 原生面板已出现但尚未确认展开，等待 3.2 秒仍保持打开，原生点击 1 次、其他点击 0 次');
-    assert((await layout(330)).compact,'330 像素切换紧凑按钮');
-    await clickComposer(330);
-    await wait('composerInfo()?.pressed==="true"');
-    assert((await js('composerInfo()')).focused);
-    assert(!(await layout(850)).compact);
-    assert.equal(await js('state.sent'),0);
-    console.log('✓ 850 与 330 像素真实点击、ThreadWarp 全名与紧凑单图标、开关提示、焦点和草稿保留、没有提交表单');
-    await js('mixedBrands()');
-    await wait('composerInfo()?.pressed==="false"');
-    for(const mode of ['new','legacy']){
-      if(mode==='legacy')await js('swapBrands()');
-      await clickComposer(850);await wait('composerInfo()?.pressed==="true"');
+    if(primary) {
+      await js('modelLabel("Gemini Neon（高）","Gemini Neon (High)")');
       assert.equal(await live(),'model-h');
-      await clickComposer(330);await wait('composerInfo()?.pressed==="false"');
-      assert.equal(await js('state.mistakes'),0);
+      await js('modelLabel("","Gemini Neon (XHigh)")');
+      assert.equal(await live(),'model-xh');
+      await js('modelLabel("Gemini Neon（非常に高い）","Gemini Neon (XHigh)")');
+      assert.equal(await live(),'model-xh');
+      await js('modelLabel("Gemini Neon（低い）","Gemini Neon (XHigh)")');
+      assert.equal(await live(),'model-l');
+      await js('modelLabel("Gemini Neon（低い）","Gemini Neon (XHigh)","Current model: Gemini Neon (XHigh)")');
+      assert.equal(await live(),'model-l');
+      for (const text of ['Gemini Neon (Très faible)','Gemini Neon (High + tools)','Gemini 2.5 (Low)']) {
+        const stale=text.includes('2.5')?'Gemini 25 (Low)':'Gemini Neon (XHigh)';
+        await js('modelLabel('+JSON.stringify(text)+','+JSON.stringify(stale)+')');
+        const answer=await jumpAtSource(dir,cid,{op:'model'});
+        assert(answer.ok);assert.equal(answer.model,text);
+        assert.throws(()=>selectModel(models,'follow',answer.model),/手动指定/);
+      }
+      console.log('✓ 日语低档覆盖过期 XHigh，未知档位和不同版本号拒绝套用旧档位');
+      await js('modelLabel("Gemini Neon","Gemini Neon (High)")');
+      assert.equal(await live(),'model-h');
+      await js('modelLabel("Gemini Neon","Gemini Neon (High)","Current model: Gemini Neon (Low)")');
+      assert.equal(await live(),'model-l');
+      await js('modelLabel("Gemini Neon (XHigh)","Gemini Neon (High)")');
+      assert.equal(await live(),'model-xh');
+      await js('modelLabel("Gemini Neon (High)","Gemini Neon (XHigh)")');
+      assert.equal(await live(),'model-h');
+      assert.equal(agyStats.requests,0);
+      console.log('✓ 分屏模型选择器、中英文档位和日语控件、纯图标回读、模型请求 0');
+      async function layout(width) {
+        await chrome.send('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:false},sid);
+        await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+        const box=await js('composerInfo()');
+        assert(box && box.count===1 && box.visible && box.fits && box.separate,JSON.stringify(box));
+        assert.equal(box.draft,'草稿保留');
+        assert.equal(box.title,box.pressed==='true'?'收起 ThreadWarp':'展开 ThreadWarp');
+        assert.equal(box.accessible,'ThreadWarp');
+        assert.equal(box.content,'ThreadWarp');
+        assert.equal(box.iconCount,1);assert.equal(box.iconHidden,'true');
+        assert.equal(box.iconPath,'M2.5 6.6 6.8 17.7 11.5 7.2 15.8 17.7 21 4.8M16.8 5.5 21 4.8 21.7 9');
+        assert(box.iconWidth>=16,'宽窄布局均须保留清晰图标');
+        if(box.compact){
+          assert.equal(box.text,'');assert.equal(box.labelWidth,0);
+          assert(box.width>=27&&box.width<=34,'紧凑按钮只保留图标和完整悬停提示');
+        }else{
+          assert.equal(box.text,'ThreadWarp');
+          assert(box.labelWidth>55&&box.width>=box.labelWidth+box.iconWidth,'宽布局文字必须完整可见');
+        }
+        return box;
+      }
+      const clickComposer=async width=>{
+        const {x,y}=await layout(width);
+        for(const type of ['mousePressed','mouseReleased']) {
+          await chrome.send('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1},sid);
+        }
+      };
+      await clickComposer(850);
+      await wait('composerInfo()?.pressed==="false"');
+      assert((await js('composerInfo()')).focused);
+      await js('splitToolbar()');
+      await layout(850);
+      assert.equal(await js('composerInfo().pressed'),'false','折叠后不能把仍在的关闭按钮当成开关');
+      await clickComposer(850);
+      await wait('composerInfo()?.pressed==="true"');
+      assert.equal(await live(),'model-h');
+      await js('changeFromHeader()');
+      await wait('composerInfo()?.pressed==="false"');
+      await js('changeFromHeader()');
+      await wait('composerInfo()?.pressed==="true"');
+      await clickComposer(850);
+      await wait('composerInfo()?.pressed==="false"');
+      assert.deepEqual(await js('splitActions()'),{actions:['expand','collapse','expand','collapse'],hint:''});
       assert.equal(await js('state.sent'),0);
-    }
-    await js('restoreBrands();mixedBrands(true)');
-    await clickComposer(850);
-    await wait('document.querySelector("[role=status]")?.textContent.includes("ThreadWarp") && document.querySelector("[role=status]")?.textContent.includes("多个")');
-    assert.equal(await js('state.mistakes'),0);
-    assert.equal(await js('composerInfo().pressed'),'false');
-    await js('restoreBrands()');
-    console.log('✓ 新旧原生品牌交叉开关与模型读取，相似标题和第三方内容不匹配，双入口并存拒绝误点');
-    for(const name of ['对话复盘','ThreadWarp']){
-      await js('hiddenToolbar('+JSON.stringify(name)+')');
+      await js('restoreSplit()');
+      console.log('✓ 辅助分栏包住主区和原生开关，收起保留路由和透明关闭按钮，原生入口与输入框双向同步，未误触同名消息');
+      await js('hostTabs()');
+      await clickComposer(850);
+      await wait('composerInfo()?.pressed==="true" && composerInfo().compact');
+      assert.equal(await live(),'model-h');
+      await clickComposer(850);
+      await wait('composerInfo()?.pressed==="false" || hostActions().hint.includes("多个")');
+      assert.deepEqual(await js('hostActions()'),{actions:['expand','collapse'],hint:''});
+      await wait('!composerInfo().compact');
+      assert.equal(await js('state.sent'),0);
+      console.log('✓ 侧栏展开后主栏变窄，普通标签、嵌套关闭按钮、同名历史回复均未误点，原生开关展开和收起各 1 次');
+      await js('addRealSwitch()');
+      await clickComposer(850);
+      await wait('hostActions().hint.includes("多个 ThreadWarp 入口")');
+      assert.deepEqual(await js('hostActions().actions'),['expand','collapse']);
+      assert.equal(await js('composerInfo().pressed'),'false');
+      await js('restoreHostTabs()');
+      console.log('✓ 真实 aria-pressed 开关出现两个，未点击任何一个');
+      await js('delayedNative()');
+      await clickComposer(850);
+      await wait('nativeState().open && nativeState().routed');
+      await delay(3200);
+      assert.deepEqual(await js('nativeState()'),{actions:['native'],open:true,routed:true},
+        '原生按钮打开后不得再点击概览、辅助栏或其他控件');
+      assert(await js('document.querySelector("[role=status]")?.textContent.includes("尚未确认")'));
+      assert.equal(await js('state.sent'),0);
+      await js('restoreNative()');
+      console.log('✓ 原生面板已出现但尚未确认展开，等待 3.2 秒仍保持打开，原生点击 1 次、其他点击 0 次');
+      assert((await layout(330)).compact,'330 像素切换紧凑按钮');
+      await clickComposer(330);
+      await wait('composerInfo()?.pressed==="true"');
+      assert((await js('composerInfo()')).focused);
+      assert(!(await layout(850)).compact);
+      assert.equal(await js('state.sent'),0);
+      console.log('✓ 850 与 330 像素真实点击、ThreadWarp 全名与紧凑单图标、开关提示、焦点和草稿保留、没有提交表单');
+      await js('mixedBrands()');
+      await wait('composerInfo()?.pressed==="false"');
+      for(const mode of ['new','legacy']){
+        if(mode==='legacy')await js('swapBrands()');
+        await clickComposer(850);await wait('composerInfo()?.pressed==="true"');
+        assert.equal(await live(),'model-h');
+        await clickComposer(330);await wait('composerInfo()?.pressed==="false"');
+        assert.equal(await js('state.mistakes'),0);
+        assert.equal(await js('state.sent'),0);
+      }
+      await js('restoreBrands();mixedBrands(true)');
+      await clickComposer(850);
+      await wait('document.querySelector("[role=status]")?.textContent.includes("ThreadWarp") && document.querySelector("[role=status]")?.textContent.includes("多个")');
+      assert.equal(await js('state.mistakes'),0);
+      assert.equal(await js('composerInfo().pressed'),'false');
+      await js('restoreBrands()');
+      console.log('✓ 新旧原生品牌交叉开关与模型读取，相似标题和第三方内容不匹配，双入口并存拒绝误点');
+      for(const name of ['对话复盘','ThreadWarp']){
+        await js('hiddenToolbar('+JSON.stringify(name)+')');
+        await wait('composerInfo()?.pressed==="false"');
+        await clickComposer(850);
+        await wait('composerInfo()?.pressed==="true" && document.querySelector("iframe")');
+        await clickComposer(850);
+        await wait('document.querySelector("[role=status]")?.textContent.includes("手动关闭")');
+        assert.equal(await js('state.mistakes'),0);
+        assert.equal(await js('state.sent'),0);
+        await js('restoreToolbar()');
+        await wait('composerInfo()?.pressed==="true"');
+      }
+      await js('hiddenToolbar("ThreadWarp",true)');
       await wait('composerInfo()?.pressed==="false"');
       await clickComposer(850);
-      await wait('composerInfo()?.pressed==="true" && document.querySelector("iframe")');
-      await clickComposer(850);
-      await wait('document.querySelector("[role=status]")?.textContent.includes("手动关闭")');
+      await wait('document.querySelector("[role=status]")?.textContent.includes("多个 ThreadWarp 菜单项")');
       assert.equal(await js('state.mistakes'),0);
       assert.equal(await js('state.sent'),0);
       await js('restoreToolbar()');
       await wait('composerInfo()?.pressed==="true"');
+      console.log('✓ 隐藏工具栏时使用官方插件菜单，排除同名干扰和相似项，重复菜单或缺少关闭控件时明确提示');
+      await js('wideModel(true)');
+      const crowded=await layout(458);
+      assert(crowded.compact&&!crowded.docked,'模型名称较长时先缩为图标，保留发送键');
+      await js('wideModel(false)');
+      assert(!(await layout(850)).compact);
+      console.log('✓ 窗口尚宽但模型行空间不足时显示单图标，发送键可见，恢复后显示品牌全名');
+      await js('limitSpace(true)');
+      assert((await layout(330)).docked,'模型行放不下时按钮应移到输入卡片的独立位置');
+      assert.equal(await js('remounts()'),0,'空间不足时不得连续重新挂载');
+      await js('limitSpace(false)');
+      assert(!(await layout(850)).docked);
+      assert.equal(await js('remounts()'),0);
+      console.log('✓ 空间不足时独立显示、恢复原位、两种布局各连续 10 帧重复挂载 0 次');
+      await js('showInput(false)');
+      await wait('document.querySelector("[data-testid=recap-open]")?.getAttribute("aria-pressed")==="true"');
+      assert.deepEqual(await js('(()=>{const b=document.querySelector("[data-testid=recap-open]");return [b.innerText,b.getAttribute("aria-label"),b.title];})()'),
+        ['ThreadWarp','ThreadWarp','收起 ThreadWarp']);
+      assert.equal(await js('document.querySelectorAll("[data-testid=recap-composer]").length'),0);
+      await js('showInput(true)');
+      await wait('composerInfo()?.pressed==="true"');
+      await layout(850);
+      assert.equal(await js('document.querySelectorAll("[data-testid=recap-open]").length'),0,
+        '输入框恢复后，侧边栏中不得继续挂载重复入口');
+      console.log('✓ 输入框临时卸载时出现备用按钮、恢复后仅剩输入框入口');
     }
-    await js('hiddenToolbar("ThreadWarp",true)');
-    await wait('composerInfo()?.pressed==="false"');
-    await clickComposer(850);
-    await wait('document.querySelector("[role=status]")?.textContent.includes("多个 ThreadWarp 菜单项")');
-    assert.equal(await js('state.mistakes'),0);
-    assert.equal(await js('state.sent'),0);
-    await js('restoreToolbar()');
-    await wait('composerInfo()?.pressed==="true"');
-    console.log('✓ 隐藏工具栏时使用官方插件菜单，排除同名干扰和相似项，重复菜单或缺少关闭控件时明确提示');
-    await js('wideModel(true)');
-    const crowded=await layout(458);
-    assert(crowded.compact&&!crowded.docked,'模型名称较长时先缩为图标，保留发送键');
-    await js('wideModel(false)');
-    assert(!(await layout(850)).compact);
-    console.log('✓ 窗口尚宽但模型行空间不足时显示单图标，发送键可见，恢复后显示品牌全名');
-    await js('limitSpace(true)');
-    assert((await layout(330)).docked,'模型行放不下时按钮应移到输入卡片的独立位置');
-    assert.equal(await js('remounts()'),0,'空间不足时不得连续重新挂载');
-    await js('limitSpace(false)');
-    assert(!(await layout(850)).docked);
-    assert.equal(await js('remounts()'),0);
-    console.log('✓ 空间不足时独立显示、恢复原位、两种布局各连续 10 帧重复挂载 0 次');
-    await js('showInput(false)');
-    await wait('document.querySelector("[data-testid=recap-open]")?.getAttribute("aria-pressed")==="true"');
-    assert.deepEqual(await js('(()=>{const b=document.querySelector("[data-testid=recap-open]");return [b.innerText,b.getAttribute("aria-label"),b.title];})()'),
-      ['ThreadWarp','ThreadWarp','收起 ThreadWarp']);
-    assert.equal(await js('document.querySelectorAll("[data-testid=recap-composer]").length'),0);
-    await js('showInput(true)');
-    await wait('composerInfo()?.pressed==="true"');
-    await layout(850);
-    assert.equal(await js('document.querySelectorAll("[data-testid=recap-open]").length'),0,
-      '输入框恢复后，侧边栏中不得继续挂载重复入口');
-    console.log('✓ 输入框临时卸载时出现备用按钮、恢复后仅剩输入框入口');
     const jump=(i,speaker,text)=>{
       const turn=parsed.turns[i];
       const block=speaker==='user'?turn.userBlocks[0]:turn.aiBlocks[0];
@@ -769,51 +966,111 @@ async function run() {
       assert(anchor);
       return navigateToAnchor(parsed,dir,anchor);
     };
-    async function check(i,speaker,text) {
-      const res=await jump(i,speaker,text);
-      assert.equal(res.level,'quote',JSON.stringify(res));
-      const s=await js('read()');
-      assert.equal(s.text,text);assert(s.inside&&s.visible&&s.y>0,JSON.stringify(s));
-      return s;
+    if(primary) {
+      async function check(i,speaker,text) {
+        const res=await jump(i,speaker,text);
+        assert.equal(res.level,'quote',JSON.stringify(res));
+        const s=await js('read()');
+        assert.equal(s.text,text);assert(s.inside&&s.visible&&s.y>0,JSON.stringify(s));
+        return s;
+      }
+      const first=await check(0,'assistant','核对过提交记录');
+      assert(first.remounted && first.x>0);
+      assert.deepEqual(first.loaded,[0]);
+      console.log('✓ 仅挂载回复时跳转首轮、排除分屏同名消息和子代理、横纵滚动、渲染替换后再次高亮',first.x,first.y);
+      for(const part of ['response','child','context']){
+        await js('answerOwner('+JSON.stringify(part)+')');
+        const foreign=await jump(0,'assistant','核对过提交记录');
+        assert.equal(foreign.level,'turn','必须拒绝同一视图内其他会话的回复片段 '+part);
+        assert(!await js('CSS.highlights.has("recap-source")'));
+      }
+      await js('answerOwner("")');
+      await check(0,'assistant','核对过提交记录');
+      const focus='核对过提交记录',full=parsed.turns[0].aiBlocks[0];
+      const whole={...buildVerifiedAnchor(1,'assistant',full,full.text),keyword:focus};
+      for(const vertical of [false,true]){
+        if(vertical)await js('document.querySelector("main pre").style.cssText="white-space:pre-wrap;width:145px;font:15px/21px sans-serif"');
+        else await js('document.querySelector("main pre").scrollLeft=0');
+        const result=await navigateToAnchor(parsed,dir,whole);
+        const target=await js('checkWord('+JSON.stringify(focus)+')');
+        assert.equal(result.level,'quote',JSON.stringify(result));
+        assert(target.visible&&target.quote===full.text&&(vertical?target.y>1400:target.x>1000),JSON.stringify(target));
+      }
+      console.log('✓ 横向代码与高于视口的整段原文，完整高亮且选中词的每个字均在视口内');
+      await js('modelLabel("","Gemini Neon (High)","モデルを選択",true)');
+      const foreignModel=await jumpAtSource(dir,cid,{op:'model'});
+      assert(foreignModel.ok && foreignModel.model==='','禁止使用另一会话的图标按钮模型上下文');
+      await js('modelLabel("Gemini Neon (High)","Gemini Neon (High)")');
+      assert.equal(await js('unknownLayout()'),null,'没有主视图和归属信息时不得信任步号');
+      console.log('✓ 同一视图内错误会话的回复容器和正文均不高亮，恢复正确归属后可定位原句');
+      await js('toggle(false)');
+      await wait('!CSS.highlights.has("recap-source")');
+      await js('toggle(true)');
+      await wait('composerInfo()?.pressed==="true"');
+      await check(1,'assistant','生产环境尚未验证');
+      console.log('✓ 快速关闭再打开、无步号时唯一提问匹配');
+      const {RecapCache}=await import('../plugin/sidecars/recap_pane/lib/analyzer.mjs');
+      const pair=new RecapCache().analyze(parsed).turnSummaries[1].localPairs[0];
+      for(const kind of ['clipped','decoys','assistant','user']){
+        const user=kind==='user';
+        const {anchor,label}=user?pair.user.links.find(l=>l.label==='索引'):pair.ai.links.find(l=>l.label==='中位耗时');
+        const inspect='checkWord('+JSON.stringify(label)+','+user+')';
+        assert(await js('foldMessage('+JSON.stringify(kind)+','+JSON.stringify(label)+')'));
+        assert(!(await js(inspect)).anySeen,'先验证关键词完全藏在折叠区');
+        const result=await navigateToAnchor(parsed,dir,{...anchor,keyword:label});
+        const target=await js(inspect);
+        assert.equal(target.stray,0);
+        if(kind==='clipped'||kind==='decoys') {
+          assert.equal(result.level,'message',JSON.stringify(result));
+          assert(!target.registered&&!target.anySeen&&target.clipped&&!target.clicks,JSON.stringify(target));
+        } else {
+          assert.equal(result.level,'quote',JSON.stringify(result));
+          assert(target.visible&&target.quote===anchor.exactQuote&&!target.clipped&&target.clicks===1,JSON.stringify(target));
+        }
+      }
+      assert(!(await navigateToAnchor(parsed,dir,{...pair.ai.links[0].anchor,keyword:'导出功能'})).ok);
+      assert(!(await navigateToAnchor(parsed,dir,{...whole,keyword:full.text.slice(0,81)})).ok);
+      console.log('✓ 折叠答复与提问只点同一条消息的原生展开按钮，拆分词逐字可见，不可展开只标消息，不点正文、工具或链接');
+      const tail='60 毫秒',cut=pair.ai.links.find(l=>l.label==='中位耗时').anchor;
+      assert(await js('foldMessage("fragment",'+JSON.stringify(tail)+')'));
+      assert(!(await js('document.querySelector("main pre").textContent')).includes(tail));
+      const revealed=await navigateToAnchor(parsed,dir,{...cut,keyword:tail});
+      const suffix=await js('checkWord('+JSON.stringify(tail)+')');
+      assert.equal(revealed.level,'quote',JSON.stringify(revealed));
+      assert(suffix.visible&&suffix.quote===cut.exactQuote&&suffix.clicks===1&&!suffix.stray,JSON.stringify(suffix));
+      console.log('✓ 截短的消息原本不含关键词，单次展开后重新核对整句和关键词');
+      await check(2,'user','侧边栏怎么改的');
+      console.log('✓ 自动展开、超长用户提问末尾可见');
+      await js('document.body.insertAdjacentHTML("beforeend",\'<div style="position:fixed;inset:0;background:white;z-index:100"></div>\')');
+      const covered=await jump(2,'user','侧边栏怎么改的');
+      assert(!covered.ok && !await js('CSS.highlights.has("recap-source")'));
+      console.log('✓ 遮挡时禁止成功回执');
+      await js('document.body.lastElementChild.remove()');
+      const word='侧边栏怎么改的',question=buildVerifiedAnchor(3,'user',parsed.turns[2].userBlocks[0],word);
+      for(const kind of ['bubble','preview','outer','decoys','conflict','foreign']){
+        assert(await js('foldQuestion('+JSON.stringify(kind)+')'),kind);
+        for(let pass=0;pass<(kind==='bubble'?2:1);pass++){
+          const result=await navigateToAnchor(parsed,dir,{...question,keyword:word});
+          const target=await js('checkWord('+JSON.stringify(word)+',true)');
+          assert.equal(target.stray,0,kind);
+          if(['bubble','preview','outer'].includes(kind)){
+            assert.equal(result.level,'quote',kind+' '+JSON.stringify(result));
+            assert(target.visible&&target.quote===word&&target.clicks===1,kind+' '+JSON.stringify(target));
+          }else{
+            assert.equal(result.level,'message',kind+' '+JSON.stringify(result));
+            assert(!target.registered&&!target.anySeen&&!target.clicks,kind+' '+JSON.stringify(target));
+          }
+        }
+      }
+      console.log('✓ 原生气泡、短预览和外层控件只展开一次，拒绝正文控件、冲突入口和异属气泡');
     }
-    const first=await check(0,'assistant','核对过提交记录');
-    assert(first.remounted && first.x>0);
-    assert.deepEqual(first.loaded,[0]);
-    console.log('✓ 仅挂载回复时跳转首轮、排除分屏同名消息和子代理、横纵滚动、渲染替换后再次高亮',first.x,first.y);
-    for(const part of ['response','child','context']){
-      await js('answerOwner('+JSON.stringify(part)+')');
-      const foreign=await jump(0,'assistant','核对过提交记录');
-      assert.equal(foreign.level,'turn','必须拒绝同一视图内其他会话的回复片段 '+part);
-      assert(!await js('CSS.highlights.has("recap-source")'));
-    }
-    await js('answerOwner("")');
-    await check(0,'assistant','核对过提交记录');
-    await js('modelLabel("","Gemini Neon (High)","モデルを選択",true)');
-    const foreignModel=await jumpAtSource(dir,cid,{op:'model'});
-    assert(foreignModel.ok && foreignModel.model==='','禁止使用另一会话的图标按钮模型上下文');
-    await js('modelLabel("Gemini Neon (High)","Gemini Neon (High)")');
-    assert.equal(await js('unknownLayout()'),null,'没有主视图和归属信息时不得信任步号');
-    console.log('✓ 同一视图内错误会话的回复容器和正文均不高亮，恢复正确归属后可定位原句');
-    await js('toggle(false)');
-    await wait('!CSS.highlights.has("recap-source")');
-    await js('toggle(true)');
-    await wait('composerInfo()?.pressed==="true"');
-    await check(1,'assistant','生产环境尚未验证');
-    console.log('✓ 快速关闭再打开、无步号时唯一提问匹配');
-    await check(2,'user','侧边栏怎么改的');
-    console.log('✓ 自动展开、超长用户提问末尾可见');
-    await js('document.body.insertAdjacentHTML("beforeend",\'<div style="position:fixed;inset:0;background:white;z-index:100"></div>\')');
-    const covered=await jump(2,'user','侧边栏怎么改的');
-    assert(!covered.ok && !await js('CSS.highlights.has("recap-source")'));
-    console.log('✓ 遮挡时禁止成功回执');
-    await js('document.body.lastElementChild.remove()');
     const switched=jump(0,'assistant','核对过提交记录');
     await wait('state.loaded.at(-1)===0');
     await js('switchAway()');
     const stale=await switched;
     assert(!stale.ok&&stale.message.includes('切换会话'));
     assert(!await js('CSS.highlights.has("recap-source")'));
-    console.log('✓ 重复提问禁止文本推断、切换会话取消在途跳转');
+    if(primary)console.log('✓ 重复提问禁止文本推断、切换会话取消在途跳转');
     await js('detach()');
     assert.equal(await js('document.querySelectorAll("[data-testid=recap-composer],[data-testid=recap-open]").length'),0);
     const routes=[randomUUID(),randomUUID(),randomUUID()];
@@ -843,34 +1100,75 @@ async function run() {
       return hit?.toString()===${JSON.stringify(quote)} && main.contains(hit.startContainer) && main.scrollTop>0 &&
         [...hit.getClientRects()].some(r=>main.contains(document.elementFromPoint(r.left+1,r.top+r.height/2)));
     })()`),'隐藏关闭按钮时应定位主对话原句');
-    for(const invalid of ['foreignPanel','collapsedParent','similarTitle','similarNewTitle','outsideAux']){
-      await aux(invalid,1,false,false);
-      assert(!await js('CSS.highlights.has("recap-source")'),invalid+' 应清除原句高亮');
-      await aux('native',1,true,false);
+    if(primary) {
+      // Place the actual quote at the scrollport edge regardless of font or
+      // line wrapping. Clip the response, not the browser hit-test APIs.
+      assert(await js(`(()=>{
+        const main=document.querySelector('main'),answer=main.querySelector('[data-testid=agent-response]');
+        const hit=CSS.highlights.get('recap-source').values().next().value;
+        const line=document.createElement('span');
+        line.style.cssText='display:block;text-align:right;white-space:nowrap';
+        hit.surroundContents(line);
+        main.style.scrollbarWidth='none';
+        line.scrollIntoView({block:'center'});
+        answer.style.clipPath='inset(0 22px 0 0)';
+        const r=line.getBoundingClientRect();
+        return document.elementFromPoint(r.right-12,r.top+r.height/2)===main;
+      })()`),'测试起点必须确实挡住行尾');
+      const retry=navigateToAnchor({...parsed,conversationId:routes[1]},dir,anchor);
+      await wait('!CSS.highlights.has("recap-source")');
+      await delay(700);
+      await js('document.querySelector("main [data-testid=agent-response]").style.clipPath=""');
+      assert.equal((await retry).level,'quote');
+      assert(await js(`(()=>{
+        const mark=CSS.highlights.get('recap-source'),hit=mark?.values().next().value;
+        if(hit?.toString()!==${JSON.stringify(quote)})return false;
+        const r=hit.getBoundingClientRect(),x=r.right-12,y=r.top+r.height/2;
+        return document.elementFromPoint(x,y)===hit.startContainer.parentElement &&
+          (!CSS.highlights.highlightsFromPoint||CSS.highlights.highlightsFromPoint(x,y).some(h=>h.highlight===mark));
+      })()`),'行尾恢复后必须重新核验同一原句的真实高亮');
+      console.log('✓ 贴边文字暂时被遮挡，移除遮挡后重新核验主聊天高亮');
     }
-    await aux('restoreClose',1,true,false);
-    console.log('✓ 无 tab 路由、iframe 和可见关闭按钮时仍能读取 Low 并定位原句，异属正文、折叠父级、相似标题和非辅助区均拒绝');
-    await aux('transparent',1,true,true);
-    await aux('opaque',1,true,true);
-    await aux('overview',1,false,true);
-    console.log('✓ 原生辅助标签跨会话切换，缺少 tab、关闭按钮透明、非活动标签残留路由时的 Unix 收件');
-    await aux('official',1,true,true);
-    await aux('collapsed',1,false,true);
-    await aux('expanded',1,true,true);
-    console.log('✓ 官方开关仅改变 aria-pressed，折叠后保留完整 tab 路由仍停止收件，重开恢复');
-    await aux('silentRoute',2,true,true);
-    await aux('beforeFrame',2,false,false);
-    await aux('frameOnly',2,true,false);
-    console.log('✓ 无 DOM 变动的 SPA 会话切换及延迟写入 iframe.src 均恢复正确会话收件，未误点按钮');
+    if(!primary) {
+      for(const invalid of ['foreignPanel','collapsedParent','similarTitle','similarNewTitle','outsideAux']){
+        await aux(invalid,1,false,false);
+        assert(!await js('CSS.highlights.has("recap-source")'),invalid+' 应清除原句高亮');
+        await aux('native',1,true,false);
+      }
+      await aux('restoreClose',1,true,false);
+      console.log('✓ 无 tab 路由、iframe 和可见关闭按钮时仍能读取 Low 并定位原句，异属正文、折叠父级、相似标题和非辅助区均拒绝');
+      await aux('transparent',1,true,true);
+      await aux('opaque',1,true,true);
+      await aux('overview',1,false,true);
+      console.log('✓ 原生辅助标签跨会话切换，缺少 tab、关闭按钮透明、非活动标签残留路由时的 Unix 收件');
+      await aux('official',1,true,true);
+      await aux('collapsed',1,false,true);
+      await aux('expanded',1,true,true);
+      console.log('✓ 官方开关仅改变 aria-pressed，折叠后保留完整 tab 路由仍停止收件，重开恢复');
+      await aux('silentRoute',2,true,true);
+      await aux('beforeFrame',2,false,false);
+      await aux('frameOnly',2,true,false);
+      console.log('✓ 无 DOM 变动的 SPA 会话切换及延迟写入 iframe.src 均恢复正确会话收件，未误点按钮');
+    }
     await js('detach()');
     assert.equal(await js('document.querySelectorAll("[data-testid=recap-composer],[data-testid=recap-open]").length'),0);
     assert.equal(agyStats.requests,0);
     assert.deepEqual(errors,[]);
+  }
+  try {
+    const timeout=new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error('Navigation check timed out: '+profile)),35000);
+    });
+    await Promise.race([exercise(),timeout]);
   } finally {
-    ended=true;clearTimeout(timer);
+    ended=true;clearTimeout(timer);stop.abort();
     if(proc.exitCode===null && proc.signalCode===null) {const done=once(proc,'exit');proc.kill();await done;}
     if(!sockets.startsWith(dir)&&!fs.readdirSync(sockets).length) fs.rmdirSync(sockets);
     fs.rmSync(dir,{recursive:true,force:true,maxRetries:3});
   }
 }
-run().catch(e=>{console.error(e);process.exitCode=1;});
+Promise.allSettled([run('composer'),run('tabs'),run('content')]).then(results=>{
+  for(const result of results)if(result.status==='rejected'){
+    console.error(result.reason);process.exitCode=1;
+  }
+});

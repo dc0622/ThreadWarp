@@ -95,9 +95,12 @@ export function createRecapReceiver(navigationAddress) {
               !j.nonce.startsWith(name.slice(-8)) || pending.has(j.nonce)) return peer.destroy();
           if (j.op !== 'model' && (j.op !== 'jump' || !Number.isSafeInteger(j.step) || j.step < 0 ||
               !['user','assistant'].includes(j.speaker) || typeof j.quote !== 'string' || j.quote.length > 1200)) return peer.destroy();
+          if (Object.hasOwn(j,'keyword') && (j.op!=='jump' || typeof j.keyword!=='string' ||
+              j.keyword.length>80 || !j.keyword.trim() || !j.quote.includes(j.keyword))) return peer.destroy();
           key = j.nonce;
           pending.set(key, {sender, peer, release});
           finish({ok:true, job:{nonce:key, op:j.op, step:j.step, speaker:j.speaker, quote:j.quote,
+            ...(j.keyword?{keyword:j.keyword}:{}),
             ...(j.promptUnique===true && typeof j.prompt==='string' && j.prompt.length<=128 ? {prompt:j.prompt,promptUnique:true} : {}),
             occurrence:j.occurrence, before:j.before, after:j.after, turnIndex:j.turnIndex}});
         });

@@ -7,9 +7,10 @@
  */
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdirSync,mkdtempSync,realpathSync,rmSync,readdirSync,writeFileSync,existsSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
+import {cpSync,readFileSync,mkdirSync,mkdtempSync,realpathSync,rmSync,readdirSync,writeFileSync,existsSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {registerHooks} from 'node:module';
 import {homedir} from 'node:os';
@@ -18,6 +19,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {requests,testRows} from './recap-cases.mjs';
 import {resolveTestShell,freshProfile} from './test-shell.cjs';
+import {createUpdates} from '../plugin/sidecars/recap_pane/lib/updates.mjs';
 
 async function until(fn,what,limit=6000) {
   const end=Date.now()+limit;
@@ -27,6 +29,61 @@ async function until(fn,what,limit=6000) {
     await delay(40);
   } while(Date.now()<end);
   throw Error('Timed out: '+what);
+}
+
+// Exercise the production update journal, private transport and controls.
+// Supply local release metadata and pause at the installer boundary. This
+// browser test must never contact GitHub or perform a real installation.
+function updateFixture(current,installedVersion) {
+  const calls=[],transactions=new Set(),home=mkdtempSync(join(homedir(),'update-check-'));
+  let step=0,release,bytes,finish,barrier;
+  const service=createUpdates({current,home,installedVersion,
+    lookup:async()=>{if(!release)throw Error('offline');return release;},
+    download:async target=>{assert.deepEqual(target,release);return bytes;},
+    install:async ({transactionId,...request})=>{
+      assert.match(transactionId,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      assert(!transactions.has(transactionId));
+      transactions.add(transactionId);
+      assert.deepEqual(request,{current,version:release.version,bytes,sha256:release.sha256});
+      return new Promise((resolve,reject)=>{
+        finish=result=>{
+          finish=null;
+          if(result==='error')reject(Error('安装中断。'));
+          else resolve({version:request.version});
+        };
+      });
+    }});
+  return {
+    calls,
+    started:()=>until(()=>finish,'installer boundary'),
+    async offer(expected='available'){
+      if(expected==='available')step++;
+      const version=current.replace(/\d+$/,part=>String(Number(part)+step));
+      bytes=Buffer.from(JSON.stringify({version}));
+      release=expected==='error'?null:{version,size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
+      const state=await service.handle({action:'check'});
+      assert.equal(state.state,expected);
+      return version;
+    },
+    async finish(result){
+      await until(()=>finish,'installer boundary');
+      finish(result);
+      await until(async()=>(await service.handle({action:'status'})).state===result,'installer result');
+    },
+    async hold(){
+      barrier=Promise.withResolvers();
+      await until(()=>barrier.waiting,'pending status read');
+    },
+    resume(){assert(barrier?.waiting);barrier.resolve();barrier=null;},
+    async handle(request){
+      calls.push(request);
+      if(request.action==='status' && barrier){
+        barrier.waiting=true;
+        await barrier.promise;
+      }
+      return {...await service.handle(request),extra:'must stay in the service'};
+    },
+  };
 }
 
 async function bridgeWorker(){
@@ -39,15 +96,39 @@ async function bridgeWorker(){
     const result=next(specifier,context);
     if(specifier!==url) return result;
     assert.equal(result.format,'module');
-    return {...result,source:Buffer.from(result.source).toString('utf8')+'\nexport {windows,openWindow,trackWindows};\n'};
+    return {...result,source:Buffer.from(result.source).toString('utf8')+'\nexport {windows,openWindow,trackWindows,updateChannel};\n'};
   }});
-  const {windows,openWindow,trackWindows}=await import(url);
+  const {windows,openWindow,trackWindows,updateChannel}=await import(url);
   hook.deregister();
   const {createRecapReceiver}=await import('../plugin/bridge/receiver.mjs');
   const {navigationAddress}=await import('../plugin/bridge/navigation.mjs');
   const receive=createRecapReceiver(navigationAddress);
   const entries=new Map();
+  let updates=null;
   async function handle(op,id) {
+    if(op==='updates'){
+      const fixture=updateFixture(id);
+      const version=await fixture.offer(),channel=updateChannel(fixture);
+      const install={action:'install',version};
+      for(const message of [install,{action:'shown',version},{action:'poll',version},{action:'check'},{action:'configure'}])
+        assert(!(await channel(message)).ok);
+      assert.equal(fixture.calls.length,0);
+      const result=await channel({action:'poll'});
+      assert(result.prompt && !Object.hasOwn(result,'extra'));
+      assert(!(await channel({action:'shown',version:id})).ok);
+      assert((await channel({action:'shown',version})).ok);
+      assert(!(await channel({...install,version:id})).ok);
+      assert((await channel({action:'skip',version,conversationId:randomUUID()})).ok);
+      assert(!(await channel(install)).ok);
+      assert.deepEqual(fixture.calls,[{action:'poll'},{action:'shown',version},{action:'skip',version}]);
+      updates=updateFixture(id);
+      return true;
+    }
+    if(op==='offer')return updates.offer(id);
+    if(op==='finish'){await updates.finish(id);return true;}
+    if(op==='hold'){await updates.hold();return true;}
+    if(op==='resume'){updates.resume();return true;}
+    if(op==='calls')return updates.calls;
     if(op==='discover'){
       const {tabs,conversations}=id;
       const {createRecapService}=await import('../plugin/sidecars/recap_pane/main.mjs');
@@ -98,7 +179,7 @@ async function bridgeWorker(){
       const entry=openWindow(port,target,root,receive,()=>entries.get(id)===entry,connected=>{
         if(!connected)entries.delete(id);
         resolve(connected);
-      },entries);
+      },entries,updates);
       entries.set(id,entry);
     });
   }
@@ -166,6 +247,266 @@ async function protocol(url) {
   })};
 }
 
+// Only this isolated test browser can inspect the closed shadow tree. Use
+// real pointer events except for an explicit negative test of .click().
+async function updateCard(tab,label='',synthetic=false){
+  const {client}=tab;
+  const {root}=await client.send('DOM.getDocument');
+  const {nodeId}=await client.send('DOM.querySelector',{nodeId:root.nodeId,selector:'[data-testid=recap-update]'});
+  if(!nodeId)return null;
+  const {node}=await client.send('DOM.describeNode',{nodeId,pierce:true,depth:1});
+  const [tree]=node.shadowRoots;
+  assert.equal(tree.shadowRootType,'closed');
+  const {object}=await client.send('DOM.resolveNode',{backendNodeId:tree.backendNodeId});
+  function inspect(label,synthetic){
+    const controls=Array.from(this.querySelectorAll('button'));
+    const box=this.querySelector('section'),bounds=box.getBoundingClientRect();
+    const button=controls.find(el=>el.textContent===label);
+    if(synthetic)button.click();
+    const hit=button?.getBoundingClientRect();
+    return {title:this.querySelector('strong').textContent,detail:this.querySelector('p').textContent,
+      actions:controls.map(el=>el.textContent),busy:!this.querySelector('progress').hidden,
+      fits:bounds.left>=0 && bounds.right<=innerWidth && bounds.bottom<=innerHeight &&
+        box.scrollWidth<=box.clientWidth && controls.every(el=>{
+          const r=el.getBoundingClientRect();
+          return this.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===el;
+        }),
+      shade:getComputedStyle(box).backgroundColor,
+      point:hit?{x:hit.x+hit.width/2,y:hit.y+hit.height/2}:null};
+  }
+  const {result,exceptionDetails}=await client.send('Runtime.callFunctionOn',{
+    objectId:object.objectId,functionDeclaration:inspect.toString(),
+    arguments:[{value:label},{value:synthetic}],returnByValue:true,
+  });
+  await client.send('Runtime.releaseObject',{objectId:object.objectId});
+  assert(!exceptionDetails,exceptionDetails?.text);
+  const info=result.value;
+  assert(info.fits,JSON.stringify(info));
+  if(label){
+    assert(info.point,label);
+    if(!synthetic)for(const type of ['mousePressed','mouseReleased'])
+      await client.send('Input.dispatchMouseEvent',{...info.point,type,button:'left',clickCount:1});
+  }
+  return info;
+}
+async function checkUpdates(host,first,second,current) {
+  assert(await host.send('updates',current));
+  assert.equal(await host.send('offer','current'),current);
+  const present=()=>first.js('!!document.querySelector("[data-testid=recap-update]")');
+  const gone=()=>until(async()=>!await present(),'no desktop prompt');
+  const contains=async predicate=>until(async()=>{
+    const info=await updateCard(first);
+    return info && predicate(info) && info;
+  },'update card');
+  const offer=()=>contains(info=>info.actions.includes('立即更新'));
+  const receipt=version=>until(async()=>(await host.send('calls')).some(c=>c.action==='shown' && c.version===version),'visible receipt');
+  const toggle=async open=>{
+    await first.native(open);
+    await until(async()=>(await first.state()).pressed===String(open),'native panel');
+  };
+  await first.native(true);
+  assert(await host.send('attach',first.id));
+  await first.mounted();
+  await first.js('document.querySelector("textarea").focus()');
+  await delay(120);
+  assert.deepEqual(await host.send('calls'),[]);
+  await toggle(false);
+  await until(async()=>(await host.send('calls')).length===1,'current version');
+  assert(!await present());
+  await toggle(true);
+  await host.send('offer','error');
+  await toggle(false);
+  await until(async()=>(await host.send('calls')).length===2,'offline');
+  assert(!await present());
+  const {client}=first;
+  await client.send('Page.setWebLifecycleState',{state:'frozen'});
+  await client.send('Page.setWebLifecycleState',{state:'active'});
+  assert((await first.state()).hidden);
+  const latest=await host.send('offer');
+  await delay(2250);
+  assert.equal((await host.send('calls')).length,2,'background window must not claim an offer');
+  assert(!await present());
+  await first.js('document.body.appendChild(document.createElement("div")).style.cssText="position:fixed;inset:0;z-index:100001"');
+  await client.send('Emulation.setFocusEmulationEnabled',{enabled:true});
+  await until(present,'covered update');
+  await delay(130);
+  assert(!(await host.send('calls')).some(c=>c.action==='shown'),'covered prompt was not seen');
+  await first.js('document.querySelector("body > div[style*=\\"100001\\"]").remove()');
+  await receipt(latest);
+  const preview=await offer();
+  assert.equal(preview.detail,'当前 '+current+'  →  正式版 '+latest);
+  assert.deepEqual(preview.actions,['跳过此版','稍后','立即更新']);
+  assert(await first.js('document.activeElement===document.querySelector("textarea")'));
+  assert(await first.js('document.querySelector("[data-testid=recap-update]").shadowRoot===null'));
+  await updateCard(first,'立即更新',true);
+  await delay(150);
+  assert(!(await host.send('calls')).some(c=>c.action==='install'));
+  console.log('✓ 同版、断网、后台窗口均不打扰，提示被遮挡时不确认，按钮可见时才写入一次展示记录');
+  const before=(await host.send('calls')).length;
+  await second.native(false);
+  assert(await host.send('attach',second.id));
+  await second.mounted();
+  await until(async()=>(await host.send('calls')).length>before,'second poll');
+  assert(!await second.js('!!document.querySelector("[data-testid=recap-update]")'));
+  assert(await host.send('close',second.id));await second.clean();
+  await toggle(true);await gone();await toggle(false);await offer();
+  await first.js('document.body.appendChild(document.createElement("dialog")).showModal()');
+  await gone();
+  await first.js('document.querySelector("dialog").close()');
+  await offer();
+  console.log('✓ 更新提示只在侧栏收起后出现，双窗去重、保留输入焦点、脚本点击无效，拒绝越权操作与错误版本');
+  await client.send('Emulation.setDeviceMetricsOverride',{width:312,height:255,deviceScaleFactor:1,mobile:false});
+  const colors=[];
+  for(const value of ['light','dark']){
+    await client.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value}]});
+    colors.push((await offer()).shade);
+  }
+  assert.notEqual(colors[0],colors[1]);
+  await updateCard(first,'稍后');await gone();
+  await toggle(true);await toggle(false);await delay(170);assert(!await present());
+  await toggle(true);
+  const skipped=await host.send('offer');
+  await toggle(false);await offer();await receipt(skipped);
+  await updateCard(first,'跳过此版');await gone();
+  await toggle(true);
+  const closed=await host.send('offer');await toggle(false);await offer();await receipt(closed);
+  await host.send('close',first.id);await first.clean();await gone();
+  await first.native(true);
+  assert(await host.send('attach',first.id));await first.mounted();
+  const installed=await host.send('offer');
+  await toggle(false);await offer();await receipt(installed);
+  await host.send('hold');
+  await updateCard(first,'立即更新');
+  await delay(80);
+  assert(!(await host.send('calls')).some(c=>c.action==='install'));
+  await host.send('resume');
+  const progress=await contains(info=>info.busy);
+  assert(!progress.actions.length && progress.detail.includes('保存草稿') && progress.detail.includes('完全退出'));
+  await toggle(true);await gone();await toggle(false);
+  await contains(info=>info.busy);
+  await toggle(true);await gone();
+  await host.send('finish','error');
+  await toggle(false);
+  await contains(info=>info.actions.includes('重试'));
+  await updateCard(first,'重试');
+  await contains(info=>info.busy);
+  await host.send('finish','installed');
+  await contains(info=>info.title.includes(installed) && info.actions.includes('知道了'));
+  await updateCard(first,'知道了');await gone();
+  const calls=await host.send('calls');
+  assert.deepEqual(calls.filter(c=>c.action==='shown').map(c=>c.version),[latest,skipped,closed,installed]);
+  assert.deepEqual(calls.filter(c=>!['poll','status','shown'].includes(c.action)),[
+    {action:'later',version:latest},{action:'skip',version:skipped},
+    {action:'install',version:installed},{action:'install',version:installed}]);
+  assert(calls.every(c=>Object.keys(c).every(key=>key==='action'||key==='version')));
+  assert.equal((await first.state()).draft,'草稿');
+  console.log('✓ 原生弹窗前让位，状态读取与点击重叠仅触发一次更新，切换侧栏保留进度及重试选项');
+  console.log('✓ 更新界面在 312 × 255 明暗模式下均可操作，真实点击稍后、跳过、立即更新、失败重试和完成，未传会话内容');
+  await host.send('close',first.id);await first.clean();await gone();
+  await host.stop();
+}
+
+// Change a disposable installation, never the checkout. Use the real
+// sidecar and its ordinary refresh path with no desktop or model available.
+async function checkUpgrade(root,conversationId){
+  const copy=mkdtempSync(join(root,'installation-'));
+  cpSync(new URL('../plugin/',import.meta.url),copy,{recursive:true});
+  const files=['plugin.json','sidecars/recap_pane/package.json'].map(name=>join(copy,name));
+  const manifests=files.map(file=>{
+    assert.equal(realpathSync(file),file);
+    return JSON.parse(readFileSync(file,'utf8'));
+  });
+  const version=manifests[0].version;
+  assert.equal(manifests[1].version,version);
+  const next=version.replace(/\d+$/,part=>String(Number(part)+1));
+  assert.notEqual(next,version);
+  const write=(index,change)=>writeFileSync(files[index],JSON.stringify({...manifests[index],...change}));
+  const load=path=>import(pathToFileURL(join(copy,path)));
+  const {connectDesktop,installedVersion}=await load('bridge/host.mjs');
+  const {createRecapService}=await load('sidecars/recap_pane/main.mjs');
+  const peer=await import('../plugin/bridge/host.mjs');
+  const owner=connectDesktop(root),other=peer.connectDesktop(root);
+  const normal={available:false,connected:false};
+  try{
+    const service=createRecapService({appDataDir:root,native:true,desktop:owner,allowModel:false});
+    const {recap}=service.handleRecap({conversationId});
+    const args={conversationId,fingerprint:recap.fingerprint};
+    const {hits}=service.handleOriginal({...args,search:'核对过提交记录'});
+    assert.equal(hits.length,1);
+    await Promise.all([owner.renew(),other.renew()]);
+    assert.deepEqual(owner.status(),normal);
+    write(0,{version:next});
+    await owner.renew(); // mixed manifests
+    write(1,{version:next});
+    await owner.renew(); // transient candidate
+    assert.deepEqual(owner.status(),normal);
+    write(0,{version:next,name:'different-plugin'});
+    await owner.renew();
+    await delay(1100);
+    await owner.renew();
+    assert.deepEqual(owner.status(),normal);
+    write(0,{version:next});
+    await owner.renew();
+    assert.deepEqual(owner.status(),normal);
+    await delay(1100);
+    await owner.renew();
+    const retired={...normal,retiredVersion:version};
+    assert.deepEqual(owner.status(),retired);
+    assert.equal(owner.renew(),undefined,'retired service must stop discovery');
+    assert.deepEqual((await service.handleAssist({...args,action:'current'})).desktop,retired);
+    const jump=await service.handleAssist({...args,action:'jump',anchor:hits[0]});
+    assert(!jump.ok && jump.state==='disconnected' && jump.error.includes('ThreadWarp '+version));
+    assert.match(jump.error,/保存草稿.+退出.+打开 Antigravity/);
+    assert.equal(service.handleHealth().version,version);
+    assert.equal(service.handleHealth().networkCallsMade,0);
+    const polling=other.renew();
+    assert(polling instanceof Promise,'another service must remain active');
+    await polling;
+    assert.deepEqual(other.status(),normal);
+    console.log('✓ 插件副本升级后旧服务自行停止并提示保存草稿，混合清单、其他插件和独立服务不受影响');
+    // Both manifests can change before the native installer has committed.
+    // A rollback must leave the old window responsive and able to retry.
+    const stage=v=>{write(0,{version:v});write(1,{version:v});};
+    stage(version);
+    const updates=updateFixture(version,installedVersion);
+    const guarded=connectDesktop(root,updates);
+    try{
+      assert.equal(await updates.offer(),next);
+      assert((await updates.handle({action:'poll'})).prompt);
+      assert((await updates.handle({action:'shown',version:next})).ok);
+      for(const outcome of ['error','installed']){
+        assert.equal((await updates.handle({action:'install',version:next})).state,'installing');
+        await updates.started();
+        stage(next);
+        await guarded.renew();await delay(1100);await guarded.renew();
+        assert.deepEqual(guarded.status(),normal);
+        assert.equal((await updates.handle({action:'status'})).state,'installing');
+        if(outcome==='error')stage(version);
+        await updates.finish(outcome);
+        assert(guarded.renew() instanceof Promise);
+        await guarded.renew();await delay(1100);await guarded.renew();
+        assert.deepEqual(guarded.status(),outcome==='error'?normal:retired);
+      }
+    }finally{guarded.dispose();}
+    console.log('✓ 安装中的两份清单均为新版仍保留旧连接，回滚后可重试，核实成功后旧连接才退出');
+    stage(version);
+    const manual=updateFixture(version,installedVersion);
+    const previous=connectDesktop(root,manual);
+    try{
+      await previous.renew();
+      assert.deepEqual(previous.status(),normal);
+      stage(next);
+      const replacement=await manual.handle({action:'status'});
+      assert.equal(replacement.state,'unsupported');
+      assert.equal(replacement.latest,next);
+      await previous.renew();await delay(1100);await previous.renew();
+      assert.deepEqual(previous.status(),retired);
+    }finally{previous.dispose();}
+    console.log('✓ 手动更换版本与插件内更新分开处理，核实两份清单和安装版本后释放旧连接');
+    return version;
+  }finally{owner.dispose();other.dispose();}
+}
+
 async function run(){
   assert.equal(process.platform,'darwin','Desktop navigation uses macOS Unix sockets');
   const bin=resolveTestShell();
@@ -196,6 +537,7 @@ async function run(){
   const clients=[], workers=new Set();
   let chrome;
   try {
+    const runtimeVersion=await checkUpgrade(root,pageIds[0]);
     server.listen(0,'127.0.0.1');await once(server,'listening');
     const origin='http://127.0.0.1:'+server.address().port;
     // Keep the system HOME for the dedicated shell only. The desktop bridge
@@ -274,6 +616,7 @@ async function run(){
       async function mounted(){
         await until(async()=>{const s=await state();return s.life===1&&s.count===1&&s.styles===1;},'single entry');
         assert.equal(await js('document.querySelector("[data-testid=recap-composer]").getAttribute("aria-label")'),'ThreadWarp');
+        assert.equal(await js('document.querySelector("[data-testid=recap-lifetime]").dataset.recapVersion'),runtimeVersion);
       }
       async function clean(timeout=5000){
         await until(async()=>{const s=await state();return !s.life&&!s.count&&!s.styles&&!s.highlight;},'complete cleanup',timeout);
@@ -295,7 +638,7 @@ async function run(){
         assert.equal(s.draft,'草稿');
         assert(s.visible&&s.scroll>0&&s.highlight===request.anchor.exactQuote);
       }
-      return {id,mounted,clean,click,jump,state,js,native:opened=>js('setPanel('+JSON.stringify(opened)+')'),
+      return {id,client,mounted,clean,click,jump,state,js,native:opened=>js('setPanel('+JSON.stringify(opened)+')'),
         front:()=>client.send('Page.bringToFront'),
         model:label=>js('document.querySelector("[data-testid=model-selector-trigger]").textContent='+JSON.stringify(label)),
         reset:()=>js('CSS.highlights.clear();document.querySelector("main").scrollTop=0')};
@@ -446,6 +789,7 @@ async function run(){
     assert.equal(service.handleHealth().networkCallsMade,0);
     await until(()=>!readdirSync(dir).length,'IPC cleanup');
     console.log('✓ 异常退出后自动清理 '+elapsed+'ms，独立重连成功，IPC 残留 0，模型推理 0');
+    await checkUpdates(bridge(),first,second,runtimeVersion);
   } finally {
     await Promise.all([...workers].map(w=>w.terminate()));
     for(const client of clients)client.close();

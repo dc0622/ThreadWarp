@@ -24,6 +24,8 @@ function git(...args) {
   });
 }
 function revision(current,next) {
+  check(fs.existsSync(join(root,'.git')),
+    '当前目录没有 Git 历史。源码压缩包可以直接测试和构建。准备新版本请克隆完整仓库并核对上版标签，详见 MAINTAINING.md。');
   check(fs.realpathSync(git('rev-parse','--show-toplevel').toString().replace(/\r?\n$/,''))===root,
     '请在独立的项目 Git 仓库中准备版本。');
   const head=git('rev-parse','--verify','HEAD').toString().trim();

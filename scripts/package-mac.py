@@ -163,6 +163,7 @@ def verify(base, with_sibling):
         assert str(base) not in result.stdout + result.stderr
         if code == 1:
             assert '只读检查' in result.stdout and 'ThreadWarp 标准侧栏' in result.stderr
+            assert '若已安装并启用插件' in result.stderr
 
     checkout = snapshot(app)
     profile = home / 'Library/Application Support/Antigravity'
@@ -245,6 +246,7 @@ def verify(base, with_sibling):
     for message in (launch(install), launch(status)):
         assert 'ThreadWarp ' + version in message and '概览 → 插件' in message and enhanced in message, message
         assert '输入框旁的 W' not in message, message
+        assert '另存未发送的草稿' in message and '等回复结束' in message and '⌘Q' in message, message
     verify_state(True)
     validation = json.loads(run(agy, 'plugin', 'validate', installed, '--strict', '--json'))
     assert not validation['findings'] and validation['components']['sidecars'] == 1
@@ -252,6 +254,44 @@ def verify(base, with_sibling):
     backups = app / '.local-backups'
     saved = snapshot(backups)
     assert saved
+
+    # Finder starts outside the extraction folder and need not inherit a
+    # terminal's PATH. Failures must preserve both the live copy and receipt.
+    def refused(command, *expected):
+        args = ['--check'] if command == enhanced else []
+        result = subprocess.run([app / command, *args], cwd=base, env=dict(env, PATH='/usr/bin:/bin'),
+                                timeout=15, capture_output=True, text=True)
+        assert result.returncode > 0 and all(s in result.stderr for s in expected), result
+        assert not any(s in result.stdout + result.stderr for s in
+                       (str(base), 'ERR_MODULE_NOT_FOUND', 'ENOENT', 'node:internal')), result
+        assert snapshot(installed) == first and snapshot(backups) == saved
+
+    for tool, target, faulty in [('node', node, 'false'), ('agy', agy, 'false'), ('agy', agy, 'true')]:
+        binary = local / tool
+        assert binary.is_symlink() and binary.resolve() == target
+        binary.unlink()
+        try:
+            binary.symlink_to('/usr/bin/' + faulty)
+            for command in (install, status, restore):
+                refused(command, tool, '~/.local/bin', '/opt/homebrew/bin', '/usr/local/bin')
+            if tool == 'node':
+                refused(enhanced, 'Node.js 22.4', '~/.local/bin', '/opt/homebrew/bin', '/usr/local/bin')
+        finally:
+            binary.unlink(missing_ok=True)
+            binary.symlink_to(target)
+    for rel in ('scripts/manage.mjs', 'scripts/release.mjs', 'plugin/bridge/host.mjs'):
+        missing = app / rel
+        stored = base / 'withdrawn-module'
+        missing.rename(stored)
+        try:
+            for command in (install, status, restore):
+                refused(command, '安装包不完整', '保留原安装文件夹', '隐藏备份', '同版本')
+            if rel == 'plugin/bridge/host.mjs':
+                refused(enhanced, '保留原安装文件夹', '隐藏备份', '同版本')
+        finally:
+            stored.rename(missing)
+    verify_state(True)
+    assert snapshot(installed) == first and snapshot(backups) == saved
     assert 'ThreadWarp ' + version in launch(install)
     verify_state(True)
     assert snapshot(installed) == first and snapshot(backups) == saved
@@ -264,6 +304,23 @@ def verify(base, with_sibling):
     assert saved.items() <= restored.items()
     snapshots = list((backups / 'versions').iterdir())
     assert len(snapshots) == 1 and tree(snapshots[0]) == manifest['files']
+    # A partial extraction must explain which file to restore in the original
+    # kit. Never transfer the installation receipt into a second directory.
+    for rel in (archive.name, manifest_path.name, 'plugin/plugin.json'):
+        missing = app / rel
+        saved_file = base / 'temporary-missing-file'
+        missing.rename(saved_file)
+        try:
+            launch(install)
+        except subprocess.CalledProcessError as exc:
+            assert '安装包缺少' in exc.stderr and rel in exc.stderr and 'ENOENT' not in exc.stderr
+            assert '保留原安装文件夹' in exc.stderr and '同版本' in exc.stderr
+        else:
+            raise AssertionError('Incomplete Mac kit was installed')
+        finally:
+            saved_file.rename(missing)
+        verify_state(False)
+        assert snapshot(backups) == restored
     for path in (app / 'plugin/README.md', app / archive.name):
         original = path.read_bytes()
         path.write_bytes(original + b'\nmodified\n')
@@ -308,6 +365,10 @@ def publish():
                    'four launcher syntax and permissions', 'clean install and status', 'strict CLI validation of installed plugin',
                    'all installed files', 'idempotent reinstall and backup preservation', 'restore and removal',
                    'unrelated plugin files and disabled state preserved', 'modified plugin refused', 'modified archive refused',
+                   'missing archive, manifest and plugin.json reported with backups preserved',
+                   'Finder tool failures explain lookup paths and preserve the live plugin and backups',
+                   'missing manager, release or bridge module fails with recovery guidance',
+                   'quit advice protects unsent drafts and waits for replies',
                    'read-only launcher rejects invalid arguments, remote use and absent port',
                    'unrelated loopback listener not contacted, launcher and profile unchanged']
     }
