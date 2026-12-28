@@ -1,0 +1,327 @@
+/**
+ * Desktop-only, coextensive with the registered Antigravity sidecar.
+ * Only the local Antigravity application can be a host. No network listener,
+ * general-purpose page command API, source downloads, or settings changes.
+ */
+import {lstatSync,readFileSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {get} from 'node:http';
+import {randomUUID} from 'node:crypto';
+import {createRecapReceiver} from './receiver.mjs';
+import {navigationAddress} from './navigation.mjs';
+import {attachRecap} from './desktop.mjs';
+import {createTurnAdapter} from './turns.mjs';
+import {isValidConversationId} from '../sidecars/recap_pane/lib/paths.mjs';
+
+const profile=()=>join(homedir(),'Library','Application Support','Antigravity');
+const command=(bin,args)=>execFileSync(bin,args,{encoding:'utf8',timeout:1800,maxBuffer:64000,stdio:'pipe'}).trim();
+// A stale port file must not cause an unrelated process to be treated as the app.
+function macPort() {
+  if(process.platform!=='darwin'||typeof WebSocket!=='function'||process.env.SSH_CONNECTION||process.env.SSH_CLIENT)return 0;
+  try {
+    const dir=profile(),file=join(dir,'DevToolsActivePort');
+    for(const p of [dir,file]){
+      const s=lstatSync(p);
+      if(s.uid!==process.getuid()||(s.mode&0o022)||(p===dir?!s.isDirectory():!s.isFile()||s.nlink!==1||s.size>512))return 0;
+    }
+    const first=readFileSync(file,'utf8').split(/\r?\n/,1)[0];
+    if(!/^\d{4,5}$/.test(first)||Number(first)<1024||Number(first)>65535)return 0;
+    const rows=command('/usr/sbin/lsof',['-nP','-a','-u',String(process.getuid()),'-iTCP:'+first,'-sTCP:LISTEN','-Fpn']).split('\n');
+    const ids=rows.filter(s=>/^p\d+$/.test(s));
+    const addresses=rows.filter(s=>s.startsWith('n'));
+    if(ids.length!==1||!addresses.includes('n127.0.0.1:'+first)||addresses.some(s=>!['n127.0.0.1:'+first,'n[::1]:'+first].includes(s)))return 0;
+    const executable=command('/bin/ps',['-p',ids[0].slice(1),'-o','comm=']);
+    const suffix='Antigravity.app/Contents/MacOS/Antigravity';
+    if(![join('/Applications',suffix),join(homedir(),'Applications',suffix)].includes(executable))return 0;
+    return Number(first);
+  }catch{return 0;}
+}
+export function desktopStatus(){return {ready:Boolean(macPort())};}
+
+const sameMachine=new Set(['127.0.0.1','localhost','[::1]']);
+export function eligibleWindow(target) {
+  if(target?.type!=='page'||!/^([a-f0-9]{32})$/i.test(target.id))return false;
+  try{
+    const u=new URL(target.url);
+    if(!sameMachine.has(u.hostname)||!['https:','http:'].includes(u.protocol)||!u.port||
+       u.username||u.password||/\b(?:SSH|WSL)\s*:/i.test(target.title||''))return false;
+    if(u.pathname==='/')return /\bAntigravity\b/.test(target.title||'');
+    const route=u.pathname.match(/^\/c\/([^/?#]+)(?:\/|$)/);
+    return !!route && route[1].split('+').every(id=>isValidConversationId(decodeURIComponent(id)));
+  }catch{return false;}
+}
+function windows(port) {
+  return new Promise((resolve,reject)=>{
+    const req=get({hostname:'127.0.0.1',port,path:'/json/list',agent:false,timeout:2500},res=>{
+      if(res.statusCode!==200){res.resume();reject(Error('list'));return;}
+      let out='';
+      res.setEncoding('utf8');
+      res.on('data',part=>{out+=part;if(out.length>1024*1024)req.destroy(Error('size'));});
+      res.on('error',reject);
+      res.on('end',()=>{
+        try {
+          const items=JSON.parse(out);
+          resolve(items.filter(eligibleWindow).map(t=>{
+            const url=new URL(t.url);
+            const conversation=url.pathname.startsWith('/c/');
+            const cid=conversation?decodeURIComponent(url.pathname.split('/')[2].split('+')[0]):'';
+            return {id:t.id,origin:url.origin,conversation,cid};
+          }));
+        } catch(e) { reject(e); }
+      });
+    });
+    req.on('timeout',()=>req.destroy(Error('timeout')));
+    req.on('error',reject);
+  });
+}
+
+// The launcher needs only readiness. Keep URLs, target IDs and chats private.
+export async function desktopWindows(){
+  const port=macPort();
+  if(port){
+    try{return {available:true,conversation:(await windows(port)).some(t=>t.conversation)};}
+    catch{}
+  }
+  return {available:false,conversation:false};
+}
+
+// Lives only in the top-level Antigravity conversation window. The return
+// object is private to this connection. No binding is installed on window,
+// no listener accepts code, and messages from web content are not used.
+function startInWindow(origin,makeAdapter,mount) {
+  if(window!==window.top || location.origin!==origin || !document.body ||
+     !document.querySelector('[data-testid="conversation-view"],.surface-composer-card [data-testid="model-selector-trigger"]') ||
+     document.querySelector('[data-testid="recap-lifetime"]'))return null;
+  const life=document.createElement('meta');
+  life.dataset.testid='recap-lifetime';
+  document.head.append(life);
+  let closed=false,serial=0,wake,detach,last=Date.now();
+  const pending=new Map(),waiting=[];
+  const deliver=()=>{if(wake){const notify=wake;wake=null;notify();}};
+  function request(method,data,budget=3000){
+    if(closed || pending.size>=12 || waiting.length>=12)return Promise.resolve({ok:false});
+    return new Promise(resolve=>{
+      const key=++serial;
+      const timer=setTimeout(()=>reply(key,{ok:false}),budget);
+      pending.set(key,result=>{clearTimeout(timer);resolve(result);});
+      waiting.push({key,method,...data});
+      deliver();
+    });
+  }
+  function reply(key,result){
+    const waiting=pending.get(key);
+    if(!waiting)return false;
+    pending.delete(key);
+    waiting(result);
+    return true;
+  }
+  function dispose(){
+    if(closed)return;
+    closed=true;
+    clearInterval(guard);
+    window.removeEventListener('pagehide',dispose);
+    try{detach?.();}finally{
+      life.remove();deliver();
+      for(const key of pending.keys())reply(key,{ok:false});
+      waiting.length=0;
+    }
+  }
+  // If the sidecar is disabled, crashes, or is upgraded, leave no dead button.
+  const guard=setInterval(()=>{if(Date.now()-last>12500 || !life.isConnected)dispose();},2500);
+  window.addEventListener('pagehide',dispose,{once:true});
+  try {detach=mount(makeAdapter(),request);} catch {dispose();return null;}
+  return {
+    dispose,reply,
+    pane(){return !closed && location.origin===origin ? detach.pane() : null;},
+    async pull(){
+      last=Date.now();
+      if(!closed&&!waiting.length){
+        await new Promise(resolve=>{
+          const timer=setTimeout(deliver,3000);
+          wake=()=>{clearTimeout(timer);resolve();};
+        });
+      }
+      if(closed||location.origin!==origin)return null;
+      return waiting.splice(0).filter(item=>pending.has(item.key));
+    },
+  };
+}
+
+// The SDK carries a conversation ID, not an initiating window ID. Background
+// model reads use the same API as clicks, so even a unique focus isn't proof.
+// Snapshot the live page list to include new windows between discovery ticks.
+// Probe only our existing connections. Never attach a new target to arbitrate.
+async function uniquePane(port,entries,cid){
+  const targets=(await windows(port)).filter(t=>t.cid===cid);
+  if(!targets.length)return false;
+  const states=await Promise.all(targets.map(t=>{
+    const entry=entries.get(t.id);
+    if(!entry || entry.origin!==t.origin)return null;
+    return entry.pane();
+  }));
+  if(!states.every(s=>s==='' || s===cid) || states.filter(s=>s===cid).length!==1)return false;
+  return targets[states.indexOf(cid)].id;
+}
+function openWindow(port,target,root,receive,active,onChange,entries) {
+  const socket=new WebSocket('ws://127.0.0.1:'+port+'/devtools/page/'+target.id);
+  const sender=randomUUID();
+  let count=0,objectId,stopping=false,listening='';
+  const pending=new Map();
+  // This function is private. Only fixed methods and function bodies below
+  // can be sent. In particular, quoted text is always passed as a data value.
+  function send(method,params,timeout=5500){
+    return new Promise((resolve,reject)=>{
+      if(socket.readyState!==1||pending.size>=22){reject(Error('closed'));return;}
+      const id=++count;
+      const timer=setTimeout(()=>{pending.delete(id);reject(Error('timeout'));},timeout);
+      pending.set(id,(error,value)=>{clearTimeout(timer);error?reject(error):resolve(value);});
+      try{socket.send(JSON.stringify({id,method,params}));}catch(e){pending.get(id)(e);pending.delete(id);}
+    });
+  }
+  const call=async(fn,...args)=>{
+    const reply=await send('Runtime.callFunctionOn',{objectId,functionDeclaration:fn.toString(),
+      arguments:args.map(value=>({value})),returnByValue:true,awaitPromise:true,silent:true});
+    if(reply.exceptionDetails)throw Error('window changed');
+    return reply.result?.value;
+  };
+  function close(){
+    if(stopping)return;
+    stopping=true;
+    if(objectId&&socket.readyState===1){
+      call(function(){this.dispose();}).catch(()=>{}).finally(()=>socket.close());
+    }else socket.close();
+  }
+  async function respond(item) {
+    if(!item||!Number.isSafeInteger(item.key)||stopping||!active())return;
+    const {key,method,conversationId,nonce,level,model}=item;
+    let value={ok:false};
+    if(method==='recap.status'){
+      if(conversationId==='' || isValidConversationId(conversationId))listening=conversationId;
+      value={ok:true,enabled:true};
+    }
+    else if((method==='recap.next' && isValidConversationId(conversationId)) ||
+       (['recap.ack','recap.release'].includes(method) && typeof nonce==='string'&&nonce.length===36)) {
+      try { value=await receive(root,sender,{method,conversationId,nonce,level,model}); }
+      catch { value={ok:false}; }
+    }
+    // The old receiver can wake after a detach, while a replacement is
+    // already accepting this chat. It must release, never veto its successor.
+    if(value?.job && !stopping && active()){
+      let timer,owner=false;
+      try{
+        owner=await Promise.race([uniquePane(port,entries,conversationId),
+          new Promise(resolve=>{timer=setTimeout(()=>resolve(false),650);})]);
+      }catch{}finally{clearTimeout(timer);}
+      if(!stopping && active() && owner!==target.id){
+        // A closed tab may still own an earlier long poll. Hand its socket to
+        // the one verified pane, or explicitly refuse an ambiguous request.
+        await receive(root,sender,{method:owner?'recap.release':'recap.ack',nonce:value.job.nonce,level:'ambiguous'});
+        value={ok:true};
+      }
+    }
+    let accepted=false;
+    try{
+      if(!stopping&&active())accepted=await call(function(key,data){return this.reply(key,data);},key,value);
+    }finally{
+      if(!accepted && value?.job)await receive(root,sender,{method:'recap.release',nonce:value.job.nonce}).catch(()=>{});
+    }
+  }
+  const initial=setTimeout(close,5500);
+  socket.addEventListener('message',event=>{
+    let message;
+    try{message=JSON.parse(event.data);}catch{return;}
+    const done=pending.get(message.id);
+    if(!done)return;
+    pending.delete(message.id);
+    done(message.error?Error('window unavailable'):null,message.result);
+  });
+  socket.addEventListener('error',close);
+  socket.addEventListener('close',()=>{
+    clearTimeout(initial);
+    stopping=true;
+    for(const done of pending.values())done(Error('closed'));
+    pending.clear();onChange(false);
+  });
+  socket.addEventListener('open',async()=>{
+    try{
+      const expression='('+startInWindow+')('+JSON.stringify(target.origin)+','+createTurnAdapter+','+attachRecap+')';
+      const result=await send('Runtime.evaluate',{expression,silent:true});
+      objectId=result.result?.objectId;
+      if(result.exceptionDetails||!objectId||result.result?.type!=='object'||stopping)return;
+      clearTimeout(initial);
+      onChange(true);
+      while(active()&&!stopping){
+        const items=await call(function(){return this.pull();});
+        if(!Array.isArray(items)||items.length>12)break;
+        for(const item of items)void respond(item).catch(close);
+      }
+    }catch{}finally{close();}
+  });
+  return {close,origin:target.origin,listening:id=>!stopping && !!id && listening===id,
+    pane:()=>stopping || !objectId ? null : call(function(){return this.pane();})};
+}
+
+// Keep the authenticated port check in connectDesktop. Track active panes
+// here so a renderer running in another conversation cannot suppress discovery.
+function trackWindows(root) {
+  const receive=createRecapReceiver(navigationAddress);
+  const open=new Map(),ready=new Set();
+  function forget(id){
+    const existing=open.get(id);
+    open.delete(id);ready.delete(id);existing?.close();
+  }
+  function clear(){for(const id of open.keys())forget(id);}
+  function attach(current,targets){
+    for(const id of open.keys())if(!targets.some(t=>t.id===id&&t.origin===open.get(id).origin))forget(id);
+    for(const t of targets){
+      if(open.has(t.id))continue;
+      const active=()=>open.get(t.id)===entry;
+      const entry=openWindow(current,t,root,receive,active,success=>{
+        if(!active())return;
+        if(success)ready.add(t.id);else{open.delete(t.id);ready.delete(t.id);}
+      },open);
+      open.set(t.id,entry);
+    }
+  }
+  const connected=id=>id===undefined?ready.size>0:[...ready].some(key=>open.get(key)?.listening(id));
+  return {clear,attach,connected};
+}
+
+export function connectDesktop(root) {
+  const tracker=trackWindows(root);
+  let timer,stopped=false,current=0,stamp='',lastCheck=0,polling;
+  async function refresh() {
+    if(stopped)return;
+    try{
+      let latest='';
+      try{const s=lstatSync(join(profile(),'DevToolsActivePort'));latest=s.ino+'-'+s.mtimeMs;}catch{}
+      if(!latest || latest!==stamp || Date.now()-lastCheck>30000 || !current){
+        const next=latest?macPort():0;
+        if(next!==current||stamp!==latest)tracker.clear();
+        current=next;stamp=latest;lastCheck=Date.now();
+      }
+      if(!current)return;
+      const targets=await windows(current);
+      if(stopped)return;
+      tracker.attach(current,targets.slice(0,16));
+    }catch{current=0;tracker.clear();}
+  }
+  function renew(){
+    if(stopped)return;
+    if(polling)return polling;
+    clearTimeout(timer);
+    polling=refresh().finally(()=>{
+      polling=null;
+      if(!stopped){timer=setTimeout(renew,current?(tracker.connected()?4700:1150):7500);timer.unref?.();}
+    });
+    return polling;
+  }
+  function dispose(){
+    stopped=true;clearTimeout(timer);
+    tracker.clear();
+  }
+  if(process.platform==='darwin')void renew();
+  return {status:id=>({available:!!current,connected:tracker.connected(id)}),renew,dispose};
+}

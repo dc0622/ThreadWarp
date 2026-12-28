@@ -1,0 +1,42 @@
+name: Verify ThreadWarp
+
+'on':
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Ubuntu · Node ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.4.0', '24']
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: 准备 Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: 运行核心离线测试
+        run: node scripts/test-public.mjs
+
+      - name: 检查版本升级工具
+        run: node scripts/check-version.mjs
+
+      - name: 检查文档和截图
+        run: python3 -IB scripts/check-docs.py
+
+      - name: 构建标准插件
+        run: node scripts/build.mjs
+
+      - name: 打包源码并验证解压后的构建
+        run: python3 -IB scripts/package-source.py

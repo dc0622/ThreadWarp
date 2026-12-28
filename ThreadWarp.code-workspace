@@ -1,0 +1,198 @@
+{
+  "folders": [
+    {
+      "name": "ThreadWarp",
+      "path": "."
+    }
+  ],
+  "settings": {
+    "files.encoding": "utf8",
+    "files.eol": "\n",
+    "files.exclude": {
+      "**/.DS_Store": true,
+      ".work": true,
+      ".local-backups": true,
+      ".prepare-next": true,
+      "verification": true
+    },
+    "search.exclude": {
+      "dist": true,
+      ".work": true,
+      "verification": true,
+      ".local-backups": true
+    },
+    "files.watcherExclude": {
+      "**/.work/**": true,
+      "**/.local-backups/**": true,
+      "**/dist/**": true
+    }
+  },
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      {
+        "label": "核心测试",
+        "type": "process",
+        "command": "node",
+        "args": [
+          "scripts/test-public.mjs"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "版本升级回归",
+        "type": "process",
+        "command": "node",
+        "args": [
+          "scripts/check-version.mjs"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "文档与图片",
+        "type": "process",
+        "command": "python3",
+        "args": [
+          "-IB",
+          "scripts/check-docs.py"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "打包保护回归",
+        "type": "process",
+        "command": "python3",
+        "args": [
+          "-IB",
+          "scripts/check-distribution.py"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "构建标准插件",
+        "type": "process",
+        "command": "node",
+        "args": [
+          "scripts/build.mjs"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "构建 Mac 安装包",
+        "type": "process",
+        "command": "python3",
+        "args": [
+          "-IB",
+          "scripts/package-mac.py"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "构建源码包",
+        "type": "process",
+        "command": "python3",
+        "args": [
+          "-IB",
+          "scripts/package-source.py"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "生成校验值",
+        "type": "process",
+        "command": "python3",
+        "args": [
+          "-IB",
+          "scripts/verify-release.py",
+          "--write-checksums"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "核对全部发布包",
+        "type": "process",
+        "command": "python3",
+        "args": [
+          "-IB",
+          "scripts/verify-release.py"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "桌面交互测试",
+        "type": "process",
+        "command": "node",
+        "args": [
+          "scripts/test-public.mjs",
+          "--desktop"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "ThreadWarp · 离线检查",
+        "dependsOrder": "sequence",
+        "dependsOn": [
+          "核心测试",
+          "版本升级回归",
+          "文档与图片",
+          "打包保护回归"
+        ],
+        "group": {
+          "kind": "test",
+          "isDefault": true
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "ThreadWarp · 构建并校验全套发布包",
+        "dependsOrder": "sequence",
+        "dependsOn": [
+          "核心测试",
+          "版本升级回归",
+          "文档与图片",
+          "打包保护回归",
+          "构建标准插件",
+          "构建 Mac 安装包",
+          "构建源码包",
+          "生成校验值",
+          "核对全部发布包"
+        ],
+        "group": {
+          "kind": "build",
+          "isDefault": true
+        },
+        "problemMatcher": []
+      }
+    ]
+  }
+}

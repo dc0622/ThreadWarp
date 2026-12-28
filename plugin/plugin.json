@@ -1,0 +1,15 @@
+{
+  "name": "conversation-recap-sidecar",
+  "displayName": "ThreadWarp",
+  "version": "0.3.7",
+  "description": "逐轮对照你的要求和实际答复。在摘要里点关键词回到主对话，或按原意找结论。支持本地复盘、可选的 Antigravity 模型、决定与演变。",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "dc0622"
+  },
+  "suggestedPrompts": [
+    "打开 ThreadWarp 侧栏，总结当前会话的主要要求与修改",
+    "查看当前会话生效的决定清单与待确认事项",
+    "按模块回看当前对话中方案的前后演变与原文位置"
+  ]
+}

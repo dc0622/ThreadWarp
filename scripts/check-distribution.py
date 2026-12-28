@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Offline packaging regressions. Writes only in a disposable .work checkout."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+if not __debug__:
+    raise RuntimeError('Distribution checks require Python without -O')
+
+ROOT = Path(__file__).resolve().parents[1]
+# Import the actual pre-publication packager. Its CLI/installation verification
+# belongs to the real release gate, never to this browser-free offline check.
+MAC = """import runpy
+m = runpy.run_path('scripts/package-mac.py')
+m['kit'].write_bytes(m['payload'])
+"""
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def snapshot(directory):
+    result = {}
+    for path in directory.rglob('*'):
+        if path.is_symlink():
+            raise ValueError('Link in distribution')
+        info = path.stat()
+        result[path.relative_to(directory)] = (info.st_ino, info.st_mode, info.st_mtime_ns,
+                                                None if path.is_dir() else digest(path))
+    return result
+
+
+def unpack(package, folder, expected, commands, destination):
+    prefix = folder + '/' if folder else ''
+    destination.mkdir()
+    with zipfile.ZipFile(package) as archive:
+        assert archive.testzip() is None
+        assert sorted(archive.namelist()) == sorted(prefix + name for name in expected)
+        for rel, data in expected.items():
+            info = archive.getinfo(prefix + rel)
+            mode = stat.S_IFREG | (0o755 if rel in commands else 0o644)
+            assert info.external_attr >> 16 == mode, rel
+            assert Path(archive.extract(info, destination)).read_bytes() == data, rel
+    return len(expected)
+
+
+def check_release(base, packages, counts, version):
+    # Exercise the verifier delivered in the source ZIP. Give it only the
+    # three downloadable ZIPs, a fresh home and no tools on PATH.
+    source = packages['source']
+    checkout = base/'source'/source.stem
+    dist = checkout/'dist'
+    home, temp = base/'verify-home', base/'verify-tmp'
+    for directory in (dist, home, temp):
+        directory.mkdir()
+    env = {'HOME': str(home), 'PATH': '', 'TMPDIR': str(temp)+'/', 'LANG': 'en_US.UTF-8'}
+    for package in packages.values():
+        shutil.copyfile(package, dist/package.name)
+    hashes = {p.name: digest(p) for p in sorted(packages.values())}
+    members = {p.name: counts[key] for key, p in packages.items()}
+    sums = dist/'SHA256SUMS'
+    expected = ''.join(value+'  '+name+'\n' for name, value in hashes.items()).encode('ascii')
+    rejected = []
+
+    def run(status=None, *, write=False, failure=None):
+        before = snapshot(dist)
+        args = [sys.executable, '-IB', 'scripts/verify-release.py']
+        if write:
+            args.append('--write-checksums')
+        proc = subprocess.run(args, cwd=checkout, capture_output=True, text=True, timeout=30, env=env)
+        after = snapshot(dist)
+        if failure:
+            assert proc.returncode == 1 and not proc.stdout and failure in proc.stderr, (failure, proc.stderr)
+            assert after == before, 'Rejected verification changed an artifact or checksum'
+            return
+        assert proc.returncode == 0 and not proc.stderr, proc.stderr
+        report = json.loads(proc.stdout)
+        assert report['version'] == version and report['files'] == members and report['sha256'] == hashes
+        assert report['checksums'] == status, report
+        if status in ('created', 'updated'):
+            assert sums.read_bytes() == expected and stat.S_IMODE(sums.stat().st_mode) == 0o644
+            if status == 'updated':
+                assert before[Path(sums.name)][0] != sums.stat().st_ino, 'Checksum was overwritten in place'
+            before.pop(Path(sums.name), None)
+            after.pop(Path(sums.name))
+        assert after == before, 'Verification unexpectedly rewrote files'
+
+    def reject(label, reason):
+        for write in (False, True):
+            run(write=write, failure=reason)
+        rejected.append(label)
+
+    run('absent')
+    run('created', write=True)
+    run('verified')
+    run('verified', write=True)
+    # Keep a well-formed but outdated checksum file throughout the bad cases.
+    # A --write-checksums implementation must not replace it before validating.
+    stale = (b'0' if expected[:1] != b'0' else b'1') + expected[1:]
+    sums.write_bytes(stale)
+    run(failure='SHA256SUMS 与发布包不一致')
+
+    # Rewrite a single member, keeping valid ZIP headers and CRCs so rejection
+    # must come from comparing the package with the trusted source inventory.
+    mac = 'ThreadWarp '+version+'/'
+    for key, member, change, reason in (
+        ('standard', 'README.md', 'content', '文件与源码不一致'),
+        ('mac', mac+packages['standard'].name, 'embedded-zip', '文件与源码不一致'),
+        ('mac', mac+'manifest.sha256.json', 'embedded-manifest', '文件与源码不一致'),
+        ('mac', mac+'安装 ThreadWarp.command', 'mode', '文件类型或权限不符'),
+        ('source', source.stem+'/README.md', 'path', 'ZIP 文件列表或顺序不符'),
+        ('source', source.stem+'/scripts/check-distribution.py', 'content', '文件与源码不一致'),
+    ):
+        package = packages[key]
+        target = dist/package.name
+        with zipfile.ZipFile(package) as original, zipfile.ZipFile(target, 'w') as changed:
+            assert member in original.namelist()
+            for info in original.infolist():
+                data = original.read(info)
+                if info.filename == member:
+                    if change == 'mode':
+                        info.external_attr = (stat.S_IFREG | 0o644) << 16
+                    elif change == 'path':
+                        info.filename += '.bak'
+                    else:
+                        data = bytes([data[0] ^ 1]) + data[1:]
+                changed.writestr(info, data)
+        reject(key+'/'+change, reason)
+        shutil.copyfile(package, target)
+
+    backup = dist/'.local-backups'
+    backup.mkdir()
+    shutil.copyfile(sums, backup/sums.name)
+    reject('extra-backup', 'dist 含其他版本或未列出的文件')
+    assert (backup/sums.name).read_bytes() == stale
+    shutil.rmtree(backup)
+    saved = base/'previous-checksums'
+    os.link(sums, saved)
+    reject('linked-checksums', '文件有多个链接或过大')
+    assert sums.samefile(saved) and saved.read_bytes() == stale
+    saved.unlink()
+    run('updated', write=True)
+    run('verified')
+    assert not (checkout/'verification').exists() and not any(temp.iterdir())
+    return {'rejected': rejected, 'staleChecksumsRejected': True, 'priorFilesIntact': True,
+            'atomicReplacement': True, 'repeatWriteUnchanged': True}
+
+
+def check(base):
+    recipe = runpy.run_path(str(ROOT/'scripts/package-source.py'))
+    inputs = recipe['sources']()
+    assert {'scripts/check-headline.mjs', 'scripts/check-host.mjs'} <= inputs.keys()
+    root = base/'checkout'
+    for name, data in inputs.items():
+        path = root/name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    tools, home = base/'tools', base/'home'
+    tools.mkdir()
+    home.mkdir()
+    for name in ('node', 'zip', 'unzip', 'zsh'):
+        exe = shutil.which(name)
+        if not exe and name == 'zsh':
+            continue
+        assert exe, 'Required executable missing: ' + name
+        (tools/name).symlink_to(Path(exe).resolve())
+    env = {'HOME': str(home), 'PATH': str(tools) + ':/usr/bin:/bin', 'LANG': 'en_US.UTF-8',
+           'TZ': 'UTC', 'TMPDIR': str(base)+'/', 'RECAP_DISABLE_OS_CLIPBOARD': '1'}
+    jobs = {'standard': [str(tools/'node'), 'scripts/build.mjs'],
+            'mac': [sys.executable, '-IB', '-c', MAC],
+            'source': [sys.executable, '-IB', 'scripts/package-source.py']}
+
+    def run(key, failure=None, **overrides):
+        proc = subprocess.run(jobs[key], cwd=root, capture_output=True, text=True, timeout=180,
+                              env={**env, **overrides})
+        if failure is None:
+            assert proc.returncode == 0, (key, proc.stderr[-1400:])
+            if key == 'source':
+                assert '"validatedPairs":' in proc.stdout, 'Missing headline verification'
+        else:
+            assert proc.returncode != 0 and failure in proc.stderr, (key, failure, proc.stderr[-1000:])
+
+    dist = root/'dist'
+    for key in jobs:
+        run(key)
+    metadata = dist/'manifest.sha256.json'
+    manifest = json.loads(metadata.read_bytes())
+    version = manifest['version']
+    standard = dist/f'conversation-recap-sidecar-v{version}.zip'
+    mac = dist/f'conversation-recap-mac-v{version}.zip'
+    source = dist/f'conversation-recap-source-v{version}.zip'
+    assert digest(standard) == manifest['zipSha256']
+    packed = {name.removeprefix('plugin/'): data for name, data in inputs.items() if name.startswith('plugin/')}
+    assert manifest['files'] == {name: hashlib.sha256(data).hexdigest() for name, data in packed.items()}
+    commands = recipe['COMMANDS']
+    kit = {name: data for name, data in inputs.items() if name in commands or name.startswith('plugin/')
+           or name in ('安装说明.md', 'scripts/manage.mjs', 'scripts/desktop-link.mjs', 'scripts/release.mjs')}
+    kit.update({f.name: f.read_bytes() for f in (standard, metadata)})
+    counts = {
+        'standard': unpack(standard, '', packed, set(), base/'standard'),
+        'mac': unpack(mac, 'ThreadWarp '+version, kit, commands, base/'mac'),
+        'source': unpack(source, source.stem, inputs, commands, base/'source'),
+    }
+    if sys.platform == 'darwin':
+        location = base/'ditto'
+        subprocess.run(['/usr/bin/ditto', '-x', '-k', mac, location], env=env, check=True, timeout=30)
+        extracted = location/('ThreadWarp '+version)
+        assert {p.relative_to(extracted).as_posix(): p.read_bytes()
+                for p in extracted.rglob('*') if p.is_file()} == kit
+        assert all(os.access(extracted/name, os.X_OK) for name in commands)
+
+    hashes = {file.name: digest(file) for file in (standard, mac, source, metadata)}
+    for key in jobs:
+        run(key, TZ='Asia/Shanghai')
+    assert hashes == {name: digest(dist/name) for name in hashes}
+    good = snapshot(dist)
+    rejected = []
+    for name, reasons in [
+        ('plugin/local-notes.txt', {key: 'Plugin file list changed' for key in jobs}),
+        ('plugin/README.md', {'standard': 'Hygiene gate failed (email)', 'mac': 'Plugin contents do not match',
+                              'source': 'Unexpected private, binary or empty content'}),
+    ]:
+        path = root/name
+        if name in inputs:
+            address = b'review' + bytes([64]) + b'example.invalid'
+            path.write_bytes(inputs[name] + b'\n' + address + b'\n')
+        else:
+            path.write_text('Private release notes\n')
+        # Check all builders by name, including on macOS Python 3.9.
+        assert jobs.keys() == reasons.keys(), 'Missing negative case for a release builder'
+        for key, reason in reasons.items():
+            run(key, reason)
+            assert good == snapshot(dist), 'Failed package attempt modified a prior release'
+            rejected.append(key + '/' + path.name)
+        if name in inputs:
+            path.write_bytes(inputs[name])
+        else:
+            path.unlink()
+
+    run('standard', 'ENOENT', PATH=str(home))
+    assert good == snapshot(dist), 'Missing zip command destroyed prior artifacts'
+    # Force failure at the final rename boundary, after the other two moves.
+    saved = base/'prior-manifest'
+    metadata.rename(saved)
+    metadata.mkdir()
+    run('standard', 'Unexpected release output type')
+    metadata.rmdir()
+    saved.rename(metadata)
+    assert good == snapshot(dist), 'Failed manifest publication left a partial release'
+    release = check_release(base, {'standard': standard, 'mac': mac, 'source': source}, counts, version)
+    assert good == snapshot(dist), 'Verification tests changed the original release'
+    assert not (root/'verification').exists()
+    print(json.dumps({'members': counts, 'reproducible': True, 'rejected': rejected, 'priorReleaseIntact': True,
+                      'compressorFailure': 'preserved', 'publishFailure': 'rolled back', 'sha256': hashes,
+                      'releaseVerification': release}))
+
+
+if __name__ == '__main__':
+    work = ROOT/'.work'
+    if work.is_symlink():
+        raise ValueError('Refuse a linked test directory')
+    work.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='distribution-', dir=work) as temp:
+        check(Path(temp))
