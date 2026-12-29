@@ -88,10 +88,49 @@ function session(url) {
   return {url,origin,id,request};
 }
 
-async function browser({url,origin,id}) {
-  const downloadPath=join(tmpdir(),'下载');
+// Time the complete interactions on real hardware. Assert the result and the
+// absence of a full redraw, without imposing a speed threshold on shared CI.
+async function longSnapshot({url,send,js,wait,frames,click,key,routes,errors,external,count,needle}) {
+  const middle=count/2, target=middle+1;
+  const began=performance.now();
+  await send('Page.navigate',{url});
+  await wait("document.querySelectorAll('#content .turn').length==="+count,45000);
+  await frames();
+  const loaded=performance.now();
+  await click('#turn-'+middle+' [data-bookmark]');
+  await frames();
+  const marked=performance.now();
+  assert.equal(await js("document.querySelector('#resume-panel [role=progressbar]')?.getAttribute('aria-valuenow')"),String(middle));
+  await js("window.scrollTo({top:0,behavior:'instant'});window.nextCard=document.querySelector('#turn-"+target+"');true");
+  await frames();
+  assert(await js("window.nextCard.getBoundingClientRect().top>innerHeight*10"));
+  const start=performance.now();
+  await key('r','KeyR',82);
+  assert(await js("document.activeElement===window.nextCard && window.nextCard.isConnected && Math.abs(window.nextCard.getBoundingClientRect().top)<32"));
+  assert.equal(await js("document.querySelector('#turn-counter').textContent"),'第'+target);
+  const arrived=performance.now();
+  await key('f','KeyF',70,2);
+  await send('Input.insertText',{text:needle});
+  const hit='#turn-'+(count-1)+' .ai .search-hit';
+  await wait("document.querySelector('"+hit+" mark')");
+  assert.equal(await js("document.querySelector('"+hit+" mark')?.textContent"),needle);
+  await key('F3','F3',114);
+  await click(hit);
+  await wait("document.querySelector('#drawer[open] #drawer-body mark')");
+  assert.equal(await js("document.querySelector('#drawer-body mark')?.textContent"),needle);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(external,[]);
+  assert(routes.includes('/api/recap') && routes.includes('/api/original'));
+  assert(!routes.includes('/api/assist') && !routes.includes('/api/copy'));
+  console.log(JSON.stringify({platform:process.platform,longSnapshot:count,resumedAt:target,
+    initialMs:Math.round(loaded-began),bookmarkMs:Math.round(marked-loaded),resumeMs:Math.round(arrived-start),
+    reusedCard:true,sourceTurn:count-1,externalRequests:external.length}));
+}
+
+async function browser({url,origin,id},long=null) {
+  const downloadPath=join(tmpdir(),long?'长对话下载':'下载');
   fs.mkdirSync(downloadPath);
-  const {proc,browserWsUrl}=await launchChrome(join(tmpdir(),'profile'));
+  const {proc,browserWsUrl}=await launchChrome(join(tmpdir(),long?'long-profile':'profile'));
   const exit=once(proc,'exit');
   let chrome,ws;
   try {
@@ -103,15 +142,16 @@ async function browser({url,origin,id}) {
     const {sessionId}=await chrome.send('Target.attachToTarget',{targetId,flatten:true});
     const send=(method,params={})=>chrome.send(method,params,sessionId);
     const js=expr=>evalJs(chrome,sessionId,expr);
-    const wait=expr=>waitFor(chrome,sessionId,expr,10000);
+    const wait=(expr,timeout=10000)=>waitFor(chrome,sessionId,expr,timeout);
     const frames=()=>js('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
-    const external=[],errors=[],routes=[];
+    const external=[],errors=[],routes=[],copies=[];
     let download;
     chrome.on('Browser.downloadProgress',event=>{download=event.state;});
     chrome.on('Runtime.exceptionThrown',event=>errors.push(event.exceptionDetails.text));
     chrome.on('Network.webSocketCreated',()=>external.push('WebSocket'));
     const local=address=>address.startsWith(origin+'/') || address.startsWith('blob:'+origin+'/') || address.startsWith('data:');
     chrome.on('Network.requestWillBeSent',({request})=>{
+      if(request.url===origin+'/api/copy')copies.push(JSON.parse(request.postData));
       if(!local(request.url))external.push('non-local request');
       else if(request.url.startsWith(origin+'/api/'))routes.push(new URL(request.url).pathname);
     });
@@ -161,6 +201,10 @@ async function browser({url,origin,id}) {
       }
     }
     await size(390);
+    if (long) {
+      await longSnapshot({url,send,js,wait,frames,click,key,routes,errors,external,...long});
+      return;
+    }
     await send('Page.navigate',{url});
     await wait("document.querySelectorAll('.turn').length===7");
     assert(await js("document.querySelector('#reader-label').innerText.includes('只读快照')"));
@@ -213,8 +257,15 @@ async function browser({url,origin,id}) {
     await wait(progress);
     await wait("document.querySelector('#turn-6 [data-pin][aria-pressed=true]')");
     await wait("document.querySelector('#turn-4.at-bookmark [data-bookmark][aria-pressed=true]')");
+    await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+    assert(await js("matchMedia('(prefers-reduced-motion: reduce)').matches"));
+    await js("window.scrollTo({top:0,behavior:'instant'});window.firstUnread=document.querySelector('#turn-5');true");
+    await frames();
+    assert(await js("window.firstUnread.getBoundingClientRect().top>innerHeight"),'未读目标必须在屏幕外');
     await key('r','KeyR',82);
-    await wait("document.activeElement.id==='turn-5'");
+    assert(await js("document.activeElement.id==='turn-5' && document.activeElement===window.firstUnread && window.firstUnread.getBoundingClientRect().top<innerHeight"),
+      '减少动态效果时立即定位到已渲染的首轮未读并聚焦');
+    await send('Emulation.setEmulatedMedia',{features:[]});
     await size(900);
     await click('[data-action=resume-outline]');
     await wait("document.querySelectorAll('#resume-outline li').length===3");
@@ -234,6 +285,9 @@ async function browser({url,origin,id}) {
     await click('#export-download');
     for(let i=0;i<250 && !['completed','canceled'].includes(download);i++)await delay(40);
     assert.equal(download,'completed');
+    assert(await js("document.querySelector('#export-status').checkVisibility() && document.activeElement.id==='export-download'"),
+      '下载不应关闭面板或移走焦点');
+    assert.equal(await js("document.querySelector('#export-status').textContent"),'已开始下载 threadwarp-delta.md');
     assert.deepEqual(fs.readdirSync(downloadPath),['threadwarp-delta.md']);
     const bytes=fs.readFileSync(join(downloadPath,'threadwarp-delta.md'));
     assert(bytes.equals(Buffer.from(markdown)));
@@ -241,8 +295,27 @@ async function browser({url,origin,id}) {
     assert.deepEqual(external,[]);
     assert(['/api/recap','/api/compat','/api/original'].every(path=>routes.includes(path)));
     assert(!routes.includes('/api/assist') && !routes.includes('/api/copy'));
+    // Isolate the user's clipboard. With no browser write permission the
+    // reader must offer the verified Unicode text, never call an OS writer.
+    assert(await js('Object.defineProperty(navigator,"clipboard",{value:null});Object.defineProperty(document,"execCommand",{value:null});!navigator.clipboard && !document.execCommand'));
+    await click('#tray-close');
+    await key('f','KeyF',70,2);
+    await wait("document.activeElement.id==='search-input'");
+    await send('Input.insertText',{text:quote});
+    await wait("document.querySelector('#turn-6 .ai .search-hit mark')?.textContent==="+JSON.stringify(quote));
+    await key('F3','F3',114);
+    await click('#turn-6 .ai .search-hit');
+    await wait("document.querySelector('#drawer').open && !document.querySelector('#btn-copy-raw').disabled");
+    await click('#btn-copy-raw');
+    await wait("document.activeElement.id==='manual-copy' && !document.activeElement.hidden");
+    assert.equal(await js("document.activeElement.value.slice(document.activeElement.selectionStart,document.activeElement.selectionEnd)"),quote);
+    assert.deepEqual(copies.map(c=>[c.turn,c.mode,c.text,c.verifyOnly]),[[6,'raw',quote,true]]);
+    assert(!routes.includes('/api/assist'));
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(external,[]);
     console.log(JSON.stringify({browser:product,widths:[390,900],resumedAfter:4,pinned:[6],downloaded:[5,6,7],
-      previewBytes:bytes.length,externalRequests:external.length,tabStorage:true,shortcuts:['Ctrl+F','F3','R']}));
+      previewBytes:bytes.length,externalRequests:external.length,tabStorage:true,shortcuts:['Ctrl+F','F3','R'],
+      reducedMotion:true,manualCopy:true,copyVerifications:copies.length}));
   } finally {
     const reap=setTimeout(()=>proc.kill('SIGKILL'),5000);
     if(chrome)chrome.send('Browser.close').catch(()=>{});
@@ -355,6 +428,25 @@ async function testReader(kit) {
     console.log(JSON.stringify({platform:process.platform,snapshotTurns:7,reopenedTurns:1,verifiedTurn:6,
       unanswered:7,invalidFiles:7,modelCalls:health.networkCallsMade,crossSessionBlocked:true}));
   } finally {await view.close();}
+  const count=2000,marker=turn=>'TWCASE'+String(turn).padStart(6,'0');
+  const lines=[];
+  for(let turn=1;turn<count;turn++) {
+    const index=2*((turn-1)%6);
+    const question=walkthroughRows[index],answer=walkthroughRows[index+1];
+    lines.push({...question,step_index:lines.length});
+    lines.push({...answer,step_index:lines.length,content:answer.content+'\n\n对账验收编号 '+marker(turn)+'。'});
+  }
+  lines.push({...walkthroughRows.at(-1),step_index:lines.length});
+  const large=lines.map(row=>JSON.stringify(row)+'\r\n').join('');
+  fs.writeFileSync(file,large,{flag:'wx'});
+  const long=await startReader(file);
+  try {
+    const selected=session(long.url);
+    await browser(selected,{count,needle:marker(count-1)});
+    const health=await selected.request('health');
+    assert(health.readOnly && !health.inferenceEnabled && health.networkCallsMade===0);
+    assert.equal(fs.readFileSync(file,'utf8'),large);
+  } finally {await long.close();}
   assert(!fs.readdirSync(tmpdir()).some(name=>name.startsWith('tw-read-')));
 }
 

@@ -133,8 +133,8 @@ export function writeSystemClipboard(
       };
     }
     if (platform === 'win32') {
-      execFileSyncFn('clip', [], { input: payload, encoding: 'utf8', timeout: 3000, env: { SystemRoot: process.env.SystemRoot || 'C:\\Windows', PATH: process.env.PATH || '' } });
-      return { ok: true, method: 'windows_clip', verifiedByReadback: false, bytesWritten: Buffer.byteLength(payload, 'utf8') };
+      // Windows uses the browser's Unicode clipboard or explicit selection.
+      return {ok:false,method:'manual_fallback',verifiedByReadback:false,error:'browser_copy_only'};
     }
     const linuxEnv = { PATH: '/usr/bin:/bin:/usr/local/bin', LANG: 'en_US.UTF-8', HOME: homedir() };
     for (const k of ['DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'XAUTHORITY']) {
@@ -392,7 +392,8 @@ export function createRecapService({
     if (!verifiedInTurn) {
       return { ok: false, error: '待复制内容未在目标轮次原文中逐字命中，已拒绝写入剪贴板。' };
     }
-    const writeRes = params.verifyOnly === true ? { ok: true, verified: true } : clipboardWriter(text);
+    const writeRes = params.verifyOnly === true ? { ok: true, verified: true } :
+      offlineReader ? {ok:false,method:'manual_fallback',verifiedByReadback:false,error:'browser_copy_only'} : clipboardWriter(text);
     return {
       ...writeRes,
       conversationId: idRes.conversationId,

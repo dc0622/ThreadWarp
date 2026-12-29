@@ -4,29 +4,20 @@ function publishedEntry(ts) {
   const entry = smart.pairs.get(ts.turnIndex);
   return entry && ts.turnFingerprint && entry.turnFingerprint === ts.turnFingerprint ? entry : null;
 }
-// Only a complete, directly cited statement can establish that a check
-// was outstanding at the time. A forecast or a quoted example cannot.
-function pendingEvidence(pair) {
-  for (const ref of pair.ai?.anchors || []) {
-    const text=ref.exactQuote?.trim();
-    if (!text || text.length>88) continue;
-    const match=text.match(/^(?:[\p{L}\p{N}_./ -]{1,32}?)?(?:尚未|仍未|还没有|还需(?:要)?|仍需(?:要)?|有待|待)(?:完成|进行|单独|进一步|重新)?(验证|核对|复查|复核|实测|测试)[。！.!]?$/u);
-    if (match && !/(?:假如|如果|若|无需|不必|不用|不再|并非|不是|示例|例如|假设|计划|可能|预计|建议|是否|已经|已完成|未必|只要|除非|倘若)/u.test(text)) {
-      return {issue:/核对|复查|复核/u.test(match[1])?'当时待核对':'当时待验证',text};
-    }
-  }
-  return null;
-}
 function followUpState(ts) {
   const item = publishedEntry(ts);
   const pairs = item?.pairs?.length ? item.pairs : ts.localPairs || [];
   if (ts.replyState !== 'answered' || pairs.some(p=>['partial','missing'].includes(p.status))) return '答复不完整';
   if (smart.reviewTurns.has(ts.turnIndex) || item?.needsReview || item?.partial || pairs.some(p=>p.status==='unchecked')) return '待核对';
-  for (const pair of pairs) {
-    const evidence=pendingEvidence(pair);
-    if (evidence) return evidence.issue;
-  }
-  return '';
+  const checks=ts.pendingChecks;
+  if (!checks?.length) return '';
+  return checks.some(c=>c.kind==='verify')?'当时待验证':'当时待核对';
+}
+
+function citesCheck(pair,anchor) {
+  return pair.ai?.anchors?.some(ref=>ref.turnIndex===anchor.turnIndex &&
+    ref.blockId===anchor.blockId && ref.expectedBlockHash===anchor.expectedBlockHash &&
+    ref.charOffset<=anchor.charOffset && ref.exactQuote.startsWith(anchor.exactQuote,anchor.charOffset-ref.charOffset));
 }
 
 // The draft is a local document. Keep the question with the cited limitation,
@@ -37,14 +28,20 @@ function followUpQuestions(turns) {
     if (!issue) return [];
     const item=publishedEntry(ts);
     const pairs=item?.pairs?.length ? item.pairs : ts.localPairs || [];
-    const asks=pairs.flatMap(p=>{
-      const evidence=pendingEvidence(p);
-      if (!evidence && !['partial','missing','unchecked'].includes(p.status)) return [];
-      const question=p.user?.anchors?.[0]?.exactQuote || p.ask;
-      return question ? [question+(evidence?' 当时答复：'+evidence.text:'')] : [];
-    });
-    const text=asks.length ? [...new Set(asks)].join(' ') : ts.userSide.medium || ts.userSide.brief;
-    return [{turn:ts.turnIndex,issue,text:String(text||'请回看这一轮的提问').replace(/\s+/gu,' ').trim()}];
+    const question=p=>p.user?.anchors?.[0]?.exactQuote || p.ask;
+    const fallback=ts.userSide.medium || ts.userSide.brief || '请回看这一轮的提问';
+    const asks=new Map();
+    for (const p of pairs) {
+      if (['partial','missing','unchecked'].includes(p.status)) asks.set(question(p)||fallback,[]);
+    }
+    for (const {anchor} of ts.pendingChecks || []) {
+      const linked=pairs.filter(p=>citesCheck(p,anchor));
+      const key=linked.length===1 ? question(linked[0])||fallback : fallback;
+      if (!asks.has(key)) asks.set(key,[]);
+      asks.get(key).push(anchor.exactQuote);
+    }
+    const text=Array.from(asks,([ask,quotes])=>ask+(quotes.length?' 当时答复：'+quotes.join(' '):'')).join(' ') || fallback;
+    return [{turn:ts.turnIndex,issue,text:text.replace(/\s+/gu,' ').trim()}];
   });
 }
 function buildFollowUpDraft(questions) {
@@ -208,6 +205,9 @@ function syncExportControls() {
   $('export-range').setAttribute('aria-invalid',String(Boolean(scope==='custom' && $('export-range').value && error)));
   const pre = $('export-text');
   if (pre.textContent !== md) {
+    // Invalidate any pending permission result, even if the user immediately
+    // toggles the same setting back and the text becomes identical again.
+    ++state.copySeq;
     pre.textContent = md;
     pre.scrollTop = 0;
     $('export-status').textContent = '';
@@ -275,21 +275,25 @@ function bindExport() {
   $('export-copy').onclick = async () => {
     const md = syncExportControls();
     if (!md) return;
-    const id = state.boundConvId;
-    const res = await copyLightQuoteWithVerify(md, { container: $('tool-panel') });
-    if (state.boundConvId !== id || id !== readBoundConversationId() || $('export-text').textContent !== md) return;
+    const id = state.boundConvId, seq = ++state.copySeq;
+    const isCurrent=()=>seq===state.copySeq && smart.panel==='export' && state.boundConvId===id &&
+      id===readBoundConversationId() && $('export-text').textContent===md;
+    const res = await copyLightQuoteWithVerify(md, { container: $('tool-panel'), isCurrent });
+    if (!isCurrent()) return;
     $('export-status').textContent = res.ok ? '已复制 Markdown，可直接粘贴。' : '剪贴板写入受限，请使用「下载 .md 文件」。';
     if (res.ok) toast(state.exportDraft?'已复制草稿，未发送':'已复制 Markdown 复盘');
   };
   $('export-download').onclick = () => {
     const md = syncExportControls();
     if (!md) return;
+    ++state.copySeq;
     const shortId = state.boundConvId.slice(0,8).replace(/[^a-zA-Z0-9_-]/g,'');
     const url = URL.createObjectURL(new Blob([md],{type:'text/markdown;charset=utf-8'}));
     const a = document.createElement('a');
     a.href = url;
     a.download = state.exportDraft?'threadwarp-'+state.exportScope+'-follow-up.md':'threadwarp-'+(state.exportPrivate?'':shortId+'-')+state.exportScope+'.md';
-    document.body.appendChild(a);
+    // Keep the synthetic download click inside the tray's capture boundary.
+    $('tool-panel').appendChild(a);
     a.click();
     a.remove();
     setTimeout(()=>URL.revokeObjectURL(url),1000);

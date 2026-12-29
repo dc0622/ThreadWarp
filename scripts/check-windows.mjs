@@ -122,7 +122,7 @@ function checkMarkdown(bundle,recap) {
   }
 }
 
-async function checkBrowser(baseUrl,conversationId,appendTurn) {
+async function checkBrowser(baseUrl,viewPath,conversationId,appendTurn) {
   const downloadPath=join(tmpdir(),'下载');
   fs.mkdirSync(downloadPath);
   const {proc,browserWsUrl}=await launchChrome(join(tmpdir(),'profile'));
@@ -178,7 +178,7 @@ async function checkBrowser(baseUrl,conversationId,appendTurn) {
     }
     const size=width=>send('Emulation.setDeviceMetricsOverride',{width,height:820,deviceScaleFactor:1,mobile:false});
     await size(360);
-    await send('Page.navigate',{url:baseUrl+'/?conversationId='+encodeURIComponent(conversationId)});
+    await send('Page.navigate',{url:baseUrl+viewPath+'?conversationId='+encodeURIComponent(conversationId)});
     await wait("document.querySelectorAll('.turn').length===5");
     await checkLayout('窄窗复盘');
     assert(await js("document.querySelector('#reader-label').getClientRects().length>0"));
@@ -227,7 +227,8 @@ async function checkBrowser(baseUrl,conversationId,appendTurn) {
     assert.deepEqual(fs.readdirSync(downloadPath),[file]);
     const bytes=fs.readFileSync(join(downloadPath,file));
     assert(bytes.equals(Buffer.from(markdown)),'下载文件与预览内容不一致');
-    if (await js("document.querySelector('#tool-panel').hidden")) await click('#btn-export');
+    assert(await js("document.querySelector('#export-status').checkVisibility() && document.activeElement.id==='export-download'"));
+    assert.equal(await js("document.querySelector('#export-status').textContent"),'已开始下载 '+file);
     await click('#compat-fold summary');
     await click('#compat-check');
     await wait("document.querySelectorAll('#compat-summary .compat-row').length>=4");
@@ -280,7 +281,14 @@ async function probe() {
   const entry=json(join(pane,'sidecar.json'));
   assert.equal(entry.command,'node');
   assert.deepEqual(entry.args,['main.mjs']);
-  assert(entry.has_web_ui);
+  assert.equal(entry.has_web_ui,true);
+  assert(Array.isArray(entry.ui_config?.views),'sidecar.json 缺少视图配置');
+  const paneView=entry.ui_config.views.find(view=>view.entrypoint==='SIDECAR_UI_ENTRYPOINT_AUX_PANE');
+  assert(paneView,'sidecar.json 缺少侧栏入口');
+  assert.equal(paneView.path,'/','sidecar.json 侧栏路径与页面入口不一致');
+  assert.equal(paneView.show_in_toolbar,true);
+  assert.equal(entry.display_name,'ThreadWarp');
+  assert.equal(paneView.title,entry.display_name);
   const {startStandaloneServer,createRecapService}=await import(pathToFileURL(join(pane,entry.args[0])));
   const {resolveAppDataDir,isValidConversationId,MAX_TRANSCRIPT_BYTES}=await import(pathToFileURL(join(pane,'lib/paths.mjs')));
   const {testRows}=await import('./recap-cases.mjs');
@@ -348,7 +356,7 @@ async function probe() {
       assert.equal(result.status,200,route);
       return route.startsWith('/api/') ? result.json() : result.text();
     };
-    const html=await request('/'),bundle=await request('/recap.js');
+    const html=await request(paneView.path),bundle=await request('/recap.js');
     assert.match(html,/recap\.js/);
     new vm.Script(bundle);
     const compat=await request('/api/compat',{});
@@ -388,7 +396,7 @@ async function probe() {
     assert.equal(fs.readFileSync(path,'utf8'),initial);
     checkMarkdown(bundle,recap);
     const added=encode([{...testRows[0],step_index:10,content:'末轮 🦦 核对'}]);
-    await checkBrowser(server.baseUrl,conversationId,()=>{
+    await checkBrowser(server.baseUrl,paneView.path,conversationId,()=>{
       assert.equal(fs.readFileSync(path,'utf8'),initial);
       fs.appendFileSync(path,added);
     });

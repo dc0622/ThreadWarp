@@ -190,6 +190,7 @@ function closePanel() {
 }
 function setPanel(kind,owner) {
   closeKeyword();
+  if (smart.panel==='export' && kind!=='export') ++state.copySeq;
   if (kind) window.__twCloseEnhanced?.();
   if (smart.panel==='compat' && kind!=='compat') $('compat-fold').open=smart.compatWasOpen;
   if (kind==='compat' && smart.panel!=='compat') smart.compatWasOpen=$('compat-fold').open;
@@ -996,11 +997,10 @@ function installFeatures() {
           const next = cards[Math.max(0, Math.min(cards.length - 1, idx + (k === 'j' ? 1 : -1)))];
           if (next) {
             e.preventDefault();
-            for (const c of cards) c.classList.remove('kbd-focus');
+            $('content').querySelector('.kbd-focus')?.classList.remove('kbd-focus');
             next.classList.add('kbd-focus');
             smart.readingTarget = Number(next.dataset.index) || 0;
-            next.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            updateReading();
+            scrollToCard(next);
           }
         } else if (k === 'o' || k === 'b' || k === 'p') {
           const n = Number(shortcutTurn()?.dataset.index);

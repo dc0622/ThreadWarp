@@ -2,6 +2,19 @@ let searchTimer;
 let searchController, occurrenceController;
 let currentMatch = '';
 
+// Long animated jumps make the document race past the reader. Preserve the
+// short visual transition only for nearby targets when motion is welcome.
+function readingMotion(distance) {
+  return Math.abs(distance)>innerHeight*1.5 || matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? 'instant' : 'smooth';
+}
+function scrollToCard(card) {
+  card.scrollIntoView({block:'start',behavior:readingMotion(card.getBoundingClientRect().top)});
+  card.tabIndex=-1;
+  card.focus({preventScroll:true});
+  updateReading();
+}
+
 // Narrow panes put the question above the answer, reversing their DOM order.
 // Keep the filter count with the first visible source whenever both will fit.
 function revealSearchMatch() {

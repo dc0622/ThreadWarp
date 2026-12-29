@@ -1024,10 +1024,15 @@ function renderDrawerBlocks(data, selectedOffset = null) {
 }
 
 function jumpToTurnCard(turnNum, fromResults=false) {
-  smart.pendingOnly=false;
   const n = Number(turnNum);
   if (!Number.isInteger(n) || n < 1) return;
   if ($('drawer').open) closeDrawer();
+  // With no change in scope, keep the cards, open details and source links.
+  // Search, filters and other views must still rebuild the complete chat.
+  const reusable=state.view==='chat' && state.phase==='ready' && state.chatFilter==='all' &&
+    !smart.pendingOnly && !smart.results && !smart.searchBack && !smart.pausedSearch &&
+    !smart.job && !state.query && !state.searchNote && !smart.noticeFor && $('turn-'+n);
+  smart.pendingOnly=false;
   const saved=fromResults?rememberSearch():null;
   leaveSearch();
   smart.searchBack=saved;
@@ -1041,10 +1046,14 @@ function jumpToTurnCard(turnNum, fromResults=false) {
   state.query = '';
   searchOriginals();
   $('search-input').value = '';
-  render();
+  if (reusable) {
+    closeKeyword();
+    $('content').querySelector('.kbd-focus')?.classList.remove('kbd-focus');
+    if (!state.resumeExpanded && $('resume-outline')?.hidden===false) renderResume(getBookmark());
+  } else render();
   const el = $(`turn-${n}`);
   if (el) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    scrollToCard(el);
     el.classList.remove('jump-flash');
     void el.offsetWidth;
     el.classList.add('jump-flash');
@@ -1267,7 +1276,7 @@ async function performVerifiedCopy(mode = 'ref') {
       return;
     }
     result = await copyLightQuoteWithVerify(payload, {
-      container: $('drawer'), isCurrent, backendCopy: () => postTo('copy', request)
+      container: $('drawer'), isCurrent, backendCopy: smart.offline ? undefined : () => postTo('copy', request)
     });
   } catch {
     if (isCurrent()) $('copy-notice').textContent = '未能核对原文，请重试。';
@@ -1296,7 +1305,12 @@ async function performVerifiedCopy(mode = 'ref') {
 // Event Wiring
 // =========================================================================
 $('btn-refresh').onclick = () => refreshRecap({ force: false });
-$('btn-top').onclick = () => {++smart.readRevision;smart.readingTarget=0;window.scrollTo({ top: 0, behavior: 'smooth' });updateReading();};
+$('btn-top').onclick = () => {
+  ++smart.readRevision;
+  smart.readingTarget=0;
+  window.scrollTo({top:0,behavior:readingMotion(window.scrollY)});
+  updateReading();
+};
 $('drawer-close').onclick = closeDrawer;
 $('drawer-details').onclick = () => showDrawerDetails($('drawer-detail-body').hidden);
 $('drawer').oncancel = invalidateDrawer;

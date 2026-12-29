@@ -967,10 +967,50 @@ function localPairs(turn,questions,answers,raw) {
   return pairs;
 }
 
+// Read before alignment joins adjacent sentences or omits a single-question
+// pair. An isolated quote in a model summary lacks the surrounding context.
+function pendingChecks(turn, clauses) {
+  if (turn.replyState!=='answered') return [];
+  const checks=[], seen=new Set();
+  let previous, end=0, example=false, fence='';
+  for (const {block,offset,verbatim} of clauses) {
+    if (!isSource(block)) continue;
+    if (block!==previous) {
+      previous=block;
+      end=0;
+      example=false;
+      fence='';
+    }
+    const context=block.text.slice(end,offset+verbatim.length);
+    end=offset+verbatim.length;
+    for (const marker of context.matchAll(/(?:^|\n)[ \t]*(`{3,}|~{3,})/g)) {
+      const token=marker[1];
+      if (!fence) fence=token;
+      else if (token.startsWith(fence)) fence='';
+    }
+    if (fence) continue;
+    if (/\n[ \t]*\r?\n/.test(context)) example=false;
+    if (/示例|举例|例如|比如|假设|反例|以下(?:仅为|是)?(?:引用|样例)|原话(?:是|如下)/u.test(context)) example=true;
+    if (example || seen.has(verbatim) || verbatim.length>88) continue;
+    // Only a full assertion about this answer can become a follow-up.
+    // A split comma, condition, negation or quote cannot establish one.
+    const match=verbatim.match(/^(?:[\p{L}\p{N}_./ -]{1,32}?)?(?:尚未|仍未|暂未|还未|未|还没有|还需(?:要)?|仍需(?:要)?|有待|待)(?:完成|进行|单独|进一步|重新)?(验证|核对|复查|复核|实测|测试)[。！.!]?$/u);
+    if (!match || /假如|如果|若|无需|不|并非|没有说|没说|未必|计划|可能|预计|建议|是否|已经|已完成|只要|除非|倘若|以为|误以为|声称|曾经|之前|当时|提示语|假定|一旦|假使|难道|等待|接待/u.test(verbatim)) continue;
+    const before=block.text.slice(Math.max(0,offset-32),offset);
+    if (before.trim() && !/[。！？!?；;\n][ \t]*$/u.test(before)) continue;
+    const anchor=buildVerifiedAnchor(turn.turnIndex,'assistant',block,verbatim,offset);
+    if (anchor?.charOffset!==offset) continue;
+    checks.push({kind:/核对|复查|复核/u.test(match[1])?'review':'verify',anchor});
+    seen.add(verbatim);
+  }
+  return checks;
+}
+
 function summarizeTurn(turn) {
   const userClauses = readableClauses(turn.userBlocks,'user');
   const answers = answerBlocks(turn);
   const sourcePassages=readableClauses(answers,'assistant');
+  const checks=pendingChecks(turn,sourcePassages);
   const passages=answerPassages(sourcePassages);
   const raw=turn.userBlocks.filter(isSource).map(b=>b.text).join(' ');
   const aiClauses = alignClauses(qualifiedResults(passages),userClauses,raw);
@@ -1091,6 +1131,7 @@ function summarizeTurn(turn) {
     awaitingReply: Boolean(turn.awaitingReply),
     inProgress: Boolean(turn.inProgress),
     localPairs:localPairs(turn,userClauses,passages,raw),
+    ...(checks.length ? {pendingChecks:checks} : {}),
     userChars: fullUserText.length,
     aiChars: turn.aiBlocks.reduce((n,b)=>n+b.text.length,0),
     userSourceLine: turn.userBlocks[0]?.sourceLine ?? null,

@@ -54,7 +54,10 @@ async function run() {
       if (r.url.endsWith('/api/assist') && ['local','search'].includes(data.action)) searches.push(data.action);
       if (r.url.endsWith('/api/assist') && data.action==='jump') jumps.push(data.anchor);
       if (r.url.endsWith('/api/original') && data.search) searches.push('original');
-      if (r.url.includes('/api/') && JSON.parse(r.postData||'{}').conversationId!==expectedId) wrongConversation++;
+      if (r.url.includes('/api/') && data.conversationId!==expectedId) {
+        wrongConversation++;
+        console.error('请求与当前测试会话不符',new URL(r.url).pathname,data.action||'',expectedId===id?'首个':'第二个');
+      }
     };
     chrome.on(sid+':Network.requestWillBeSent',observeRequest);
     for (const domain of ['Page','Runtime','Network']) await send(domain+'.enable');
@@ -1221,6 +1224,43 @@ async function run() {
     check('零模型调用、零外部请求、零复制请求、仅访问合成会话',
       !report.modelCalls && !external && !copyRequests && !wrongConversation,{modelCalls:report.modelCalls,external,copyRequests,wrongConversation});
 
+    fs.writeFileSync(path.join(logs,'transcript_full.jsonl'),testRows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+    await scenario('等待复制权限时更改导出设置',async()=>{
+      await js(`(()=>{
+        window.pendingCopy=[];
+        window.oldCopies=0;
+        Object.defineProperty(navigator,'clipboard',{value:{
+          writeText(text){return new Promise((_,reject)=>window.pendingCopy.push(()=>reject(Error('拒绝测试权限'))));}
+        }});
+        Object.defineProperty(document,'execCommand',{value:()=>{window.oldCopies++;return false;}});
+        return true;
+      })()`);
+      const offset=copyRequests;
+      await activate('#btn-export');
+      await activate('#export-preview summary');
+      const start=async()=>{
+        await activate('#export-copy');
+        await wait("window.pendingCopy.length===1");
+      };
+      const refuse=async()=>{
+        await js('window.pendingCopy.shift()();true');
+        await frames();
+      };
+      await start();
+      await activate('#export-private');
+      await activate('#export-private');
+      await refuse();
+      await start();
+      await activate('#tray-close');
+      await activate('#btn-export');
+      await refuse();
+      await start();
+      await activate('[data-export-scope=decisions]');
+      await refuse();
+      const state=await js("({calls:window.oldCopies,status:document.querySelector('#export-status').textContent,pending:window.pendingCopy.length})");
+      check('隐藏编号后还原、关闭后重开或切换范围都会取消旧导出复制的后续尝试和提示',
+        state.calls===0 && !state.status && !state.pending && copyRequests===offset,state);
+    });
     // Separate clipboard regression. Disable browser access before loading the page.
     // Count API probes without simulating any successful clipboard operation.
     await send('Page.addScriptToEvaluateOnNewDocument',{source:`
@@ -1681,19 +1721,18 @@ async function run() {
       await until(()=>fs.existsSync(file),'未下载追问草稿 '+filename);
       const bytes=fs.readFileSync(file);
       const identical=bytes.equals(Buffer.from(md)) && md===view.md && JSON.stringify(view.lines)===JSON.stringify(lines);
-      // The browser's download anchor can close the tray. Reopen through
-      // the user-facing control and verify it is still the same draft.
-      if(await js("document.querySelector('#tool-panel').hidden")) await activate('#btn-export');
+      const feedback=await js("document.querySelector('#export-status').checkVisibility() && document.activeElement.id==='export-download' && document.querySelector('#export-status').textContent");
       const reopened=await readExport();
       const delta=scope==='delta';
       const valid=view.scope===scope && view.draft && view.rendered && view.privateHidden && view.title==='追问草稿' &&
         view.toggle==='返回'+(delta?'增量':'交接')+'简报' && view.hint.includes(delta?'仅已读后':'全对话') &&
         view.hint.includes(questions.length+' 轮待跟进') && view.hint.includes('不会自动发送') &&
-        identical && reopened.draft && reopened.md===md && JSON.stringify(items)===JSON.stringify(questions) && !md.includes(id.slice(0,8)) &&
+        feedback==='已开始下载 '+filename && identical && reopened.draft && reopened.md===md &&
+        JSON.stringify(items)===JSON.stringify(questions) && !md.includes(id.slice(0,8)) &&
         !md.includes(otherId.slice(0,8)) && !md.includes('(#') && (await savedRead())?.turn===turn &&
         !await js("window.copyProbes") && !agyStats.requests && !external && !wrongConversation &&
         copyRequests===11 && resumeCalls.length===draftOffset;
-      return {valid,items,filename,identical,bytes:bytes.length,hint:view.hint,toggle:view.toggle};
+      return {valid,items,filename,feedback,identical,bytes:bytes.length,hint:view.hint,toggle:view.toggle};
     }
     async function draftFolder(){
       const downloadPath=fs.mkdtempSync(path.join(dir,'draft-'));
@@ -1759,6 +1798,22 @@ async function run() {
           outline.map(t=>t.turn).join()==='3,4,5' && outline[0].label==='待核对' &&
           outline[0].subject.includes('以前否决过的方案复查了吗？') && outline[0].excerpt.includes('4.6.1 只说明这台电脑安装的版本') &&
           outline[2].label==='未答完' && await followButton()==='2 轮待跟进',outline);
+      });
+      const singleAsk='发布前还缺什么检查？', checks='生产环境尚未验证。审计日志还需单独核对。';
+      const extended=[...testRows.slice(0,4),...[
+        [singleAsk,checks],['举个例子？','只是举例：\n'+checks],['已经验证了吗？','生产环境已验证。']
+      ].flatMap(([ask,answer])=>[{...testRows[0],content:ask},{...testRows[1],content:answer}])];
+      fs.writeFileSync(draftFile,extended.map((row,step_index)=>JSON.stringify({...row,step_index})).join('\n')+'\n');
+      await resumeCase('单个问题中的多项核查',async()=>{
+        const follow=await followButton();
+        await resumeAction('resume-outline');
+        const outline=await outlineRows();
+        await resumeAction('resume-follow');
+        const draft=await verifyDraft('delta',[
+          '第 3 轮（当时待验证）「'+singleAsk+' 当时答复：生产环境尚未验证。 审计日志还需单独核对。」',
+        ],await draftFolder(),2);
+        check('单问的两条待核查原句都进入草稿，跨行示例不计入，后文自述不改写历史',
+          follow==='1 轮待跟进' && outline.map(t=>t.label).join()==='当时待验证,,' && draft.valid,{outline,draft});
       });
       fs.writeFileSync(draftFile,walkthroughRows.map(row=>JSON.stringify(row)).join('\n')+'\n');
       await resumeCase('公开样例中的答复和待验证事项',async()=>{
@@ -1875,7 +1930,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=118;
+  const expected=120;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});

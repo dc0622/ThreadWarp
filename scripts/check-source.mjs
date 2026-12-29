@@ -68,6 +68,41 @@ function checkToolResults(conversationId) {
   assert.deepEqual(evidence([question],exit('Q',0)),[unknown]);
 }
 
+function checkPendingChecks(conversationId) {
+  const prod='生产环境尚未验证。',audit='审计日志还需单独核对。';
+  const samples=[
+    [prod+audit,[prod,audit]],['预发环境已验证。'+prod,[prod]],
+    [prod+prod,[prod]],['生产环境未验证。',['生产环境未验证。']],
+    ['生产环境已验证。审计日志已核对。',[]],
+    ['示例：\n'+prod+audit,[]],['只是举例。\n'+audit,[]],
+    ['如果生产环境尚未验证，请暂缓。',[]],['生产环境不是尚未验证。',[]],
+    ['生产环境尚未验证？',[]],['原话是「'+prod+'」',[]],
+    ['> '+prod,[]],['~~~text\n'+prod+'\n~~~',[]],
+    ['假设'+prod,[]],['生产环境无需进一步验证。',[]],
+    ['我没有说生产环境尚未验证。',[]],['请勿将此句视为验证结果：'+prod,[]],
+  ];
+  const rows=samples.flatMap(([content],i)=>[
+    {...testRows[0],step_index:i*2,content:'发布前还缺哪些检查？'},
+    {...testRows[1],step_index:i*2+1,content},
+  ]);
+  const data=parseTranscriptText(rows.map(r=>JSON.stringify(r)).join('\n'),{conversationId});
+  const summaries=new RecapCache().analyze(data).turnSummaries;
+  assert.equal(summaries.length,samples.length);
+  for (const [i,[answer,expected]] of samples.entries()) {
+    const ts=summaries[i];
+    assert.equal(ts.localPairs.length,0);
+    const checks=ts.pendingChecks||[];
+    assert.deepEqual(checks.map(c=>c.anchor.exactQuote),expected,answer);
+    for(const {kind,anchor} of checks) {
+      assert.equal(kind,anchor.exactQuote===audit?'review':'verify');
+      assert.equal(anchor.turnIndex,i+1);
+      assert.equal(anchor.speaker,'assistant');
+      assert.equal(anchor.charOffset,answer.indexOf(anchor.exactQuote));
+      assert.equal(resolveAnchorLocally(data.turns,anchor).resolvedCharOffset,anchor.charOffset);
+    }
+  }
+}
+
 function checkSourceBoundaries(conversationId) {
   const parse=rows=>parseTranscriptText(rows.map(row=>JSON.stringify(row)).join('\n'),{conversationId});
   const single=content=>parse([{...testRows[0],content}]);
@@ -433,6 +468,7 @@ try {
   const full=otherService.handleIndex({conversationId,etag:compact.fingerprint});
   assert(full.ok && !full.unchanged && full.fingerprint===fingerprint);
   checkToolResults(conversationId);
+  checkPendingChecks(conversationId);
   checkSourceBoundaries(conversationId);
   checkSearchOccurrences(home);
   checkDecisionQuestions(conversationId);
@@ -443,6 +479,16 @@ try {
   const hit=original.hits[0];
   assert.equal(hit.turnIndex,2);
   assert.equal(hit.speaker,'assistant');
+  for (const native of [false,true]) {
+    let writes=0;
+    const offline=createRecapService({appDataDir:home,defaultConversationId:conversationId,lockDefaultConversation:true,
+      offlineReader:true,native,clipboardWriter(){writes++;return {ok:true};}});
+    const request={conversationId,turn:hit.turnIndex,mode:'raw',text:hit.exactQuote,anchor:hit};
+    assert(offline.handleCopy({...request,verifyOnly:true}).verified);
+    assert.equal(offline.handleCopy({...request,anchor:{...hit, resolvedCharOffset:hit.charOffset+1}}).state,'stale');
+    assert.equal(offline.handleCopy(request).error,'browser_copy_only');
+    assert.equal(writes,0);
+  }
   assert.equal(hit.hitCount,1);
   assert(typeof hit.contextBefore==='string' && typeof hit.contextAfter==='string' &&
     (hit.contextBefore+hit.exactQuote+hit.contextAfter).includes('240 毫秒'));

@@ -106,11 +106,6 @@ function continueReading() {
   const next=Math.min(bm+1,state.recap.turnSummaries.length);
   state.resumeExpanded=false;
   jumpToTurnCard(next);
-  const card=$('turn-'+next);
-  if (card) {
-    card.tabIndex=-1;
-    card.focus({preventScroll:true});
-  }
 }
 
 function resumeAction(action) {
