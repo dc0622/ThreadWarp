@@ -671,7 +671,30 @@ function renderBanners() {
   $('banner-slot').innerHTML = banners.join('');
 }
 
-function renderTopMeta() {
+// Derive the controls and cards from the same bookmark snapshot. Text search
+// narrows the cards further, independently of the available category counts.
+function itemScope(cutoff) {
+  if (!state.recap || state.view === 'chat') return null;
+  const view = state.recap.effectiveDecisionsView;
+  const expired = new Set(view.expiredTurnScopedIds);
+  const all = (state.recap.items || []).filter(it => (!cutoff || it.lastUpdatedAtTurn > cutoff) &&
+    (state.view === 'history' || it.status4D?.requirementStatus !== 'discussion_only'));
+  if (state.view === 'history') return { all, expired, cutoff };
+  const group = ids => {
+    const members = new Set(ids);
+    return all.filter(it => members.has(it.id));
+  };
+  const groups = {
+    active: group(view.activeIds),
+    pending: group(view.pendingConfirmationIds),
+    deferred: group(view.deferredIds),
+    closed: group([...expired, ...view.supersededOrRejectedIds]),
+    all,
+  };
+  return { groups, expired, cutoff };
+}
+
+function renderTopMeta(bm = getBookmark(), scope = null) {
   ($('update-brand') || $('page-title')).textContent=({chat:'ThreadWarp',decisions:'决定清单',history:'模块演变'})[state.view];
   renderTools();
   const shortId = state.boundConvId ? state.boundConvId.slice(0, 8) : '未绑定';
@@ -708,11 +731,11 @@ function renderTopMeta() {
   document.querySelectorAll('#tier-switch [data-tier]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tier === state.tier)));
   $('tier-switch').hidden = state.view !== 'chat';
 
-  const bm = getBookmark();
   const controls = [];
   if (state.view === 'chat' && state.recap && !smart.results) {
-    const turns = state.recap.turnSummaries || [];
-    const pinCount = state.pins.size;
+    const all = state.recap.turnSummaries || [];
+    const turns = state.sinceBookmark ? all.slice(bm) : all;
+    const pinCount = turns.filter((t) => matchesChatFilter(t, 'pinned')).length;
     const changedCount = turns.filter((t) => matchesChatFilter(t, 'changed')).length;
     const failedCount = turns.filter((t) => matchesChatFilter(t, 'failed')).length;
     const attachedCount = turns.filter((t) => matchesChatFilter(t, 'attached')).length;
@@ -722,22 +745,26 @@ function renderTopMeta() {
       ['attached', `附件/引用 ${attachedCount}`, attachedCount],
       ['pinned', `收藏 ${pinCount}`, pinCount],
     ].filter(([, , n]) => n > 0);
+    if (state.chatFilter !== 'all' && !chatOpts.some(([key]) => key === state.chatFilter)) {
+      state.chatFilter = 'all';
+    }
     if (chatOpts.length) {
       controls.push(`<button type="button" data-cfilter="all" aria-pressed="${state.chatFilter === 'all' && !smart.pendingOnly}">全部 ${turns.length}</button>`);
       controls.push(...chatOpts.map(([k, l]) => `<button type="button" data-cfilter="${k}" aria-pressed="${state.chatFilter === k && !smart.pendingOnly}">${esc(l)}</button>`));
     }
-  } else if (state.view === 'decisions' && state.recap) {
-    const viewData = state.recap.effectiveDecisionsView;
+  } else if (state.view === 'decisions' && scope) {
+    const { groups } = scope;
     const opts = [
-      ['active', `生效 ${viewData.activeIds.length}`],
-      ['pending', `待确认 ${viewData.pendingConfirmationIds.length}`],
-      ['deferred', `暂缓 ${viewData.deferredIds.length}`],
-      ['closed', `过期/否决 ${viewData.expiredTurnScopedIds.length + viewData.supersededOrRejectedIds.length}`],
-      ['all', `全部 ${state.recap.items.filter(it=>it.status4D?.requirementStatus!=='discussion_only').length}`],
+      ['active', `生效 ${groups.active.length}`],
+      ['pending', `待确认 ${groups.pending.length}`],
+      ['deferred', `暂缓 ${groups.deferred.length}`],
+      ['closed', `过期/否决 ${groups.closed.length}`],
+      ['all', `全部 ${groups.all.length}`],
     ];
     controls.push(...opts.map(([k, l]) => `<button type="button" data-dfilter="${k}" aria-pressed="${state.decisionFilter === k}">${esc(l)}</button>`));
-  } else if (state.view === 'history' && state.recap) {
-    const mods = [...new Set(state.recap.items.map((i) => i.module))];
+  } else if (state.view === 'history' && scope) {
+    const mods = [...new Set(scope.all.map((i) => i.module))];
+    if (state.moduleFilter !== 'all' && !mods.includes(state.moduleFilter)) state.moduleFilter = 'all';
     controls.push(
       `<select id="mod-select" aria-label="按模块筛选"><option value="all">全部模块 (${mods.length})</option>${mods
         .map((m) => `<option value="${esc(m)}" ${state.moduleFilter === m ? 'selected' : ''}>${esc(m)}</option>`)
@@ -790,8 +817,7 @@ function renderStatusTags(item, expiredSet) {
   return `<div class="tags">${pills.join('')}</div>`;
 }
 
-function renderRevisionChain(item, cutoffTurn) {
-  const revs = (item.revisionHistory || []).filter((r) => r.atTurn > cutoffTurn);
+function renderRevisionChain(revs) {
   if (!revs.length) return '';
   return `<div class="chain">${revs
     .map((r) => {
@@ -810,33 +836,18 @@ function renderRevisionChain(item, cutoffTurn) {
     .join('')}</div>`;
 }
 
-function renderDecisionsOrHistory() {
-  const bm = state.sinceBookmark ? getBookmark() : 0;
-  const viewData = state.recap.effectiveDecisionsView;
-  const expiredSet = new Set(viewData.expiredTurnScopedIds || []);
-  const activeSet = new Set(viewData.activeIds || []);
-  const pendingSet = new Set(viewData.pendingConfirmationIds || []);
-  const deferredSet = new Set(viewData.deferredIds || []);
-  const closedSet = new Set([...(viewData.expiredTurnScopedIds || []), ...(viewData.supersededOrRejectedIds || [])]);
-
-  const filtered = (state.recap.items || [])
+function renderDecisionsOrHistory(scope) {
+  const { cutoff: bm, expired: expiredSet } = scope;
+  const items = state.view === 'decisions' ? scope.groups[state.decisionFilter] : scope.all;
+  const filtered = items
     .filter((it) => {
-      if (bm > 0 && it.lastUpdatedAtTurn <= bm) return false;
-      if (state.view === 'decisions') {
-        if (it.status4D?.requirementStatus === 'discussion_only') return false;
-        if (state.decisionFilter === 'active' && !activeSet.has(it.id)) return false;
-        if (state.decisionFilter === 'pending' && !pendingSet.has(it.id)) return false;
-        if (state.decisionFilter === 'deferred' && !deferredSet.has(it.id)) return false;
-        if (state.decisionFilter === 'closed' && !closedSet.has(it.id)) return false;
-      } else if (state.moduleFilter !== 'all' && it.module !== state.moduleFilter) {
-        return false;
-      }
+      if (state.view === 'history' && state.moduleFilter !== 'all' && it.module !== state.moduleFilter) return false;
       if (!state.query) return true;
       return (
         contains(it.title) ||
         contains(it.currentStatement) ||
         contains(it.module) ||
-        (it.revisionHistory || []).some((r) => contains(r.before) || contains(r.after) || contains(r.reason))
+        (it.revisionHistory || []).some((r) => r.atTurn > bm && (contains(r.before) || contains(r.after) || contains(r.reason)))
       );
     })
     .sort((a, b) => b.lastUpdatedAtTurn - a.lastUpdatedAtTurn);
@@ -851,7 +862,8 @@ function renderDecisionsOrHistory() {
       const evHtml = (it.evidenceIds || []).length
         ? `<div class="meta-strip"><span>直接证据：</span>${it.evidenceIds.map((e) => `<span class="meta-tag">${esc(e)}</span>`).join('')}</div>`
         : '';
-      const chainHtml = renderRevisionChain(it, bm);
+      const revisions = (it.revisionHistory || []).filter(r => r.atTurn > bm);
+      const chainHtml = renderRevisionChain(revisions);
       const normalize = text => String(text || '').trim().replace(/[。！？.!?]+$/u,'');
       const detail = normalize(it.title) === normalize(it.currentStatement) ? '' : '<p>'+marked(it.currentStatement)+'</p>';
 
@@ -864,7 +876,7 @@ function renderDecisionsOrHistory() {
         ${
           state.view === 'decisions'
             ? `${detail}${renderStatusTags(it, expiredSet)}${evHtml}${anchorsHtml ? `<div class="chips">${anchorsHtml}</div>` : ''}${
-                chainHtml ? `<details class="fold"${state.query ? ' open' : ''}><summary>变化与原因（${it.revisionHistory.length} 条）</summary>${chainHtml}</details>` : ''
+                chainHtml ? `<details class="fold"${state.query ? ' open' : ''}><summary>变化与原因（${revisions.length} 条）</summary>${chainHtml}</details>` : ''
               }`
             : `${renderStatusTags(it, expiredSet)}${chainHtml}`
         }
@@ -876,7 +888,9 @@ function renderDecisionsOrHistory() {
 function render() {
   closeKeyword();
   state.links = [];
-  renderTopMeta();
+  const bm = getBookmark();
+  const scope = itemScope(state.sinceBookmark ? bm : 0);
+  renderTopMeta(bm, scope);
   renderBanners();
 
   let html = '';
@@ -892,7 +906,7 @@ function render() {
     const cnt = state.index?.stats?.turnCount || 0;
     html = `<div class="empty"><strong>本地轻量索引已就绪（共 ${cnt} 轮）</strong><div>当前会话尚未生成复盘摘要，点击下方按钮立即离线生成（不联网、零费用）。</div><button type="button" class="primary-btn" data-action="generate-now">按需生成本地复盘</button></div>`;
   } else if (state.phase === 'ready' && state.recap) {
-    html = state.view === 'chat' ? renderChatView() : renderDecisionsOrHistory();
+    html = state.view === 'chat' ? renderChatView() : renderDecisionsOrHistory(scope);
   }
 
   $('content').innerHTML = html;

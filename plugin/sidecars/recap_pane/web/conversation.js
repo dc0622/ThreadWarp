@@ -299,7 +299,8 @@ function renderChatView() {
     '<button class="text-link" data-action="expand-search">查看全部匹配</button></div>':'';
   if (!rows.length && earlier)return exact+expand;
   if(!rows.length && smart.pendingOnly)return exact+'<div class="empty">没有需要继续核对的轮次。</div>';
-  if (!rows.length) return exact+'<div class="empty">'+(state.query?'没有匹配的原话。<br><button class="text-link" data-open-smart="true">改用 AI 理解这句话</button>':'已读位置之后还没有新对话。')+
+  if (!rows.length) return exact+'<div class="empty">'+(state.query?'没有匹配的原话。<br><button class="text-link" data-open-smart="true">改用 AI 理解这句话</button>':
+    bm && bm>=state.recap.turnSummaries.length?'已读位置之后还没有新对话。':'当前筛选条件下没有匹配轮次。')+
     '<br><button type="button" class="quiet" data-action="reset-filters">显示全部</button></div>';
   const back=smart.searchBack && canReturnToSearch()?'<div class="query-line search-back">'+
     '<button class="text-link" data-action="back-to-search">← 返回搜索结果</button>'+

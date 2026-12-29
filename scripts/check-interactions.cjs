@@ -1791,6 +1791,77 @@ async function run() {
           {handoff,modelCalls:report.modelCalls,external,wrongConversation,clipboardProbes:await js('window.copyProbes'),
             copyRequests,submissions:resumeCalls.slice(draftOffset)});
       },{turn:4,turns:7});
+      await scenario('七轮样例的收藏、决定和模块范围',async()=>{
+        const toggle=()=>resumeAction('toggle-since');
+        const chat=()=>js(`(()=>{
+          const q=s=>document.querySelector(s);
+          const text=s=>q(s)?.innerText.replace(/\\s+/g,'') || '';
+          return {turns:[...document.querySelectorAll('#content .turn')].map(t=>t.dataset.index).join(),
+            pins:[...document.querySelectorAll('#content [data-pin][aria-pressed=true]')].map(b=>b.dataset.pin).join(),
+            all:text('[data-cfilter=all]'),pinned:text('[data-cfilter=pinned]'),
+            since:q('[data-action=toggle-since]')?.getAttribute('aria-pressed')==='true',
+            empty:!!q('#content .empty')};
+        })()`);
+        const cards=()=>js(`Array.from(document.querySelectorAll('#content .card'),c=>({
+          turn:Number(c.querySelector('.row-head [data-jump-turn]').dataset.jumpTurn),
+          module:c.querySelector('.card-mod').innerText.split(' · ')[0],
+          shown:c.checkVisibility()
+        }))`);
+        const newTurns=s=>s.since && s.turns==='5,6,7' && !s.empty;
+        try {
+          await activate('#turn-1 [data-pin]');
+          await activate('#turn-4 [data-bookmark]');
+          await activate('[data-cfilter=pinned]');
+          const first=await chat();
+          await toggle();
+          const recent=await chat();
+          check('仅收藏第 1 轮时从收藏切到第 4 轮后新增，恢复第 5 至 7 轮并隐藏空收藏筛选',
+            first.turns==='1' && first.pins==='1' && newTurns(recent) && !recent.pinned && !recent.pins &&
+            (await savedRead())?.turn===4,{first,recent});
+          await activate('[data-view=decisions]');
+          const counts=await js(`Object.fromEntries(Array.from(document.querySelectorAll('[data-dfilter]'),
+            b=>[b.dataset.dfilter,b.innerText.replace(/\\s+/g,'')]))`);
+          const active=await cards();
+          await activate('[data-dfilter=all]');
+          const all=await cards();
+          const decisions=list=>list.every(c=>c.shown) && list.map(c=>c.turn).sort().join()==='5,6,7';
+          check('新增决定的生效和全部各显示 3 项，逐项来源仅为第 5 至 7 轮',
+            counts.active==='生效3' && counts.all==='全部3' && counts.pending==='待确认0' &&
+            counts.deferred==='暂缓0' && counts.closed==='过期/否决0' && decisions(active) && decisions(all),
+            {counts,active,all});
+          await activate('[data-view=history]');
+          const history=await cards();
+          const [caption,...options]=await js("Array.from(document.querySelector('#mod-select').options,o=>o.textContent)");
+          const names=[...new Set(history.map(c=>c.module))].sort();
+          check('新增演变只列第 5 至 7 轮的 4 个模块，模块选项和实际 7 条记录一致',
+            caption.replace(/\s+/g,'')==='全部模块(4)' && options.length===4 && options.sort().join()===names.join() &&
+            names.join()===['通用需求','数据与业务功能','评测与验证','打包与安装交付'].sort().join() &&
+            history.every(c=>c.shown) && history.map(c=>c.turn).sort().join()==='5,5,6,6,6,7,7',{caption,options,history});
+          await activate('[data-view=chat]');
+          await toggle();
+          const restored=await chat();
+          await activate('#turn-6 [data-pin]');
+          await toggle();
+          const mixed=await chat();
+          await activate('[data-cfilter=pinned]');
+          const pinned=await chat();
+          await activate('#turn-6 [data-pin]');
+          const removed=await chat();
+          await toggle();
+          await activate('[data-cfilter=pinned]');
+          const retained=await chat();
+          report.modelCalls=agyStats.requests;
+          check('新增范围只计第 6 轮收藏，取消后恢复第 5 至 7 轮并保留原有第 1 轮收藏',
+            restored.turns==='1,2,3,4,5,6,7' && restored.pins==='1' && !restored.since &&
+            newTurns(mixed) && mixed.all==='全部3' && mixed.pinned==='收藏1' && mixed.pins==='6' &&
+            pinned.since && pinned.turns==='6' && pinned.pins==='6' && newTurns(removed) && !removed.pinned &&
+            !retained.since && retained.turns==='1' && retained.pins==='1' && (await savedRead())?.turn===4 &&
+            !report.modelCalls && !external && !wrongConversation && copyRequests===11 &&
+            resumeCalls.length===draftOffset && !await js('window.copyProbes'),{restored,mixed,pinned,removed,retained});
+        } finally {
+          await js(JSON.stringify([readKey(id),'recap:v1:'+id+':pins'])+'.forEach(k=>localStorage.removeItem(k))');
+        }
+      },415,805,7);
     } finally {fs.writeFileSync(draftFile,beforeDraft);}
   } finally {
     if (ws) ws.close();
@@ -1804,7 +1875,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=114;
+  const expected=118;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});
