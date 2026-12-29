@@ -1,0 +1,21 @@
+{
+  "version": "24.24.0",
+  "archive": {
+    "bytes": 37858374,
+    "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
+  },
+  "files": {
+    "node.exe": {
+      "bytes": 91081032,
+      "sha256": "48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e",
+      "compressedBytes": 33314099,
+      "deflateSha256": "1936ba2575d7511f0624828925c989ad8843415391a17b3d066afc622a24bf5e"
+    },
+    "LICENSE": {
+      "bytes": 160555,
+      "sha256": "64baf6633cdbe45fcb8c0cabcb9c278b325b1ff1f828b51481d4e4e2b4c8c7c6",
+      "compressedBytes": 23378,
+      "deflateSha256": "0106ba307309f000d7724c461ac5cc1e3a150e511906e6d6c5863d1cfd2246e4"
+    }
+  }
+}

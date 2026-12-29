@@ -126,17 +126,17 @@ def verify_versions(inputs, docs, intro):
     labels = re.findall(r'当前版本[\s：:*]*v?(\d+\.\d+\.\d+)(?![a-zA-Z0-9.+-])', intro)
     check(set(labels) == {version}, 'README.md 当前版本应为 ' + version)
     readme = HISTORY.split(docs['README.md'], 1)[0]
-    listed = re.findall(r'conversation-recap-(?:mac|source|sidecar|windows)-v([\d.]+)\.zip', readme)
+    listed = re.findall(r'conversation-recap-(?:mac|source|sidecar|windows|windows-portable-x64)-v([\d.]+)\.zip', readme)
     check(all(v == version for v in listed), 'README.md 下载包版本不符')
     en_intro = HISTORY.split(visible(docs['README_EN.md']), 1)[0]
     en_heading = re.search(r'(?ims)^[ \t]*(?:#\s+([^\n]+)|<h1\b[^>]*>(.*?)</h1>)', en_intro)
     check(en_heading and display and display in (en_heading[1] or en_heading[2]), 'README_EN.md 标题与插件名称不一致')
     en_labels = re.findall(r'Current version[\s:*]*v?(\d+\.\d+\.\d+)(?![a-zA-Z0-9.+-])', en_intro, re.I)
     check(set(en_labels) == {version}, 'README_EN.md Current version 应为 ' + version)
-    en_listed = re.findall(r'conversation-recap-(?:mac|source|sidecar|windows)-v([\d.]+)\.zip',
+    en_listed = re.findall(r'conversation-recap-(?:mac|source|sidecar|windows|windows-portable-x64)-v([\d.]+)\.zip',
                            HISTORY.split(docs['README_EN.md'], 1)[0])
     check(all(v == version for v in en_listed), 'README_EN.md 下载包版本不符')
-    agent_listed = re.findall(r'conversation-recap-(?:mac|source|sidecar|windows)-v([\d.]+)\.zip', docs['docs/INSTALL_AGENT.md'])
+    agent_listed = re.findall(r'conversation-recap-(?:mac|source|sidecar|windows|windows-portable-x64)-v([\d.]+)\.zip', docs['docs/INSTALL_AGENT.md'])
     check(set(agent_listed) == {version}, 'docs/INSTALL_AGENT.md 下载包版本不符')
     for name, suffix in [('plugin/README.md', ''), ('安装说明.md', ' · Mac 安装说明')]:
         check(docs[name].splitlines()[0].strip() == '# ' + display + ' ' + version + suffix,
@@ -158,8 +158,8 @@ def verify_versions(inputs, docs, intro):
 
 
 def verify_releases(intro, version, doc_name='README.md'):
-    releases = set()
-    archives = {f'conversation-recap-{kind}-v{version}.zip' for kind in ('mac', 'source', 'sidecar', 'windows')}
+    releases, downloads = set(), set()
+    archives = {f'conversation-recap-{kind}-v{version}.zip' for kind in ('mac', 'source', 'sidecar', 'windows', 'windows-portable-x64')}
     for image, target in links(intro):
         url = urlsplit(target)
         if image or not re.search(r'/releases/(?:tag|download)/', url.path):
@@ -169,8 +169,11 @@ def verify_releases(intro, version, doc_name='README.md'):
               doc_name + ' 发布链接版本或地址不符 ' + target)
         check(bool(match[4]) == (match[2] == 'download'), doc_name + ' 发布链接路径不完整 ' + target)
         if match[4] and match[4].endswith('.zip'):
+            downloads.add(match[4])
             check(match[4] in archives, doc_name + ' 下载包版本或文件名不符 ' + target)
         releases.add((match[1], match[2]))
+    check({f'conversation-recap-{kind}-v{version}.zip' for kind in ('windows', 'windows-portable-x64')} <= downloads,
+          doc_name + ' 需要轻量套件和便携阅读器两个 Windows 下载地址')
     check(releases == {('dc0622/ThreadWarp', 'tag'), ('dc0622/ThreadWarp', 'download')},
           doc_name + ' 需要同一 GitHub 仓库 dc0622/ThreadWarp 的当前版本和下载链接')
 
@@ -191,6 +194,7 @@ def main():
     version, logo = verify_versions(inputs, docs, intro)
     verify_releases(intro, version, 'README.md')
     verify_releases(en_intro, version, 'README_EN.md')
+    verify_releases(visible(docs['docs/INSTALL_AGENT.md']), version, 'docs/INSTALL_AGENT.md')
     displayed, displayed_en, checked, count = set(), set(), set(), 0
     for name, text in docs.items():
         for image, target in links(visible(text)):

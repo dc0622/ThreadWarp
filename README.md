@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-mac-v0.10.0.zip"><strong>Mac</strong></a>&ensp;
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip"><strong>Windows 预览</strong></a>&ensp;
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-portable-x64-v0.10.0.zip"><strong>Windows x64 便携版</strong></a>&ensp;
   <a href="#试用七轮样例">试用</a>&ensp;
   <a href="README_EN.md">English</a>
 </p>
@@ -55,7 +55,9 @@ Mac 原生侧栏支持按需 AI 复盘。一句话就能看明白的结果，直
 
 ## 试用七轮样例
 
-需要 [Node.js](https://nodejs.org/) 22.4 或以上，推荐 24 LTS。Windows 可以直接解压 [Windows 套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip)，双击 **Preview.cmd**。其他平台下载[源码包](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-source-v0.10.0.zip)解压，在含 `scripts` 的目录运行。
+**Windows x64**　解压 [便携阅读器](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-portable-x64-v0.10.0.zip)，双击 **Preview.cmd**。无需预装 Node.js、登录或注册插件。
+
+**从源码试用**　安装 [Node.js](https://nodejs.org/) 22.4 或以上，推荐 24 LTS。下载[源码包](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-source-v0.10.0.zip)解压，在含 `scripts` 的目录运行。
 
 ```sh
 node scripts/preview.mjs
@@ -114,10 +116,10 @@ node scripts/preview.mjs
 2. 在 **Plugins → Installed** 查找 ThreadWarp。如需授权，核对权限后从 **⋮ → Enable** 启用。打开已有会话，从工具栏或插件菜单进入侧栏。
 3. 已安装用户可点侧栏「更新」。旧版若反复提示更新未完成，用新版 Mac 包手动升级一次。保存草稿，等回复结束，再按 `⌘Q` 完全退出并重开。
 
-**Windows**　下载 [Windows 套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip)，按[Windows 指南](docs/cookbook/windows-preview.md)核对 SHA-256 并完整解压。阅读和导出只需 Node.js 和浏览器。
+**Windows 预览**　按用途选一个包，按[Windows 指南](docs/cookbook/windows-preview.md)核对 SHA-256 后完整解压到新目录。
 
-- **先试，再读自己的记录**　双击 `Preview.cmd` 打开七轮样例。双击 `Read.cmd` 选择本机的 `transcript_full.jsonl`，查原句、看决定、导出交接简报。点 **刷新文件** 查看新回复。读取失败会保留上次内容。
-- **装进客户端**　有官方 Windows `agy` 时，用 `Status.cmd` 检查，`Install.cmd` 注册，保留目录，用 `Restore.cmd` 恢复。Windows 仍为预览版，客户端内的侧栏显示和授权流程待实测。
+- **只想读对话**　选 [x64 便携版](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-portable-x64-v0.10.0.zip)，约 33 MiB。双击 `Preview.cmd` 看样例，或用 `Read.cmd` 选择本机的 `transcript_full.jsonl`。点 **刷新文件** 看新回复，失败时保留上次内容。
+- **已装 Node.js 或要注册插件**　选 [轻量套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip)，不足 1 MiB。它有相同的阅读功能。配合官方 Windows `agy`，可用 `Status.cmd` 检查、`Install.cmd` 注册、`Restore.cmd` 恢复。客户端内的授权和侧栏显示待实测。
 
 <details>
 <summary><strong>Windows 实拍　从文件读到第 4 轮，接着看 3 轮变化</strong></summary>

@@ -93,6 +93,48 @@
         "problemMatcher": []
       },
       {
+        "label": "便携版分发检查",
+        "type": "process",
+        "command": "python3",
+        "args": [
+          "-IB",
+          "scripts/check-distribution.py",
+          "--node-zip",
+          "${env:THREADWARP_NODE_ZIP}"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "构建 Windows 套件",
+        "type": "process",
+        "command": "python3",
+        "args": [
+          "-IB",
+          "scripts/package-windows.py"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "构建 Windows 便携阅读器",
+        "type": "process",
+        "command": "python3",
+        "args": [
+          "-IB",
+          "scripts/package-portable.py",
+          "${env:THREADWARP_NODE_ZIP}"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": []
+      },
+      {
         "label": "构建 Mac 安装包",
         "type": "process",
         "command": "python3",
@@ -192,8 +234,10 @@
           "核心测试",
           "版本升级回归",
           "文档与图片",
-          "打包保护回归",
+          "便携版分发检查",
           "构建标准插件",
+          "构建 Windows 套件",
+          "构建 Windows 便携阅读器",
           "构建 Mac 安装包",
           "安装更新与错误包检查",
           "构建源码包",

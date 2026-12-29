@@ -27,12 +27,13 @@ python3 -IB scripts/package-source.py
 
 在 macOS 中，将环境变量 `CHROME_BIN` 设置并导出为 Chrome for Testing 独立 `chrome-headless-shell` 的绝对路径，执行 `node scripts/test-public.mjs --desktop`。除八组核心测试外，还会运行窗口连接、模型跟随、断线恢复、导航、页面交互、停止处理、更新界面和增强模式界面八组桌面检查。使用 Node.js 24 LTS 或更新的受支持版本。临时测试资料与日常浏览器隔离。若本机系统路径中已有可用的 `agy`，部分停止测试会拒绝运行，以免误用真实账号。请在干净环境验证。
 
-验证 [Windows 预览版](docs/cookbook/windows-preview.md)时，使用同一提交的源码和 Ubuntu Node 24 作业产物 `threadwarp-standard`，将标准 ZIP、Windows ZIP 和 `manifest.sha256.json` 放在 `dist/`。
+验证 [Windows 预览版](docs/cookbook/windows-preview.md)时，使用同一提交的源码和 Ubuntu Node 24 作业产物 `threadwarp-standard`，将标准 ZIP、两个 Windows ZIP 和 `manifest.sha256.json` 放在 `dist/`。
 
 - **标准插件**　在原生 Windows 使用 Node 24，将 `CHROME_BIN` 指向[工作流](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)指定的独立 `chrome-headless-shell.exe`，运行 `node scripts/check-windows.mjs --require-windows`。记录系统、浏览器和被测包摘要。
+- **便携阅读器**　按[发布清单](docs/cookbook/release-checklist.md)在准备阶段取得官方 Windows x64 ZIP，设置 `THREADWARP_NODE_ZIP`。构建标准插件后，执行 `python3 -IB scripts/package-portable.py "$THREADWARP_NODE_ZIP"`。Windows 原生作业验证随包运行时签名，在临时用户的 PATH 仅保留 System32，复验两个命令入口与长对话阅读。
 - **套件与安装**　CI 用独立临时用户目录和固定摘要的官方 Windows CLI 验证严格校验、插件注册、升级、恢复和中断保护。个人机器只运行不改动安装的离线检查。请分开记录浏览器、CLI 和 Antigravity 内的结果，未操作过真实桌面端时保留预览标记。
 
-执行 `python3 -IB scripts/check-distribution.py` 可在隔离目录回归测试打包一致性、错误包拒绝与原包保全。创建版本及最终校验见[维护手册](MAINTAINING.md)。
+执行 `python3 -IB scripts/check-distribution.py` 可离线验证四个无需外部输入的包，追加 `--node-zip "$THREADWARP_NODE_ZIP"` 则验证全部五个。检查覆盖跨时区重建、损坏输入、失败后保留原包和源码回验。创建版本及最终校验见[维护手册](MAINTAINING.md)。
 
 ## 专项检查
 

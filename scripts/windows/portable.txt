@@ -1,0 +1,23 @@
+ThreadWarp  |  Windows x64 便携阅读器  /  Portable Reader
+
+完整解压到新的本机目录。内含 Node.js，无需安装 Node.js、npm 或 Antigravity。
+使用本机浏览器，Read.cmd 选文件还需要系统 Windows PowerShell 和图形桌面。
+
+  Preview.cmd  试读七轮公开样例。点第 6 轮的数字核对原句。
+  Read.cmd     选择一份本地 Antigravity JSONL，建议用 transcript_full.jsonl。
+               上限 96 MiB。点「刷新文件」重读原文件，文件被替换时重新选择。
+
+按 Ctrl+F 查原话，B 标记已读，R 继续，P 收藏。快照进度只在本次标签页保留。
+浏览器未自动打开时，复制窗口中的 127.0.0.1 地址。只在可信电脑使用，勿分享地址。
+保持窗口开启，按 Ctrl+C 停止。服务最多运行 30 分钟，结束前请下载需要的 Markdown。
+本版只供本地阅读，不安装桌面插件，不调用模型，不自动更新。
+Node.js 及第三方许可见 runtime\LICENSE。ThreadWarp 许可见 LICENSE.md。
+
+Extract the entire ZIP into a new local folder. The Windows x64 Node.js runtime is included.
+Use a local browser. Read.cmd also needs Windows PowerShell and an interactive desktop.
+Preview.cmd opens seven public sample turns. Read.cmd opens one local Antigravity JSONL
+(up to 96 MiB). Refresh to read new turns in the same file. Reselect a replaced file.
+Progress stays in this tab. Keep the console open and use the printed 127.0.0.1 address
+if the browser does not open. Do not share that address. Ctrl+C stops the local server.
+Export any Markdown before the 30-minute timeout. No plugin setup, AI or automatic updates.
+See runtime\LICENSE for Node.js and third-party notices, and LICENSE.md for ThreadWarp.

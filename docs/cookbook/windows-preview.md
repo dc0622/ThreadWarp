@@ -1,36 +1,37 @@
 # Windows 预览版
 
-**只想读一份对话？** 解压后双击 `Read.cmd`，在浏览器查原句、标记已读、导出 Markdown。无需安装插件或登录账号。第一次使用可以先试 `Preview.cmd`。
+**只想读对话？** Windows x64 选便携版，内含 Node.js，解压后双击 `Preview.cmd` 试读或 `Read.cmd` 选日志。已有 [Node.js](https://nodejs.org/) 22.4 以上版本或要安装插件，选轻量套件。
 
 | 想做什么 | 双击 | 需要 |
 | --- | --- | --- |
-| 试读七轮公开样例 | `Preview.cmd` | Node.js 和浏览器 |
+| 试读七轮公开样例 | `Preview.cmd` | 任一包和本机浏览器 |
 | 打开一份本机日志 | `Read.cmd` | 同上，系统 PowerShell 提供文件选择器 |
-| 核对插件版本、启用和恢复状态 | `Status.cmd` | Node.js 和官方 Windows CLI |
+| 检查插件与恢复记录 | `Status.cmd` | 轻量套件和官方 Windows CLI |
 | 注册插件或升级已知旧版 | `Install.cmd` | 同上，使用同一用户的 Antigravity App |
 | 撤销本次安装或升级 | `Restore.cmd` | 同上，保留实际安装时的整个目录 |
 
 ## 先核对下载
 
-安装 [Node.js](https://nodejs.org/) 22.4 或以上版本，推荐 24 LTS。在[正式版发布页](https://github.com/dc0622/ThreadWarp/releases/latest)下载同版 `conversation-recap-windows-v*.zip` 和 `SHA256SUMS`，放进新的本地文件夹。在该文件夹的 PowerShell 窗口整段运行以下命令。它只校验并解压文件。打开输出的 `ThreadWarp-Windows-` 开头的目录，即可找到表中的五个入口。
+在[正式版发布页](https://github.com/dc0622/ThreadWarp/releases/latest)下载便携版 `windows-portable-x64` 或轻量套件 `windows-v`，和同版 `SHA256SUMS` 放进新文件夹。在该目录的 PowerShell 里整段运行以下命令。只校验并解压，不启动插件。打开输出的目录即可看到入口。
 
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $files = @(Get-ChildItem -File -Filter 'conversation-recap-windows-v*.zip')
+    $files = @(Get-ChildItem -File -Filter 'conversation-recap-windows-*.zip')
     if ($files.Count -ne 1) { throw '文件夹中应有且仅有一个 Windows 包' }
     $zip = $files[0]
-    if ($zip.Name -cnotmatch '^conversation-recap-windows-v(\d+\.\d+\.\d+)\.zip$') {
+    if ($zip.Name -cnotmatch '^conversation-recap-windows(-portable-x64)?-v(\d+\.\d+\.\d+)\.zip$') {
         throw '请保留原始文件名'
     }
-    $folder = Join-Path $zip.DirectoryName "ThreadWarp-Windows-$($Matches[1])"
+    $prefix = if ($Matches[1]) { 'ThreadWarp-Reader-x64' } else { 'ThreadWarp-Windows' }
+    $folder = Join-Path $zip.DirectoryName "$prefix-$($Matches[2])"
     $sha = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
     $lines = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object { $_.EndsWith("  $($zip.Name)") })
     if ($lines.Count -ne 1 -or $lines[0] -ne "$sha  $($zip.Name)") {
         throw '文件名或 SHA-256 不匹配，请核对发布页'
     }
     if (Test-Path -LiteralPath $folder) { throw '请换新目录，保留原有备份' }
-    Expand-Archive -LiteralPath $zip.FullName -DestinationPath $zip.DirectoryName
+    Expand-Archive -LiteralPath $zip.FullName -DestinationPath .
     Get-Item -LiteralPath $folder
 }
 ```
@@ -45,7 +46,7 @@
 
 <p align="center"><img src="../images/windows-reader.png" width="720" alt="Windows 浏览器中的只读快照，第 4 轮已读，后面有三轮未读和两轮待跟进" /></p>
 
-## 可选安装与恢复
+## 轻量套件的安装与恢复
 
 1. 从 [Google 官网](https://antigravity.google/download/)安装 Windows 桌面端和[官方 CLI](https://antigravity.google/docs/getting-started/?tab=cli)。安装器只使用 `%LOCALAPPDATA%\agy\bin\agy.exe`。先检查状态。安装或恢复时，核对提示后输入 `y` 确认，直接回车可取消。已停用、内容被改动或版本未知的插件不会被覆盖。
 2. 保留整个安装目录和 `.local-backups`。重复安装同一版本时，新的解压目录无法代替原目录恢复。保存草稿，等回复结束再重开应用，在 **Plugins → Installed → ThreadWarp** 核对权限，按需选择 **⋮ → Enable**。工作区里的 `.agents/plugins/` 不启动侧栏。找不到面板时仍可用 `Read.cmd`。
@@ -55,4 +56,4 @@
 
 ## 验证范围
 
-[自动检查](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)验证五个命令入口、原生文件选择与取消、浏览器双页刷新、草稿下载和两种旧版的 CLI 升级与恢复。**[待验证]** Windows 客户端内的权限提示、[侧栏加载](https://antigravity.google/docs/sidecars/)与系统下载保存对话框。反馈时请附版本、操作步骤和公开样例，勿附个人日志。Windows 预览不提供 AI、主聊天跳转、模型跟随或应用内更新。
+[自动检查](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)覆盖两个包的入口、文件选择与取消、浏览器双页刷新、草稿下载和两种旧版的 CLI 升级与恢复。**[待验证]** 客户端权限提示、[侧栏加载](https://antigravity.google/docs/sidecars/)与系统下载保存对话框。反馈请附版本和复现步骤，勿附个人日志。Windows 预览不提供 AI、桌面增强或应用内更新。

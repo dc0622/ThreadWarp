@@ -123,18 +123,21 @@ try {
   }
 } finally { $picker.Dispose() }
 `;
-function chooseLog() {
+function chooseLog(portable) {
   if(process.platform!=='win32')throw new ReaderError('请提供一份本地 JSONL 文件路径。');
   try {
     const exe=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
     return execFileSync(exe,['-NoLogo','-NoProfile','-STA','-Command',dialog],
       {encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,maxBuffer:256*1024});
-  } catch {throw new ReaderError('无法打开文件选择器。也可以用 node scripts/windows/reader.mjs "本地文件路径" 打开。');}
+  } catch {
+    const command=portable?'.\\runtime\\node.exe':'node';
+    throw new ReaderError('无法打开文件选择器。也可以用 '+command+' scripts/windows/reader.mjs "本地文件路径" 打开。');
+  }
 }
 
-export async function runReader({preview=false,file='',open=true}={}) {
+export async function runReader({preview=false,file='',open=true,portable=false}={}) {
   process.env.RECAP_DISABLE_OS_CLIPBOARD='1';
-  const path=preview?'':file||chooseLog();
+  const path=preview?'':file||chooseLog(portable);
   if(!preview && !path) {console.log('已取消选择。');return;}
   const view=preview?await startPreview({windowsKit:true}):await startReader(path);
   const stop=()=>{clearTimeout(timer);void view.close().catch(()=>{process.exitCode=1;});};

@@ -50,8 +50,19 @@ jobs:
       - name: 检查文档和截图
         run: python3 -IB scripts/check-docs.py
 
+      - name: 在准备阶段获取并校验官方 Node.js Windows x64 ZIP
+        if: matrix.node == '24'
+        run: |
+          node_zip=$(python3 -IB scripts/fetch-windows-node.py "$RUNNER_TEMP")
+          echo "THREADWARP_NODE_ZIP=$node_zip" >> "$GITHUB_ENV"
+
       - name: 核对升级记录、安装包内容和校验失败时的回退
+        if: matrix.node != '24'
         run: python3 -IB scripts/check-distribution.py
+
+      - name: 加入便携版，跨时区离线复验五个 ZIP 和校验失败的回退
+        if: matrix.node == '24'
+        run: python3 -IB scripts/check-distribution.py --node-zip "$THREADWARP_NODE_ZIP"
 
       - name: 构建标准插件
         run: node scripts/build.mjs
@@ -59,7 +70,11 @@ jobs:
       - name: 从标准包构建 Windows 套件
         run: python3 -IB scripts/package-windows.py
 
-      - name: 将标准插件和 Windows 套件交给 Windows 验证
+      - name: 从同一份源码构建 Windows x64 便携阅读器
+        if: matrix.node == '24'
+        run: python3 -IB scripts/package-portable.py "$THREADWARP_NODE_ZIP"
+
+      - name: 将标准插件和两个 Windows 包交给 Windows 验证
         if: matrix.node == '24'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -68,6 +83,7 @@ jobs:
             dist/conversation-recap-sidecar-v*.zip
             dist/manifest.sha256.json
             dist/conversation-recap-windows-v*.zip
+            dist/conversation-recap-windows-portable-x64-v*.zip
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -92,7 +108,7 @@ jobs:
           node-version: '24'
           package-manager-cache: false
 
-      - name: 取回 Ubuntu 构建的标准 ZIP、Windows 套件与校验清单
+      - name: 取回 Ubuntu 构建的标准 ZIP、Windows 套件、便携版与校验清单
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: threadwarp-standard
@@ -151,6 +167,43 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           overwrite: true
+
+      - name: 解压 Windows x64 便携版，核对运行时摘要与发布者签名
+        id: portable
+        if: "!cancelled() && steps.kit.outcome == 'success'"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -Raw -LiteralPath 'plugin/plugin.json' | ConvertFrom-Json).version
+          $archive = Join-Path 'dist' "conversation-recap-windows-portable-x64-v$version.zip"
+          $destination = Join-Path $env:RUNNER_TEMP 'Windows 便携版'
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          $reader = Join-Path $destination "ThreadWarp-Reader-x64-$version"
+          $node = Join-Path $reader 'runtime/node.exe'
+          $pin = Get-Content -Raw -LiteralPath 'scripts/windows/node-runtime.json' | ConvertFrom-Json
+          if ((Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash -ne $pin.files.'node.exe'.sha256) {
+            throw 'Windows Node.js 文件摘要不符'
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $node
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'OpenJS Foundation') {
+            throw "Windows Node.js 发布者签名异常 ($($signature.Status))"
+          }
+          Write-Host 'OpenJS Foundation Authenticode signature verified'
+          "THREADWARP_READER=$reader" >> $env:GITHUB_ENV
+          Get-FileHash -LiteralPath $archive -Algorithm SHA256 | Format-List Hash
+
+      - name: 移除 PATH 中的系统 Node.js，验证便携版两个入口、文件刷新和实际下载
+        if: "!cancelled() && steps.portable.outcome == 'success'"
+        shell: pwsh
+        run: node scripts/windows/check-portable.mjs "$env:THREADWARP_READER" --require-windows
+
+      - name: 在系统 PowerShell 和新版 PowerShell 复核手册的两包解压步骤
+        if: "!cancelled() && steps.kit.outcome == 'success'"
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -NonInteractive -File scripts/windows/check-extraction.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell extraction failed' }
+          pwsh -NoProfile -NonInteractive -File scripts/windows/check-extraction.ps1
 
       - name: 准备固定版本的 Google CLI 和已发布的 Windows 升级基线
         if: "!cancelled() && steps.kit.outcome == 'success'"

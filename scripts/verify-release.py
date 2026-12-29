@@ -21,6 +21,7 @@ SUMS = DIST / 'SHA256SUMS'
 PLUGIN = 'conversation-recap-sidecar'
 MANIFEST = 'manifest.sha256.json'
 MAX_FILE = 32 * 1024 * 1024
+MAX_PORTABLE = 40 * 1024 * 1024
 STAMP = (2026, 1, 1, 0, 0, 0)
 DOS_DATE = ((STAMP[0] - 1980) << 9) | (STAMP[1] << 5) | STAMP[2]
 
@@ -34,11 +35,16 @@ def require(ok, message):
         raise ReleaseError(message)
 
 
-def read_file(path):
+def portable_name(version):
+    return f'conversation-recap-windows-portable-x64-v{version}.zip'
+
+
+def read_file(path, *, limit=MAX_FILE):
     require(path.is_file() and path.resolve() == path, '缺少文件或路径包含链接 ' + path.name)
     info = path.stat()
-    require(info.st_nlink == 1 and info.st_size <= MAX_FILE, '文件有多个链接或过大 ' + path.name)
-    data = path.read_bytes()
+    require(info.st_nlink == 1 and info.st_size <= limit, '文件有多个链接或过大 ' + path.name)
+    with path.open('rb') as handle:
+        data = handle.read(info.st_size + 1)
     require(len(data) == info.st_size, '校验时文件有变化 ' + path.name)
     return data
 
@@ -109,7 +115,11 @@ def manifest_bytes(meta, plugin, standard, data):
     return (json.dumps(document, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
 
 
-def verify():
+def read_archive(name, version):
+    return read_file(DIST / name, limit=MAX_PORTABLE if name == portable_name(version) else MAX_FILE)
+
+
+def verify(*, core_only=False):
     require(DIST.is_dir() and DIST.resolve() == DIST, '缺少 dist 或目录包含链接')
     # The trusted checkout defines the public inventory and privacy checks.
     recipe = ROOT / 'scripts/package-source.py'
@@ -128,13 +138,14 @@ def verify():
     mac = f'conversation-recap-mac-v{version}.zip'
     src = f'conversation-recap-source-v{version}.zip'
     windows = f'conversation-recap-windows-v{version}.zip'
-    names = sorted((standard, mac, src, windows))
+    portable = portable_name(version)
+    names = sorted([standard, mac, src, windows] + ([] if core_only else [portable]))
     present = {entry.name for entry in DIST.iterdir()}
     require(not present.difference(names, {PLUGIN, MANIFEST, SUMS.name, '.DS_Store'}),
             'dist 含其他版本或未列出的文件，请只保留本次产物')
     if '.DS_Store' in present:
         read_file(DIST / '.DS_Store')
-    archives = {name: read_file(DIST / name) for name in names}
+    archives = {name: read_archive(name, version) for name in names}
     check_zip(standard, archives[standard], '', plugin, set())
     manifest = manifest_bytes(meta, plugin, standard, archives[standard])
     if MANIFEST in present:
@@ -152,13 +163,20 @@ def verify():
     require(archives[windows] == source['archive'](windows_kit, folder), 'Windows 套件无法从当前仓库逐字节重建')
     check_zip(src, archives[src], src[:-4] + '/', inputs, launchers)
     require(archives[src] == source['archive'](inputs, src[:-4]), '源码包无法从当前仓库逐字节重建')
-    require(source['sources']() == inputs and all(read_file(DIST / k) == archives[k] for k in names),
+    files = {standard: len(plugin), mac: len(kit), windows: len(windows_kit), src: len(inputs)}
+    if not core_only:
+        reader = runpy.run_path(str(ROOT / 'scripts/package-portable.py'))
+        folder, expected, payload = reader['assemble'](inputs, version, archives[portable], embedded=True)
+        check_zip(portable, archives[portable], folder + '/', expected, set())
+        require(archives[portable] == payload, '便携版无法由当前仓库与固定的运行时逐字节重建')
+        files[portable] = len(expected)
+    require(source['sources']() == inputs and all(read_archive(k, version) == archives[k] for k in names),
             '校验过程中源码或发布包发生了变化')
-    return {'version': version, 'files': {standard: len(plugin), mac: len(kit), windows: len(windows_kit), src: len(inputs)},
+    return {'version': version, 'files': files,
             'sha256': {name: sha(archives[name]) for name in names}}
 
 
-def checksums(hashes, write):
+def checksums(hashes, write, version):
     payload = ''.join(digest + '  ' + name + '\n' for name, digest in hashes.items()).encode('ascii')
     previous = read_file(SUMS) if SUMS.exists() or SUMS.is_symlink() else None
     if previous == payload:
@@ -176,7 +194,7 @@ def checksums(hashes, write):
         staged.chmod(0o644)
         require(read_file(staged) == payload and
                 (read_file(SUMS) if SUMS.exists() or SUMS.is_symlink() else None) == previous and
-                all(sha(read_file(DIST / name)) == digest for name, digest in hashes.items()),
+                all(sha(read_archive(name, version)) == digest for name, digest in hashes.items()),
                 '写入前校验和或发布包发生了变化')
         os.replace(staged, SUMS)
     return 'created' if previous is None else 'updated'
@@ -184,12 +202,14 @@ def checksums(hashes, write):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('--core-only', action='store_true',
+                        help='仅供未准备 Windows 运行时的离线开发检查。正式发布必须验证全部五个 ZIP。')
     parser.add_argument('--write-checksums', action='store_true',
                         help='校验成功后写入 dist/SHA256SUMS。默认只读，已有校验和也会核对。')
     args = parser.parse_args()
     try:
-        report = verify()
-        report['checksums'] = checksums(report['sha256'], args.write_checksums)
+        report = verify(core_only=args.core_only)
+        report['checksums'] = checksums(report['sha256'], args.write_checksums, report['version'])
         print(json.dumps(report, ensure_ascii=False))
     except ReleaseError as error:
         print('发布校验失败。' + str(error), file=sys.stderr)

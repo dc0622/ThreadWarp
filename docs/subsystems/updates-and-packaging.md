@@ -28,17 +28,18 @@
 
 侧栏在 Electron 下运行时，安装子进程沿用宿主可执行文件，显式设置 `ELECTRON_RUN_AS_NODE=1` 与 `ELECTRON_NO_ASAR=1`，通过真实文件系统核对安装包。子进程只接收指定环境变量。携带事务编号的请求还要核对独立回执中的编号、原版、目标版和成功状态。增强模式只把已知错误类别传给主窗口，遇到未知错误提示核对版本，不回显路径或进程输出。
 
-## 四种发布包
+## 五种发布包
 
 | 产物 | 构建依据 |
 | --- | --- |
 | [标准插件](../../scripts/build.mjs) | 只包含[运行时清单](../../scripts/plugin-files.json)中的文件 |
 | [Mac 安装包](../../scripts/package-mac.py) | 插件目录、标准 ZIP、校验清单、安装工具和说明 |
-| [Windows 套件](../../scripts/package-windows.py) | 标准插件的运行文件、清单、升级指纹、五个入口与本地阅读器 |
+| [Windows 轻量套件](../../scripts/package-windows.py) | 标准插件、清单、升级指纹、五个入口与本地阅读器 |
+| [Windows x64 便携版](../../scripts/package-portable.py) | 两个阅读入口、页面和服务、官方 Node.js 运行时与许可。不含安装器或插件注册文件 |
 | [源码包](../../scripts/package-source.py) | 源码、测试、公开文档、审核过的截图及[指定范围的决策笔记](../AGENTS.md) |
 
 [Windows 安装器](../../scripts/windows/manage-windows.mjs)通过用户目录中的官方 CLI 注册插件。替换前核对版本、启用状态和文件指纹，在解压目录的 `.local-backups` 中保留恢复记录和原版。恢复要求目录、注册实例和启用状态相符。中断后先查状态，按 [Windows 指南](../cookbook/windows-preview.md)恢复。[原生检查](../../scripts/windows/check-native.mjs)为每个已登记的升级基线分别创建临时用户，比较安装和回退的检查结果。
 
-[版本准备工具](../../scripts/prepare-next.mjs)从可信的本地 Git 标签计算上版插件指纹。完整仓库涉及八个文件，包含两份版本配置、五份说明和 `scripts/manage.mjs`。维护者另写[变更记录](../../CHANGELOG.md)。四个包固定条目时间与权限，按[发布清单](../cookbook/release-checklist.md)验证构建、升级、恢复和正式附件。
+[版本准备工具](../../scripts/prepare-next.mjs)从可信的本地 Git 标签计算上版插件指纹。完整仓库涉及八个文件，包含两份版本配置、五份说明和 `scripts/manage.mjs`。维护者另写[变更记录](../../CHANGELOG.md)。五个包固定条目时间与权限，按[发布清单](../cookbook/release-checklist.md)验证构建、升级、恢复和正式附件。
 
 [更新逻辑测试](../../scripts/check-updates.mjs) · [更新界面测试](../../scripts/check-update-ui.cjs) · [跨版本安装测试](../../scripts/check-update-install.mjs)

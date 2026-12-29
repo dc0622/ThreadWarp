@@ -40,10 +40,7 @@ def windows_files(inputs, manifest):
     return kit
 
 
-def main():
-    source = runpy.run_path(str(ROOT / 'scripts/package-source.py'))
-    verify = runpy.run_path(str(ROOT / 'scripts/verify-release.py'))
-    inputs = source['sources']()
+def check_standard(inputs, verify):
     plugin = {name[7:]: data for name, data in inputs.items() if name.startswith('plugin/')}
     meta = json.loads(plugin['plugin.json'])
     version = meta['version']
@@ -58,6 +55,15 @@ def main():
     verify['check_zip'](standard, data, '', plugin, set())
     manifest = verify['manifest_bytes'](meta, plugin, standard, data)
     require(read(dist / verify['MANIFEST']) == manifest, 'Standard ZIP manifest mismatch')
+    return version, dist, standard, data, manifest
+
+
+def main():
+    source = runpy.run_path(str(ROOT / 'scripts/package-source.py'))
+    verify = runpy.run_path(str(ROOT / 'scripts/verify-release.py'))
+    inputs = source['sources']()
+    version, dist, standard, data, manifest = check_standard(inputs, verify)
+    read = verify['read_file']
     files = windows_files(inputs, manifest)
     folder = 'ThreadWarp-Windows-' + version
     output = dist / f'conversation-recap-windows-v{version}.zip'

@@ -17,7 +17,7 @@
 
 ## Windows 预览版
 
-[Windows 套件](https://github.com/dc0622/ThreadWarp/blob/main/docs/cookbook/windows-preview.md)解压后就能在浏览器里用。需要 Node.js 22.4 或以上版本。双击 `Preview.cmd` 试读七轮公开样例，或用 `Read.cmd` 选择一个本机 Antigravity 日志。点「刷新文件」手动加载新内容。失败时保留原快照，换文件请重新选择。已读和收藏只在当前标签页保留。先下载要保留的 Markdown，再按 `Ctrl+C` 关闭本机服务，最长运行 30 分钟。
+[Windows 下载指南](https://github.com/dc0622/ThreadWarp/blob/main/docs/cookbook/windows-preview.md)提供两种选择。x64 便携版内含运行时，只供阅读。轻量套件需要 Node.js 22.4 或以上，另支持插件注册与恢复。双击 `Preview.cmd` 试读七轮公开样例，或用 `Read.cmd` 选择一个本机 Antigravity 日志。点「刷新文件」手动加载新内容。失败时保留原快照，换文件请重新选择。已读和收藏只在当前标签页保留。先下载要保留的 Markdown，再按 `Ctrl+C` 关闭本机服务，最长运行 30 分钟。
 
 想在桌面端试用时，先用 `Status.cmd` 查状态，再用 `Install.cmd` 注册插件。保留含 `.local-backups` 的完整目录，回退时从这里运行 `Restore.cmd`。注册成功后仍需在实际客户端核对侧栏加载。Windows 只提供本地阅读功能。
 

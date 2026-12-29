@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-mac-v0.10.0.zip"><strong>Mac</strong></a>&ensp;
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip"><strong>Windows preview</strong></a>&ensp;
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-portable-x64-v0.10.0.zip"><strong>Windows x64 portable</strong></a>&ensp;
   <a href="#try-the-seven-turn-example">Demo</a>&ensp;
   <a href="README.md">中文</a>
 </p>
@@ -55,9 +55,9 @@ With **只看新增** selected, the header, right toolbar, model picker and quic
 
 ## Try the seven-turn example
 
-On Windows with Node.js installed, extract the [Windows kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip) and double-click **Preview.cmd**.
+**Windows x64**　Extract the [portable reader](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-portable-x64-v0.10.0.zip) and double-click **Preview.cmd**. The runtime is included. No account or plugin setup is required.
 
-Use [Node.js](https://nodejs.org/) 22.4 or later. We recommend 24 LTS. Unpack the [source ZIP](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-source-v0.10.0.zip) and run this from the directory containing `scripts`.
+**From source**　Use [Node.js](https://nodejs.org/) 22.4 or later. We recommend 24 LTS. Unpack the [source ZIP](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-source-v0.10.0.zip) and run this from the directory containing `scripts`.
 
 ```sh
 node scripts/preview.mjs
@@ -116,10 +116,10 @@ Current version 0.10.0 · [Release and SHA-256](https://github.com/dc0622/Thread
 2. Look for ThreadWarp under **Plugins → Installed**. If prompted, check the permissions before choosing **⋮ → Enable**. Open an existing conversation and use the toolbar or plugin menu.
 3. For an existing installation, click 更新. If an older version keeps reporting an incomplete update, use the latest Mac kit once. Save your drafts, let replies finish, quit with `⌘Q` and reopen.
 
-**Windows**　Download the [Windows kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip), check its SHA-256 and fully extract the folder. See the [Windows guide](docs/cookbook/windows-preview.md) for details.
+**Windows preview**　Choose one download. [Verify its SHA-256](docs/cookbook/windows-preview.md) and extract everything into a new local folder.
 
-- **Read without installing a plugin.** Run `Preview.cmd` for the example or `Read.cmd` to select a local `transcript_full.jsonl`. Search, review decisions and export a handoff in your browser. Click **刷新文件** to check for new replies. The previous snapshot stays available if reading fails.
-- **Optional desktop integration.** With the official Windows `agy`, run `Status.cmd` to check, `Install.cmd` to register and `Restore.cmd` from the same folder to roll back. Windows remains a preview. Permission prompts and in-app display still need verification on the desktop client.
+- **Read in your browser.** The [x64 portable reader](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-portable-x64-v0.10.0.zip) includes Node.js and weighs about 33 MiB. Use `Preview.cmd` for the example or `Read.cmd` to choose a local `transcript_full.jsonl`. Click **刷新文件** to check for replies. The previous snapshot stays available if reading fails.
+- **Already have Node.js or want to register the plugin?** The [lightweight kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip) is under 1 MiB and has the same reading tools. With the official Windows `agy`, use `Status.cmd` to check, `Install.cmd` to register and `Restore.cmd` in the same folder to roll back. In-app permission prompts and display still need verification.
 
 <details>
 <summary><strong>Windows preview · Read the three turns after your marker</strong></summary>

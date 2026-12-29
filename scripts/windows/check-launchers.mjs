@@ -675,7 +675,7 @@ async function testRefresh(startReader,rows,file) {
   } finally {await view.close();fs.unlinkSync(file);}
 }
 
-async function testReader(kit) {
+export async function testReader(kit) {
   const {startReader}=await import(pathToFileURL(join(kit,'scripts/windows/reader.mjs')));
   const {walkthroughRows,startPreview}=await import(pathToFileURL(join(kit,'scripts/preview.mjs')));
   const {localPathMatches}=await import(pathToFileURL(join(kit,'scripts/windows/paths.mjs')));
@@ -838,18 +838,20 @@ function run(kit) {
   } finally {fs.rmSync(work,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
 }
 
-const [kit,mode,...extra]=process.argv.slice(2);
-assert(kit && isAbsolute(kit) && !extra.length,
-  'Usage: node scripts/windows/check-launchers.mjs <absolute-extracted-kit> [--require-windows]');
-if(mode==='--isolated') {
-  assert.equal(homedir(),join(process.cwd(),'home'));
-  assert.equal(tmpdir(),join(process.cwd(),'temp'));
-  assert.equal(process.env.RECAP_DISABLE_OS_CLIPBOARD,'1');
-  assert.equal(kit,join(process.cwd(),'中文 目录'));
-  launchChecks(kit);
-  await testReader(kit);
-  verifyKit(kit);
-} else {
-  assert(!mode || (mode==='--require-windows' && win),'Native Windows required');
-  run(kit);
+if(process.argv[1] && fs.realpathSync.native(process.argv[1])===fs.realpathSync.native(script)) {
+  const [kit,mode,...extra]=process.argv.slice(2);
+  assert(kit && isAbsolute(kit) && !extra.length,
+    'Usage: node scripts/windows/check-launchers.mjs <absolute-extracted-kit> [--require-windows]');
+  if(mode==='--isolated') {
+    assert.equal(homedir(),join(process.cwd(),'home'));
+    assert.equal(tmpdir(),join(process.cwd(),'temp'));
+    assert.equal(process.env.RECAP_DISABLE_OS_CLIPBOARD,'1');
+    assert.equal(kit,join(process.cwd(),'中文 目录'));
+    launchChecks(kit);
+    await testReader(kit);
+    verifyKit(kit);
+  } else {
+    assert(!mode || (mode==='--require-windows' && win),'Native Windows required');
+    run(kit);
+  }
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline packaging regressions. Writes only in a disposable .work checkout."""
+import argparse
 import hashlib
 import json
 import os
@@ -55,7 +56,7 @@ def unpack(package, folder, expected, commands, destination):
 
 def check_release(base, packages, counts, version):
     # Exercise the verifier delivered in the source ZIP. Give it only the
-    # four downloadable ZIPs, a fresh home and no tools on PATH.
+    # release ZIPs, a fresh home and no tools on PATH.
     source = packages['source']
     checkout = base/'source'/source.stem
     dist = checkout/'dist'
@@ -71,9 +72,11 @@ def check_release(base, packages, counts, version):
     expected = ''.join(value+'  '+name+'\n' for name, value in hashes.items()).encode('ascii')
     rejected = []
 
-    def run(status=None, *, write=False, failure=None):
+    def run(status=None, *, write=False, failure=None, core_only='portable' not in packages):
         before = snapshot(dist)
         args = [sys.executable, '-IB', 'scripts/verify-release.py']
+        if core_only:
+            args.append('--core-only')
         if write:
             args.append('--write-checksums')
         proc = subprocess.run(args, cwd=checkout, capture_output=True, text=True, timeout=30, env=env)
@@ -99,6 +102,10 @@ def check_release(base, packages, counts, version):
             run(write=write, failure=reason)
         rejected.append(label)
 
+    if 'portable' not in packages:
+        run(core_only=False, write=True, failure='缺少文件或路径包含链接 conversation-recap-windows-portable-x64')
+    else:
+        run(core_only=True, write=True, failure='dist 含其他版本或未列出的文件')
     run('absent')
     run('created', write=True)
     run('verified')
@@ -108,6 +115,32 @@ def check_release(base, packages, counts, version):
     stale = (b'0' if expected[:1] != b'0' else b'1') + expected[1:]
     sums.write_bytes(stale)
     run(failure='SHA256SUMS 与发布包不一致')
+
+    if 'portable' in packages:
+        package = packages['portable']
+        target = dist/package.name
+        reader = runpy.run_path(str(checkout/'scripts/package-portable.py'))
+        inputs = reader['SOURCE']['sources']()
+        lock = json.loads(inputs[reader['LOCK']])
+        folder = 'ThreadWarp-Reader-x64-' + version
+        files, streams = reader['runtime_files'](package.read_bytes(), lock, folder + '/runtime/')
+        kit = reader['reader_files'](inputs, files, version, lock['version'])
+        assert reader['archive'](kit, folder, streams) == package.read_bytes()
+        # Recreate valid headers for a changed launcher / license stream.
+        # The runtime pins must hold even when the manifest is not trusted.
+        for path in ('Read.cmd', 'reader.json', 'runtime/LICENSE', 'runtime/node.exe'):
+            if path.startswith('runtime/'):
+                content = streams[path]
+                modified = {**streams, path: bytes([content[0] ^ 1]) + content[1:]}
+                target.write_bytes(reader['archive'](kit, folder, modified))
+                reject('portable/'+path, 'ZIP 完整性')
+            else:
+                content = kit[path]
+                modified = {**kit, path: bytes([content[0] ^ 1]) + content[1:]}
+                target.write_bytes(reader['archive'](modified, folder, streams))
+                reject('portable/'+path, '文件与源码不一致')
+        shutil.copyfile(package, target)
+        del modified, content, files, streams, kit
 
     # Rewrite a single member, keeping valid ZIP headers and CRCs so rejection
     # must come from comparing the package with the trusted source inventory.
@@ -160,7 +193,7 @@ def check_release(base, packages, counts, version):
             'atomicReplacement': True, 'repeatWriteUnchanged': True}
 
 
-def check(base):
+def check(base, node_zip=None):
     recipe = runpy.run_path(str(ROOT/'scripts/package-source.py'))
     inputs = recipe['sources']()
     assert {'scripts/check-headline.mjs', 'scripts/check-host.mjs'} <= inputs.keys()
@@ -191,6 +224,8 @@ def check(base):
             'mac': [sys.executable, '-IB', '-c', MAC],
             'windows': [sys.executable, '-IB', 'scripts/package-windows.py'],
             'source': [sys.executable, '-IB', 'scripts/package-source.py']}
+    if node_zip:
+        jobs['portable'] = [sys.executable, '-IB', 'scripts/package-portable.py', str(node_zip)]
 
     def run(key, failure=None, **overrides):
         proc = subprocess.run(jobs[key], cwd=root, capture_output=True, text=True, timeout=180,
@@ -246,16 +281,39 @@ def check(base):
                 for p in extracted.rglob('*') if p.is_file()} == kit
         assert all(os.access(extracted/name, os.X_OK) for name in commands)
 
-    hashes = {file.name: digest(file) for file in (standard, mac, windows, source, metadata)}
+    packages = {'standard': standard, 'mac': mac, 'windows': windows, 'source': source}
+    if node_zip:
+        reader = runpy.run_path(str(root/'scripts/package-portable.py'))
+        reader_zip = dist/reader['VERIFY']['portable_name'](version)
+        folder, files, payload = reader['assemble'](inputs, version, node_zip.read_bytes(), embedded=False)
+        assert reader_zip.read_bytes() == payload
+        assert {f for f in files if f.endswith('.cmd')} == {'Preview.cmd', 'Read.cmd'}
+        assert not {'plugin/plugin.json', 'windows-upgrades.json', 'scripts/windows/manage-windows.mjs'} & files.keys()
+        assert {f for f in files if f.startswith('runtime/')} == {'runtime/LICENSE', 'runtime/node.exe'}
+        assert json.loads(files['reader.json'])['files'] == {
+            f: hashlib.sha256(content).hexdigest() for f, content in files.items() if f != 'reader.json'}
+        counts['portable'] = unpack(reader_zip, folder, files, set(), base/'portable')
+        packages['portable'] = reader_zip
+        del files, payload
+    hashes = {file.name: digest(file) for file in (*packages.values(), metadata)}
     for key in jobs:
         run(key, TZ='Asia/Shanghai')
     assert hashes == {name: digest(dist/name) for name in hashes}
     good = snapshot(dist)
     rejected = []
+    if node_zip:
+        bad = base/'truncated-node.zip'
+        bad.write_bytes(node_zip.read_bytes()[:512])
+        jobs['portable'][-1] = str(bad)
+        run('portable', 'Unexpected Windows Node.js size or SHA-256')
+        assert snapshot(dist) == good
+        jobs['portable'][-1] = str(node_zip)
+        rejected.append('portable/runtime-digest')
     for name, reasons in [
         ('plugin/local-notes.txt', {key: 'Plugin file list changed' for key in jobs}),
         ('plugin/README.md', {'standard': 'Hygiene gate failed (email)', 'mac': 'Plugin contents do not match',
                               'windows': 'Unexpected private, binary or empty content',
+                              **({'portable': 'Unexpected private, binary or empty content'} if node_zip else {}),
                               'source': 'Unexpected private, binary or empty content'}),
     ]:
         path = root/name
@@ -295,6 +353,9 @@ def check(base):
     metadata.write_bytes(saved_manifest.read_bytes() + b' ')
     stale = snapshot(dist)
     run('windows', 'Standard ZIP manifest mismatch')
+    if node_zip:
+        run('portable', 'Standard ZIP manifest mismatch')
+        rejected.append('portable/stale-manifest')
     assert stale == snapshot(dist)
     rejected.append('windows/stale-manifest')
     metadata.unlink()
@@ -310,7 +371,7 @@ def check(base):
     metadata.rmdir()
     saved.rename(metadata)
     assert good == snapshot(dist), 'Failed manifest publication left a partial release'
-    release = check_release(base, {'standard': standard, 'mac': mac, 'windows': windows, 'source': source}, counts, version)
+    release = check_release(base, packages, counts, version)
     assert good == snapshot(dist), 'Verification tests changed the original release'
     assert not (root/'verification').exists()
     print(json.dumps({'members': counts, 'reproducible': True, 'rejected': rejected, 'priorReleaseIntact': True,
@@ -319,9 +380,12 @@ def check(base):
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('--node-zip', type=Path, help='Include portable tests using the pinned, local Windows x64 ZIP')
+    args = parser.parse_args()
     work = ROOT/'.work'
     if work.is_symlink():
         raise ValueError('Refuse a linked test directory')
     work.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='distribution-', dir=work) as temp:
-        check(Path(temp))
+        check(Path(temp), args.node_zip.absolute() if args.node_zip else None)

@@ -31,7 +31,7 @@ flowchart TB
 ## 运行环境
 
 - **Mac 原生侧栏**　宿主提供 `sidecar_sdk`。具备界面令牌且不在 SSH 会话中时，注册增强模式和更新接口。本地阅读不依赖增强模式。
-- **[Windows 预览](cookbook/windows-preview.md)**　与 Mac 共用标准插件文件。[独立套件](../scripts/package-windows.py)支持直接打开样例，或用[阅读器](../scripts/windows/reader.mjs)在内存中查看一份手选日志。服务和界面使用离线阅读模式，不启用模型推理、桌面增强或内置更新。[打包检查](../scripts/check-windows.mjs)在 Windows 作业中启动解压后的本地服务与独立浏览器。[安装器](../scripts/windows/manage-windows.mjs)通过官方 Windows CLI 注册和恢复。桌面应用内的授权与显示须另行验证。
+- **[Windows 预览](cookbook/windows-preview.md)**　与 Mac 共用标准插件文件。[轻量套件](../scripts/package-windows.py)使用系统 Node.js。[x64 便携版](../scripts/package-portable.py)随附运行时，仅提供浏览器阅读。两者可试读样例，或通过[阅读器](../scripts/windows/reader.mjs)手选一份日志。服务和界面使用离线阅读模式，不启用模型推理、桌面增强或内置更新。[打包检查](../scripts/check-windows.mjs)在 Windows 作业中启动解压后的本地服务与独立浏览器。[安装器](../scripts/windows/manage-windows.mjs)通过官方 Windows CLI 注册和恢复。桌面应用内的授权与显示须另行验证。
 - **[公开样例](../scripts/preview.mjs)**　在临时目录写入七轮示例，只监听本机回环地址。页面与服务绑定到示例会话，关闭时清理临时目录。
 
 ## 从哪里开始修改

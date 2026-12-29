@@ -44,7 +44,7 @@
 
 ## Windows 预览版
 
-1. 需要 Windows 原生 Node.js 22.4 或以上，推荐 24 LTS。从本版发布页下载 [Windows 套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip)和 [SHA256SUMS](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/SHA256SUMS)。在新的本地文件夹按[Windows 指南](cookbook/windows-preview.md)整段执行 PowerShell 校验与解压命令。校验失败即停止。
+1. 在 Windows x64 上只用浏览器阅读，可选 [便携版](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-portable-x64-v0.10.0.zip)，内含 Node.js。注册插件请下载 [轻量套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip)，需要 Windows 原生 Node.js 22.4 或以上，推荐 24 LTS。请同时下载所选包对应的 [SHA256SUMS](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/SHA256SUMS)。在新的本地文件夹按[Windows 指南](cookbook/windows-preview.md)整段执行 PowerShell 校验与解压命令。校验失败即停止。
 2. 只想试读时，无需注册插件。`Preview.cmd` 打开公开样例。`Read.cmd` 仅在用户选择文件后读取，点「刷新文件」才会重读。安装验收只用公开样例。
 3. 仅在用户授权注册插件后，确认同一用户的 Windows 桌面端和官方 `%LOCALAPPDATA%\agy\bin\agy.exe` 已就绪。在含 `Install.cmd` 的目录运行 `node scripts/windows/manage-windows.mjs status --json`。命令失败、`pending`、未识别来源或旧版已停用时，保留现场并报告。若 `matchesRelease` 为真，保留原安装和原恢复入口。
 4. 需新装或升级时执行 `node scripts/windows/manage-windows.mjs install --json`，成功后再查状态。核对 `version`、`kitVersion`、`enabled` 和 `matchesRelease`。仅当 `matchesInstallation` 与 `canRestore` 均为真且没有未完成操作时，将当前文件夹及其中的 `.local-backups` 作为恢复入口，报告 `backupVersion`。首次安装回退到未安装状态。获授权回退时从原目录运行 `Restore.cmd`。
@@ -56,4 +56,4 @@ Run the shell block above only with permission to install the Mac plugin. It che
 
 Report the checksum, installed version, enabled state and whether the installation record matches. If the client asks for a permission review, direct the user to **Plugins → Installed → ThreadWarp → ⋮ → Enable**. Keep the entire matching folder for rollback. Ask the user to save drafts and let replies finish before quitting with `⌘Q` and reopening normally. Enhanced mode opens a local debugging endpoint and requires a trusted machine.
 
-On Windows, verify the Windows kit against the matching checksums and extract it to a fresh local directory. Use `Preview.cmd` for the public sample. Never open a personal log to test an installation. With permission to register the plugin, use the official Windows CLI via the bundled manager. Keep the original folder and its `.local-backups`. Report CLI registration and in-app loading separately.
+On Windows, choose the x64 portable reader for local reading or the lightweight kit for plugin registration. Verify the matching checksum and extract into a fresh local directory. Use `Preview.cmd` for the public sample. Never open a personal log to test an installation. With permission to register the plugin, use the official Windows CLI via the bundled manager. Keep the original folder and its `.local-backups`. Report CLI registration and in-app loading separately.
