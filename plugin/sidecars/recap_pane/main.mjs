@@ -68,6 +68,7 @@ function readStaticAsset(asset, {
     readFileSync(join(WEB_DIR,'features.js'),'utf8'),
     readFileSync(join(WEB_DIR,'conversation.js'),'utf8'),
     readFileSync(join(WEB_DIR,'marks.js'),'utf8'),
+    readFileSync(join(WEB_DIR,'reader-time.js'),'utf8'),
     readFileSync(join(WEB_DIR,'session.js'),'utf8'),
     readFileSync(join(WEB_DIR,'reading.js'),'utf8'),
     readFileSync(join(WEB_DIR,'resume.js'),'utf8'),
@@ -592,7 +593,7 @@ export async function startStandaloneServer({
   defaultConversationId = '',
   lockDefaultConversation = false,
   allowFixtureModel = false,
-  offlineReader = false, windowsExample = false,
+  offlineReader = false, windowsExample = false, readerExpiresAt = 0,
   snapshot = null, reloadSnapshot = null,
 } = {}) {
   offlineReader = windows || offlineReader === true;
@@ -608,6 +609,8 @@ export async function startStandaloneServer({
     allowModel: !offlineReader && allowFixtureModel === true && Boolean(defaultConversationId) && realRequestedAppData !== realDefaultAppData });
   const readerSnapshot = Boolean(snapshot);
   const readerCanRefresh = Boolean(service.handleRefresh);
+  const preload=STANDALONE_PRELOAD_STUB + (offlineReader && Number.isSafeInteger(readerExpiresAt) && readerExpiresAt>0 ?
+    'window.sidecar.readerExpiresAt='+readerExpiresAt+';' : '');
   const view = {offlineReader,readerSnapshot,readerCanRefresh,
     windowsExample:windowsExample===true && offlineReader && !readerSnapshot};
   const server = createServer(async (req, res) => {
@@ -633,7 +636,7 @@ export async function startStandaloneServer({
 
       if (pathName === '/preload.js') {
         res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(STANDALONE_PRELOAD_STUB);
+        res.end(preload);
         return;
       }
 

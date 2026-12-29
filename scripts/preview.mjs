@@ -29,7 +29,21 @@ export const walkthroughRows = example.flatMap(([question,answer],i)=>[
   ...(answer?[{step_index:2*i+1,status:'DONE',source:'MODEL',type:'PLANNER_RESPONSE',content:answer}]:[]),
 ]);
 
-export async function startPreview({windowsKit=false}={}) {
+// Both launchers bind the page to one deadline. Loading a second tab or
+// refreshing the document must never buy another half hour.
+export async function startReaderServer(options, timed, close) {
+  const limit=30*60*1000;
+  const readerExpiresAt=timed ? Date.now()+limit : 0;
+  const server=await startStandaloneServer({...options,offlineReader:true,readerExpiresAt});
+  if (timed) {
+    const remaining=Math.max(0,Math.min(limit,readerExpiresAt-Date.now()));
+    const timer=setTimeout(()=>void close().catch(()=>{process.exitCode=1;}),remaining);
+    server.server.once('close',()=>clearTimeout(timer));
+  }
+  return server;
+}
+
+export async function startPreview({windowsKit=false,timed=false}={}) {
   const root=mkdtempSync(join(realpathSync(tmpdir()),'threadwarp-preview-'));
   const id=randomUUID();
   const dir=join(root,'brain',id,'.system_generated','logs');
@@ -43,7 +57,7 @@ export async function startPreview({windowsKit=false}={}) {
   try {
     mkdirSync(dir,{recursive:true,mode:0o700});
     writeFileSync(join(dir,'transcript_full.jsonl'),walkthroughRows.map(r=>JSON.stringify(r)).join('\n')+'\n',{mode:0o600,flag:'wx'});
-    server=await startStandaloneServer({appDataDir:root,defaultConversationId:id,offlineReader:true,windowsExample:windowsKit});
+    server=await startReaderServer({appDataDir:root,defaultConversationId:id,windowsExample:windowsKit},timed,close);
     return {url:server.baseUrl+'/?conversationId='+id,close};
   } catch (error) {
     await close();
@@ -79,12 +93,11 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const args=process.argv.slice(2);
   assert(!args.length || (args.length===1 && args[0]==='--check'),'用法：node scripts/preview.mjs [--check]');
   process.env.RECAP_DISABLE_OS_CLIPBOARD='1';
-  const preview=await startPreview();
+  const preview=await startPreview({timed:!args.length});
   if (args.length) {
     try { await checkPreview(preview.url); } finally { await preview.close(); }
   } else {
-    const timer=setTimeout(()=>void preview.close(),30*60*1000);
-    const stop=()=>{clearTimeout(timer);void preview.close();};
+    const stop=()=>void preview.close().catch(()=>{process.exitCode=1;});
     process.once('SIGINT',stop);
     process.once('SIGTERM',stop);
     console.log('ThreadWarp · 七轮公开样例。用本机浏览器打开以下地址，按 Ctrl+C 结束，30 分钟后自动关闭。');

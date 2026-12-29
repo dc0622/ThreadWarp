@@ -9,6 +9,11 @@ https://nodejs.org/  无需 npm install 或管理员权限。
                 只读此文件，最大 96 MiB。点「刷新文件」查看新回复，失败时保留原内容。
                 不会自动重读。换文件或原文件被替换时请重新运行 Read.cmd。
 
+可选命令行模式（只打印本机地址，按回车停止）
+  Preview.cmd --no-open
+  Read.cmd --no-open "D:\记录\transcript_full.jsonl"
+文件路径可能进入终端历史，介意时请直接双击 Read.cmd。
+
 浏览器未自动打开时，复制窗口中的 127.0.0.1 地址。仅在可信电脑使用，不要共享地址。
 Ctrl+F 查原句，B 标记已读，R 继续，P 收藏。点待跟进轮数，再点「选问题」挑出要追问的事项。
 快照的进度只在本次标签页保留。保持窗口开启，按 Ctrl+C 停止，最长运行 30 分钟。
@@ -36,3 +41,7 @@ Optional desktop integration requires the official Windows agy CLI.
 Check Status.cmd first. Confirm Install.cmd or Restore.cmd with y. Keep the entire
 folder including .local-backups. Restoring a fresh installation removes that copy.
 Registration does not guarantee that your desktop build will show the pane.
+
+To open the local URL yourself, run Preview.cmd --no-open or
+Read.cmd --no-open "D:\logs\transcript_full.jsonl". Press Enter to stop.
+File paths may appear in shell history. Double-click Read.cmd to use the picker.

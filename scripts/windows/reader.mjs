@@ -8,10 +8,9 @@ import {lstatSync,mkdtempSync,realpathSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename,extname,join,relative,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {startStandaloneServer} from '../../plugin/sidecars/recap_pane/main.mjs';
 import {MAX_TRANSCRIPT_BYTES,readSafeFileUtf8} from '../../plugin/sidecars/recap_pane/lib/paths.mjs';
 import {parseTranscriptText} from '../../plugin/sidecars/recap_pane/lib/transcript.mjs';
-import {startPreview} from '../preview.mjs';
+import {startPreview,startReaderServer} from '../preview.mjs';
 
 class ReaderError extends Error {
   constructor(message,state='snapshot_unavailable') {super(message);this.state=state;}
@@ -75,7 +74,7 @@ function bindReload(selection,id) {
   };
 }
 
-export async function startReader(path) {
+export async function startReader(path,{timed=false}={}) {
   const id=randomUUID();
   const {snapshot,selection}=readSnapshot(path,id);
   const root=mkdtempSync(join(realpathSync(tmpdir()),'tw-read-'));
@@ -87,8 +86,8 @@ export async function startReader(path) {
     finally {rmSync(root,{recursive:true,force:true,maxRetries:3});}
   }
   try {
-    server=await startStandaloneServer({snapshot,reloadSnapshot:bindReload(selection,id),appDataDir:root,offlineReader:true,
-      lockDefaultConversation:true,defaultConversationId:id});
+    server=await startReaderServer({snapshot,reloadSnapshot:bindReload(selection,id),appDataDir:root,
+      lockDefaultConversation:true,defaultConversationId:id},timed,close);
     return {url:server.baseUrl+'/?conversationId='+id,close};
   } catch(error) {await close();throw error;}
 }
@@ -123,29 +122,49 @@ try {
   }
 } finally { $picker.Dispose() }
 `;
-function chooseLog(portable) {
+function chooseLog() {
   if(process.platform!=='win32')throw new ReaderError('请提供一份本地 JSONL 文件路径。');
   try {
     const exe=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
     return execFileSync(exe,['-NoLogo','-NoProfile','-STA','-Command',dialog],
       {encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,maxBuffer:256*1024});
   } catch {
-    const command=portable?'.\\runtime\\node.exe':'node';
-    throw new ReaderError('无法打开文件选择器。也可以用 '+command+' scripts/windows/reader.mjs "本地文件路径" 打开。');
+    throw new ReaderError('无法打开文件选择器。可在解压目录运行 .\\Read.cmd --no-open "本地日志路径"，路径可能留在终端历史中。');
   }
 }
 
-export async function runReader({preview=false,file='',open=true,portable=false}={}) {
+// CLI mode explicitly supplies the file. With no options, double-clicking
+// Read still opens the native picker and Preview still opens the sample.
+export function runEntry(action,args) {
+  const preview=action==='preview';
+  if (!args.length) return runReader({preview});
+  if (args[0]!=='--no-open' || (preview ? args.length!==1 : args.length!==2 || !args[1]))
+    throw new ReaderError('用法：Preview.cmd --no-open 或 Read.cmd --no-open "本地日志路径"。');
+  return runReader({preview,file:args[1],open:false,stopOnInput:true});
+}
+
+export async function runReader({preview=false,file='',open=true,stopOnInput=false}={}) {
   process.env.RECAP_DISABLE_OS_CLIPBOARD='1';
-  const path=preview?'':file||chooseLog(portable);
+  const path=preview?'':file||chooseLog();
   if(!preview && !path) {console.log('已取消选择。');return;}
-  const view=preview?await startPreview({windowsKit:true}):await startReader(path);
-  const stop=()=>{clearTimeout(timer);void view.close().catch(()=>{process.exitCode=1;});};
-  const timer=setTimeout(stop,30*60*1000);
+  const view=preview?await startPreview({windowsKit:true,timed:true}):await startReader(path,{timed:true});
+  const stop=()=>{
+    if (stopOnInput) process.stdin.pause();
+    void view.close().catch(()=>{process.exitCode=1;});
+  };
   process.once('SIGINT',stop);
   process.once('SIGTERM',stop);
   console.log(preview?'ThreadWarp · 七轮公开样例':'ThreadWarp · 只读快照。点击「刷新文件」查看更新。');
   console.log('本机浏览器地址如下。按 Ctrl+C 关闭服务，最长运行 30 分钟。请提前下载需要保留的结果。');
+  if (stopOnInput) {
+    console.log('请手动打开地址，按回车或关闭标准输入即可结束。');
+    const input=process.stdin;
+    input.on('data',chunk=>{if (/[\r\n]/.test(chunk)) stop();});
+    input.once('end',stop).once('error',stop);
+    // The HTTP server owns the lifetime. An open console or pipe must not
+    // keep the process alive once the shared 30-minute deadline is reached.
+    input.unref?.();
+  }
   console.log(view.url);
   if(open && process.platform==='win32') {
     const message=()=>console.log('请复制上面的本机地址到浏览器。');

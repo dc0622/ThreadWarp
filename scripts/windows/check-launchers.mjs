@@ -2,7 +2,7 @@
 // Exercise only a fresh kit matching this checkout. No CLI, personal browser,
 // file picker, model or real transcript is used by this test.
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import fs from 'node:fs';
@@ -38,7 +38,7 @@ function verifyKit(kit) {
     /^export const release_(\d+)_(\d+)_(\d+)='([0-9a-f]{64})';\r?$/gm)) {
     if(+major || +minor>=8)prior[[major,minor,patch].join('.')]=hash;
   }
-  for(const baseline of ['0.8.0','0.9.0']) assert(prior[baseline]);
+  for(const baseline of ['0.8.0','0.9.0','0.10.0']) assert(prior[baseline]);
   expected.set('windows-upgrades.json',Buffer.from(JSON.stringify(prior,null,2)+'\n'));
   const list=prefix=>fs.readdirSync(join(kit,prefix),{withFileTypes:true}).flatMap(entry=>{
     assert(entry.isFile() || entry.isDirectory(),'Unexpected link in kit');
@@ -179,11 +179,14 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   };
   // Leave an original open in the second tab, with its own progress and pin.
   await open(390);
+  const end=await js('window.sidecar.readerExpiresAt');
+  assert(Number.isSafeInteger(end) && end>Date.now());
   await click('#turn-7 [data-bookmark]');
   await click('#turn-6 [data-pin]');
   await marked(7,7);
   const next=await switchTab();
   await open(900);
+  assert.equal(await js('window.sidecar.readerExpiresAt'),end,'Both tabs must share the launch deadline');
   await marked(0,7);
   assert(!await js("document.querySelector('[data-pin][aria-pressed=true]')"));
   await click('#turn-4 [data-bookmark]');
@@ -407,6 +410,46 @@ async function browser({url,origin,id,refresh,example},long=null) {
       await key('Tab','Tab',9);
       assert(await js("document.activeElement.matches('#rail [data-view=decisions]') && scrollY===0"));
     }
+    // Only advance the page clock. The real service remains available, so
+    // even a successful accidental request after expiry fails this check.
+    async function checkReaderDeadline(command) {
+      const before=routes.length;
+      const jump=async remaining=>{
+        await js(`Date.now=()=>window.sidecar.readerExpiresAt-(${remaining});
+          document.dispatchEvent(new Event('visibilitychange'));true`);
+        await frames();
+      };
+      const end=await js('window.sidecar.readerExpiresAt');
+      assert(Number.isSafeInteger(end) && end>Date.now() && end<=Date.now()+1800000);
+      await jump(301000);
+      assert(await js("document.querySelector('#reader-lifetime').hidden"));
+      await jump(300000);
+      assert.match(await js("document.querySelector('#reader-lifetime').innerText"),/将于 \d\d:\d\d:\d\d/);
+      await click('#reader-lifetime [data-panel=export]');
+      await click('[data-export-scope=handoff]');
+      await click('#export-draft');
+      await click('#export-choose');
+      await click('#draft-items input');
+      const source=()=>js("document.querySelector('#export-text').textContent");
+      const draft=await source();
+      assert(draft && draft.includes('第 6 轮') && !draft.includes('第 1 轮'));
+      await jump(-1);
+      assert.equal(await source(),draft);
+      assert(await js(`document.activeElement.matches('#draft-items input:not(:checked)') &&
+        document.querySelector('#export-lifetime').innerText.includes('已结束') &&
+        document.querySelector('#refresh-file').disabled && document.querySelector('#btn-refresh').disabled &&
+        document.documentElement.scrollWidth<=innerWidth`));
+      const bytes=await save('threadwarp-handoff-follow-up.md',draft);
+      await click('#tray-close');
+      assert((await js("document.querySelector('#reader-lifetime').innerText")).includes(command));
+      await click('#rail [data-panel=search]');
+      await js("document.querySelector('#search-input').select()");
+      await send('Input.insertText',{text:'索引'});
+      await wait("document.querySelector('#banner-slot').innerText.includes('摘要') && document.querySelector('#turn-6')");
+      assert(!await js("document.body.innerText.includes('Failed to fetch')"));
+      assert.equal(routes.length,before);
+      console.log(JSON.stringify({deadline:command,draftBytesAfterExpiry:bytes,extraRequests:routes.length-before}));
+    }
     if(example) {
       await size(280);
       await send('Page.navigate',{url});
@@ -422,6 +465,7 @@ async function browser({url,origin,id,refresh,example},long=null) {
       await screenshot('guide');
       await key('Enter','Enter',13);
       assert(await js("!document.querySelector('#example-note').open"));
+      await checkReaderDeadline('Preview.cmd');
       assert(!routes.includes('/api/assist') && !routes.includes('/api/copy'));
       assert.deepEqual(errors,[]);
       assert.deepEqual(external,[]);
@@ -614,6 +658,8 @@ async function browser({url,origin,id,refresh,example},long=null) {
     await wait("document.activeElement.id==='manual-copy' && !document.activeElement.hidden");
     assert.equal(await js("document.activeElement.value.slice(document.activeElement.selectionStart,document.activeElement.selectionEnd)"),quote);
     assert.deepEqual(copies.map(c=>[c.turn,c.mode,c.text,c.verifyOnly]),[[6,'raw',quote,true]]);
+    await click('#drawer-close');
+    await checkReaderDeadline('Read.cmd');
     assert(!routes.includes('/api/assist'));
     assert.deepEqual(errors,[]);
     assert.deepEqual(external,[]);
@@ -705,11 +751,61 @@ async function testRefresh(startReader,rows,file) {
   } finally {await view.close();fs.unlinkSync(file);}
 }
 
+// Keep the shipped entry process alive for the existing browser tests.
+// The URL stays local to this test. A pipe replaces the user's console.
+async function commandView(kit,file='') {
+  const title=file?'Read':'Preview',portable=fs.existsSync(join(kit,'reader.json'));
+  const script='scripts/windows/'+(portable?'portable':'launch')+'.mjs';
+  const args=win?['/d','/v:off','/c',title+'.cmd','--no-open',...(file?['"%TW_FIXTURE%"']:[])]:
+    [script,title.toLowerCase(),'--no-open',...(file?[file]:[])];
+  const child=spawn(win?process.env.ComSpec:process.execPath,args,{
+    cwd:kit,windowsHide:true,windowsVerbatimArguments:win,
+    env:win && file?{...process.env,TW_FIXTURE:file}:process.env});
+  let output='',failure;
+  child.stdout.setEncoding('utf8').on('data',s=>{output+=s;});
+  child.stderr.resume();
+  child.stdin.on('error',error=>{failure=error;});
+  const exited=new Promise(resolve=>{
+    child.once('error',error=>{failure=error;});
+    child.once('close',(code,signal)=>resolve([code,signal]));
+  });
+  async function close() {
+    if(!child.stdin.destroyed) {
+      if(file)child.stdin.write('\r\n');
+      else child.stdin.end();
+    }
+    const guard=setTimeout(()=>{child.stdin.destroy();child.kill('SIGKILL');},10000);
+    try {assert.deepEqual(await exited,[0,null],title+' did not exit normally');}
+    finally {clearTimeout(guard);child.stdin.destroy();}
+    assert(!failure,title+' pipe failure');
+  }
+  try {
+    for(let i=0;i<600 && !failure && child.exitCode===null;i++) {
+      const url=output.split(/\r?\n/).slice(0,-1).find(line=>line.startsWith('http://127.0.0.1:'));
+      if(url) {
+        const {request}=session(url);
+        const health=await request('health'),compat=await request('compat');
+        assert(health.readOnly && !health.inferenceEnabled && health.networkCallsMade===0 && health.version===version);
+        assert(compat.offlineReader && !compat.native && compat.snapshot===Boolean(file));
+        if(file)assert(!output.includes(basename(file)));
+        return {url,close:async()=>{
+          await close();
+          await assert.rejects(request('health'),e=>e.cause?.code==='ECONNREFUSED');
+          console.log(JSON.stringify({entry:title,portable,cmd:win,firstResponse:true,cleanShutdown:true,
+            stop:file?'enter':'eof'}));
+        }};
+      }
+      await delay(50);
+    }
+    throw Error(title+' never printed a local reader URL');
+  } catch(error) {await close();throw error;}
+}
+
 export async function testReader(kit) {
   const {startReader}=await import(pathToFileURL(join(kit,'scripts/windows/reader.mjs')));
-  const {walkthroughRows,startPreview}=await import(pathToFileURL(join(kit,'scripts/preview.mjs')));
+  const {walkthroughRows}=await import(pathToFileURL(join(kit,'scripts/preview.mjs')));
   const {localPathMatches}=await import(pathToFileURL(join(kit,'scripts/windows/paths.mjs')));
-  const folder=join(homedir(),'会话 日志 (1)');
+  const folder=join(homedir(),'会话 日志 (1) & [100%] !');
   fs.mkdirSync(folder);
   const file=join(folder,fullName),other=join(folder,'另一个 文件.JSONL');
   const rows='\ufeff'+walkthroughRows.map(row=>JSON.stringify(row)+'\r\n').join('');
@@ -752,7 +848,7 @@ export async function testReader(kit) {
     await invalid(throughLink,/jsonl/);
   } finally {fs.unlinkSync(link);}
   assert.deepEqual(identity(file),before);
-  const view=await startReader(file);
+  const view=await startReader(file,{timed:true});
   try {
     const current=session(view.url);
     const {id,request}=current;
@@ -809,7 +905,7 @@ export async function testReader(kit) {
   } finally {await view.close();}
   await testRefresh(startReader,walkthroughRows,file);
   fs.writeFileSync(file,rows,{flag:'wx'});
-  const refresh=await startReader(file);
+  const refresh=await commandView(kit,file);
   try {
     const selected=session(refresh.url);
     await browser({...selected,refresh:{file,rows:walkthroughRows}});
@@ -836,7 +932,7 @@ export async function testReader(kit) {
     assert.equal(fs.readFileSync(file,'utf8'),large);
   } finally {await long.close();}
   assert(!fs.readdirSync(tmpdir()).some(name=>name.startsWith('tw-read-')));
-  const example=await startPreview({windowsKit:true});
+  const example=await commandView(kit);
   try {await browser({...session(example.url),example:true});}
   finally {await example.close();}
   assert(!fs.readdirSync(tmpdir()).some(name=>name.startsWith('threadwarp-preview-')));

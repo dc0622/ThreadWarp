@@ -13,10 +13,11 @@ import {fileURLToPath} from 'node:url';
 const cliVersion = '1.6.5';
 const cliSha512 = '4d119ea447aa8a49693c73126df61e3b33bd99b55c0535f745818f50e9e956ea3e2d9e2f730e9194c25a78892401715ba82d3c52bf13b13f9a0a341fc67e7eb3';
 const plugin = 'conversation-recap-sidecar';
-// Preparation and both isolated upgrade suites use these published standard ZIPs.
+// Preparation and all isolated upgrade suites use these published standard ZIPs.
 const baselines = Object.entries({
   '0.8.0':'42a912eca953f89aa89cae3147efc62a6a38194587669fb78494ad82f37b0ea7',
   '0.9.0':'24138cde65793a8ad55aa876dbf9c6eae199e39def74de145501d75eafaad4b9',
+  '0.10.0':'e803e98fb9e54e55c8a942309ea3b07f1f619e5a3aa2a84bcd0bfc5f671c4bb8',
 }).map(([version,sha256])=>({version,sha256,file:plugin+'-v'+version+'.zip'}));
 const script = fileURLToPath(import.meta.url);
 

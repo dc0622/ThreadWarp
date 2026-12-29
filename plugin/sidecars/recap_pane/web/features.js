@@ -6,10 +6,14 @@ const smart = {offline:typeof offlineReader==='boolean' && offlineReader,panel:'
 const stale = () => new DOMException('会话已改变','AbortError');
 const sleepUI = ms => new Promise(r=>setTimeout(r,ms));
 async function postTo(route,data,signal) {
+  if (smart.offline) requireReader();
   const res=await window.sidecar.fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json'},
     cache:'no-store',body:JSON.stringify(data),signal});
   if (!res.ok) throw Error('未能连接复盘服务。');
-  return res.json();
+  if (!smart.offline) return res.json();
+  const payload=await res.json();
+  requireReader();
+  return payload;
 }
 async function assist(action,params={},signal) {
   const conversationId=state.boundConvId, fingerprint=state.recap?.fingerprint, session=smart.identity;
@@ -888,6 +892,7 @@ function installFeatures() {
   }
   if (smart.offline) {
     document.documentElement.dataset.reader='offline';
+    installReaderLifetime();
     smart.mode='literal';
     $('keyword-jump').hidden=true;
     $('drawer-host').hidden=true;

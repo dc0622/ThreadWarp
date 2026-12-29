@@ -1,4 +1,4 @@
-# ThreadWarp 0.10.0
+# ThreadWarp 0.11.0
 
 在 Antigravity 里打开一段对话，从工具栏或插件菜单进入 **ThreadWarp**。如果刚安装后没有入口，在 **Plugins → Installed** 找到插件，按需从 **⋮ → Enable** 核对权限并启用。
 

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import stat
@@ -265,7 +266,14 @@ def check(base, node_zip=None):
         assert '\r\n' in script and '\n' not in script.replace('\r\n', '')
         assert 'TW_ACTION' not in script and ('" '+filename[:-4].lower()+' %TW_CHECK%') in script
     upgrades = json.loads(win_kit['windows-upgrades.json'])
-    for baseline in ['0.8.0','0.9.0']:
+    baselines = json.loads(subprocess.check_output(
+        [str(tools/'node'), 'scripts/windows/check-native.mjs', '--list-baselines'],
+        cwd=root, env=env, timeout=15))
+    assert [b['version'] for b in baselines] == list(upgrades), 'Windows upgrade coverage differs from the shipped kit'
+    for entry in baselines:
+        assert entry['file'] == f"conversation-recap-sidecar-v{entry['version']}.zip"
+        assert re.fullmatch(r'[a-f0-9]{64}', entry['sha256'])
+    for baseline in ['0.8.0','0.9.0','0.10.0']:
         assert baseline in upgrades and upgrades[baseline].encode() in inputs['scripts/manage.mjs']
     counts = {
         'standard': unpack(standard, '', packed, set(), base/'standard'),

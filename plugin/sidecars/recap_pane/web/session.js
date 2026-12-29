@@ -1,5 +1,6 @@
 // Conversation binding, revision changes and local transcript refresh.
 async function sidecarGetJson(path, signal) {
+  requireReader();
   if (!window.sidecar?.fetch) throw new Error('宿主连接尚未就绪，请重新打开 ThreadWarp。');
   const [endpoint, query] = path.split('?');
   const res = await window.sidecar.fetch(endpoint, {
@@ -9,6 +10,7 @@ async function sidecarGetJson(path, signal) {
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
+  requireReader();
   if (!data.ok && data.error) throw new Error(data.error);
   return data;
 }
@@ -153,12 +155,12 @@ function fileFeedback(message,failed=false) {
 }
 
 function refreshPending(pending) {
-  $('btn-refresh').disabled=pending;
+  $('btn-refresh').disabled=pending || readerExpired();
   $('export-refresh').setAttribute('aria-busy',String(pending));
-  $('export-refresh').setAttribute('aria-disabled',String(pending));
+  $('export-refresh').setAttribute('aria-disabled',String(pending || readerExpired()));
   if (!smart.canRefresh) return;
   const button=$('refresh-file');
-  button.disabled=state.phase!=='ready' || !state.recap;
+  button.disabled=readerExpired() || state.phase!=='ready' || !state.recap;
   // Keep focus on the button during a manual reload.
   button.setAttribute('aria-busy',String(pending));
   button.setAttribute('aria-disabled',String(pending || button.disabled));
@@ -218,6 +220,7 @@ function applyRecap(data,reloadFile) {
 }
 
 async function refreshRecap({reloadFile=false,fromExport=false,reqGenOverride=null}={}) {
+  if (readerExpired()) return;
   const convId=readBoundConversationId();
   if (reloadFile && (!smart.canRefresh || !smart.snapshot || !state.recap ||
       state.phase!=='ready' || $('refresh-file').getAttribute('aria-busy')==='true')) return;
@@ -249,6 +252,15 @@ async function refreshRecap({reloadFile=false,fromExport=false,reqGenOverride=nu
     applyRecap(data,reloadFile);
   } catch (err) {
     if (err?.name==='AbortError' || !current()) return;
+    // A stopped server must not turn a ready preview into a blank error
+    // state or clear the selection in an open handoff draft.
+    if (readerExpiresAt && state.recap && (readerExpired() || err instanceof TypeError)) {
+      const message=(readerExpired()?'本机服务已结束。':'无法连接本机服务。')+'已保留上次内容。'+readerRestart();
+      if (sameExport()) $('export-status').textContent=message;
+      else if (reloadFile) fileFeedback(message,true);
+      else toast(message);
+      return;
+    }
     if (fromExport) {
       if (sameExport()) $('export-status').textContent='未能刷新当前对话，请重试。';
       return;
@@ -268,7 +280,7 @@ async function refreshRecap({reloadFile=false,fromExport=false,reqGenOverride=nu
 }
 
 async function pollIndexChanges() {
-  if (document.hidden || state.pollInFlight) return;
+  if (readerExpiresAt || document.hidden || state.pollInFlight) return;
   const convId = readBoundConversationId();
   if (convId !== state.boundConvId) {
     await loadIndexAndMaybeRecap({ autoGenerate: !lazyInitMode });

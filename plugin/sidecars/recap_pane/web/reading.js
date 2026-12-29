@@ -33,6 +33,12 @@ function revealSearchMatch() {
   const inset=Math.max(12,Math.min(innerHeight*.35,(innerHeight-match.height)/2));
   window.scrollBy({top:match.bottom-top<=innerHeight-28?top-12:match.top-inset,behavior:'instant'});
 }
+function readerSearchNotice(speaker,error) {
+  if (!smart.offline || !readerExpiresAt || (!readerExpired() && !(error instanceof TypeError))) return '';
+  const reason=readerExpired()?'服务已结束。':'无法连接本机服务。';
+  return reason+(speaker==='all'?'当前仅匹配已加载的摘要。':
+    '按发言方查找需要原文，请选「全部发言」查本页摘要。');
+}
 function searchOriginals(reveal=false) {
   clearTimeout(searchTimer);
   searchController?.abort();
@@ -42,6 +48,8 @@ function searchOriginals(reveal=false) {
   state.searchNote = '';
   const {query, boundConvId, recap, view, searchSpeaker, matchCase} = state;
   if (!query || !recap || view !== 'chat') return;
+  state.searchNote=readerSearchNotice(searchSpeaker);
+  if (state.searchNote) return;
   const ctrl = searchController = new AbortController();
   state.searchNote = '正在搜索当前会话原文…';
   const isCurrent = () => !ctrl.signal.aborted && state.recap === recap && state.query === query &&
@@ -64,7 +72,7 @@ function searchOriginals(reveal=false) {
       state.searchNote = '';
     } catch (error) {
       if (!isCurrent()) return;
-      state.searchNote = '当前只显示摘要匹配。' + error.message;
+      state.searchNote = readerSearchNotice(searchSpeaker,error) || '当前只显示摘要匹配。' + error.message;
     }
     const align=reveal && smart.readRevision===readAtStart && window.scrollY===position;
     render();
@@ -114,7 +122,7 @@ async function stepMatch(direction, localGroup = null) {
       state.searchHits.get(turn)[side]=next;
       retainPlace();
     } catch (error) {
-      if (stillCurrent()) toast(error.message);
+      if (stillCurrent()) toast(readerSearchNotice(state.searchSpeaker,error) || error.message);
       return;
     }
   }
@@ -136,6 +144,10 @@ function syncLiteralOptions() {
   $('search-speaker').hidden=!chat;
   $('search-speaker').value=state.searchSpeaker;
   $('match-case').setAttribute('aria-pressed',String(state.matchCase));
+  if (chat && smart.offline && readerExpired()) {
+    $('literal-hint').textContent='服务已结束。选「全部发言」可查本页摘要。';
+    return;
+  }
   $('literal-hint').textContent=chat ?
     (state.searchSpeaker==='all'?'本机查找摘要与原话。':'只查所选发言方的原话。')+'F3 下一处，⇧ F3 上一处。' :
     '在决定、模块和原因中查找。';

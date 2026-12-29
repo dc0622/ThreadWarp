@@ -453,7 +453,9 @@ function render() {
   renderBanners();
 
   let html = '';
-  if (state.phase === 'boot') {
+  if (readerExpired() && !state.recap) {
+    html = '<div class="empty"><strong>本机服务已结束</strong><div>'+readerRestart()+'</div></div>';
+  } else if (state.phase === 'boot') {
     html = '<div class="empty">正在读取当前对话…</div>';
   } else if (state.phase === 'no_identity') {
     html = `<div class="empty"><strong>请先打开一段对话</strong><div>${esc(state.errorText)}</div><button type="button" class="primary-btn" data-action="refresh-now">重新检测当前会话</button></div>`;
@@ -651,6 +653,7 @@ function closeDrawer(){
 async function openOriginalDrawer(linkEntry) {
   const convId = readBoundConversationId();
   if (!convId || state.boundConvId !== convId || !linkEntry?.anchor) return;
+  if (readerExpired()) return toast('原文服务已结束。'+readerRestart());
   const anc = linkEntry.anchor;
   const reqGen = state.requestGen;
   const wasOpen = $('drawer').open;
@@ -774,7 +777,7 @@ async function openOriginalDrawer(linkEntry) {
   } catch (err) {
     // Strict guard: discard stale error response if session switched!
     if (reqGen !== state.requestGen || drawerGen !== state.drawerReqGen || readBoundConversationId() !== convId) return;
-    const message='读取原文失败，请刷新后重试。';
+    const message=readerExpired()?'原文服务已结束。'+readerRestart():'读取原文失败，请刷新后重试。';
     $('status-bar').textContent=message;
     if($('drawer').open){
       if (prevSnapshot?.allowed && prevSnapshot.convId === convId) {
@@ -835,7 +838,7 @@ async function performVerifiedCopy(mode = 'ref') {
       container: $('drawer'), isCurrent, backendCopy: smart.offline ? undefined : () => postTo('copy', request)
     });
   } catch {
-    if (isCurrent()) $('copy-notice').textContent = '未能核对原文，请重试。';
+    if (isCurrent()) $('copy-notice').textContent = readerExpired()?'原文服务已结束。'+readerRestart():'未能核对原文，请重试。';
     return;
   }
   if (!isCurrent()) return;
@@ -1059,7 +1062,8 @@ async function runCompatCheck() {
     ).join('') + (advice ? '<p class="compat-advice">'+esc(advice)+'</p>' : '');
   } catch {
     if (!current()) return;
-    box.textContent = smart.snapshot ? '无法连接本地阅读器。请重新打开 Read.cmd 选择文件。' : '无法读取环境信息，请刷新复盘后重试。';
+    box.textContent = readerExpiresAt ? (readerExpired()?'本机服务已结束。':'无法连接本机服务。')+readerRestart() :
+      smart.snapshot ? '无法连接本地阅读器。请重新打开 Read.cmd 选择文件。' : '无法读取环境信息，请刷新复盘后重试。';
   }
   if (document.activeElement === $('compat-check')) $('compat-fold').scrollIntoView({block:'nearest'});
 }
@@ -1093,7 +1097,7 @@ window.addEventListener('popstate', onResumeCheck);
 window.addEventListener('message', (ev) => {
   if (ev.data?.type === 'recap-set-conversation') onResumeCheck();
 });
-if (!smart.snapshot) setInterval(pollIndexChanges, 4000);
+if (!smart.snapshot && !readerExpiresAt) setInterval(pollIndexChanges, 4000);
 
 // Initial boot
 if(typeof runtimeVersion==='string' && $('runtime-version')){

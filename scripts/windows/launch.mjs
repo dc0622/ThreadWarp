@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline/promises';
 import {stdin,stdout} from 'node:process';
 import {inspectKit,manageWindows,printStatus} from './manage-windows.mjs';
-import {readerMessage,runReader} from './reader.mjs';
+import {readerMessage,runEntry} from './reader.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const actions=new Set(['read','preview','install','restore','status']);
@@ -21,15 +21,17 @@ async function confirm(action) {
 
 async function main(args) {
   const [action,flag]=args;
-  if(!actions.has(action) || args.length>2 || (args.length===2 && flag!=='--check'))
+  const reader=action==='read' || action==='preview';
+  const check=args.length===2 && flag==='--check';
+  if(!actions.has(action) || (args.length>1 && !(reader && flag==='--no-open') && !check))
     throw Error('入口参数无效。请使用解压后的启动文件。');
   const kit=inspectKit(root);
-  if(flag==='--check') {
+  if(check) {
     console.log(JSON.stringify({ok:true,action,version:kit.version,files:kit.count}));
     return;
   }
-  if(action==='read' || action==='preview') {
-    try {await runReader({preview:action==='preview'});}
+  if(reader) {
+    try {await runEntry(action,args.slice(1));}
     catch(error) {throw Error(readerMessage(error));}
     return;
   }

@@ -33,6 +33,7 @@
   "sidecars/recap_pane/web/follow-up.js",
   "sidecars/recap_pane/web/index.html",
   "sidecars/recap_pane/web/marks.js",
+  "sidecars/recap_pane/web/reader-time.js",
   "sidecars/recap_pane/web/reading.js",
   "sidecars/recap_pane/web/resume.js",
   "sidecars/recap_pane/web/session.js",

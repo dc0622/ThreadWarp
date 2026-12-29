@@ -32,16 +32,17 @@ async function checkKit() {
 }
 
 const args=process.argv.slice(2),[action,flag]=args;
-if(!['preview','read'].includes(action) || args.length>2 || (args.length===2 && flag!=='--check')) {
+const check=args.length===2 && flag==='--check';
+if(!['preview','read'].includes(action) || (args.length>1 && flag!=='--no-open' && !check)) {
   console.error('请使用 Preview.cmd 或 Read.cmd。');
   process.exitCode=2;
 } else {
   try {
     const info=await checkKit();
-    const {runReader,readerMessage}=await import('./reader.mjs');
-    if(flag==='--check')console.log(JSON.stringify({ok:true,action,...info}));
+    const {runEntry,readerMessage}=await import('./reader.mjs');
+    if(check)console.log(JSON.stringify({ok:true,action,...info}));
     else {
-      try {await runReader({preview:action==='preview',portable:true});}
+      try {await runEntry(action,args.slice(1));}
       catch(error) {console.error(readerMessage(error));process.exitCode=1;}
     }
   } catch {
