@@ -1,57 +1,54 @@
-# 在 Windows 预览标准侧栏
+# Windows 预览版
 
-Windows 预览范围包括本地复盘、精确搜索、侧栏原文核对、收藏和 Markdown 导出。**Windows 上的 Antigravity App 能否加载 ThreadWarp 面板，仍需在对应客户端版本上实测。** 自动检查覆盖标准插件、本地服务和独立浏览器界面。
+**只想读一份对话？** 解压后双击 `Read.cmd`，在浏览器查原句、标记已读、导出 Markdown。无需安装插件或登录账号。第一次使用可以先试 `Preview.cmd`。
 
-[Google 官方下载页](https://antigravity.google/download/)提供 Windows 桌面端和 CLI。[官方 Sidecars 文档](https://antigravity.google/docs/sidecars/)将此功能列在 Antigravity App 下，并明确工作区 `.agents/plugins/` 中的插件不会启动 sidecar。请使用 Windows 原生桌面端、PowerShell、官方 `agy` 和 Node.js 24 LTS，均在同一个 Windows 用户下运行。WSL、远程会话和独立 IDE 不在预览范围内。
+| 想做什么 | 双击 | 需要 |
+| --- | --- | --- |
+| 试读七轮公开样例 | `Preview.cmd` | Node.js 和浏览器 |
+| 打开一份本机日志 | `Read.cmd` | 同上，系统 PowerShell 提供文件选择器 |
+| 核对插件版本、启用和恢复状态 | `Status.cmd` | Node.js 和官方 Windows CLI |
+| 注册插件或升级已知旧版 | `Install.cmd` | 同上，使用同一用户的 Antigravity App |
+| 撤销本次安装或升级 | `Restore.cmd` | 同上，保留实际安装时的整个目录 |
 
-## 核对环境与安装包
+## 先核对下载
 
-从 [ThreadWarp 正式版](https://github.com/dc0622/ThreadWarp/releases/latest)下载同一版本的 `conversation-recap-sidecar-v*.zip` 和 `SHA256SUMS`，放进一个新的本地文件夹。在该文件夹打开 PowerShell。先检查命令是否可用。
-
-```powershell
-node --version
-agy --version
-agy plugin list
-```
-
-找不到 `agy` 时，请按[官方 CLI 入门指南](https://antigravity.google/docs/getting-started/?tab=cli)检查安装和 PATH。默认目录是 `$env:LOCALAPPDATA\agy\bin`。已有 `conversation-recap-sidecar` 时先核对来源和版本，避免覆盖本地修改。以下命令只校验、解压和验证插件结构。
+安装 [Node.js](https://nodejs.org/) 22.4 或以上版本，推荐 24 LTS。在[正式版发布页](https://github.com/dc0622/ThreadWarp/releases/latest)下载同版 `conversation-recap-windows-v*.zip` 和 `SHA256SUMS`，放进新的本地文件夹。在该文件夹的 PowerShell 窗口整段运行以下命令。它只校验并解压文件。打开输出的 `ThreadWarp-Windows-` 开头的目录，即可找到表中的五个入口。
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$files = @(Get-ChildItem -File -Filter 'conversation-recap-sidecar-v*.zip')
-if ($files.Count -ne 1) { throw '当前目录应只有一个标准插件包' }
-$zip = $files[0]
-$sha = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
-if ((Get-Content -LiteralPath .\SHA256SUMS) -notcontains "$sha  $($zip.Name)") {
-    throw '文件名或 SHA-256 不匹配，请核对下载版本'
+& {
+    $ErrorActionPreference = 'Stop'
+    $files = @(Get-ChildItem -File -Filter 'conversation-recap-windows-v*.zip')
+    if ($files.Count -ne 1) { throw '文件夹中应有且仅有一个 Windows 包' }
+    $zip = $files[0]
+    if ($zip.Name -cnotmatch '^conversation-recap-windows-v(\d+\.\d+\.\d+)\.zip$') {
+        throw '请保留原始文件名'
+    }
+    $folder = Join-Path $zip.DirectoryName "ThreadWarp-Windows-$($Matches[1])"
+    $sha = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
+    $lines = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object { $_.EndsWith("  $($zip.Name)") })
+    if ($lines.Count -ne 1 -or $lines[0] -ne "$sha  $($zip.Name)") {
+        throw '文件名或 SHA-256 不匹配，请核对发布页'
+    }
+    if (Test-Path -LiteralPath $folder) { throw '请换新目录，保留原有备份' }
+    Expand-Archive -LiteralPath $zip.FullName -DestinationPath $zip.DirectoryName
+    Get-Item -LiteralPath $folder
 }
-$folder = Join-Path $zip.DirectoryName $zip.BaseName
-if (Test-Path -LiteralPath $folder) { throw '请使用新的解压目录' }
-Expand-Archive -LiteralPath $zip.FullName -DestinationPath $folder
-agy plugin validate --strict "$folder"
-if ($LASTEXITCODE -ne 0) { throw '严格校验失败，停止安装' }
 ```
 
-## 启用与核对
+## 在浏览器里读
 
-仅在严格校验成功且未安装同名插件时，在同一 PowerShell 窗口执行[官方本地目录安装命令](https://antigravity.google/docs/build-plugins/)。
+- **试读**　点第 6 轮的「1840 毫秒降到 190 毫秒」核对原句。给第 4 轮按 `B`，按 `R` 续读第 5 轮。点击「2 轮待跟进」预览追问草稿。
+- **选文件**　选择本机 Antigravity 的普通 UTF-8 `.jsonl` 文件，最大 96 MiB。默认数据目录为 `%USERPROFILE%\.gemini\antigravity\brain`，客户端也可指定其他位置。进入目标会话的 `.system_generated\logs`，优先选 `transcript_full.jsonl`。较小的 `transcript.jsonl` 可能缺早期内容。只解析选定文件，在内存中保留这次快照。原文件有新消息时要重开文件。快照的已读和收藏仅在当前标签页里保留。
+- **结束**　浏览器未自动打开时，复制命令窗口里的本机地址。先下载要保留的结果，再在命令窗口按 `Ctrl+C`，服务最长运行 30 分钟。每次启动使用临时地址，已读和收藏不跨次延续。请勿转发地址，详见[隐私说明](../../SECURITY.md)。
 
-```powershell
-agy plugin install "$folder"
-if ($LASTEXITCODE -ne 0) { throw '插件未安装成功' }
-agy plugin list
-```
+## 可选安装与恢复
 
-1. 在 Antigravity App 的 **Plugins → Installed** 找到 ThreadWarp。按[插件权限说明](https://antigravity.google/docs/plugins/)，带有权限声明的插件可能需要从 **⋮ → Enable** 确认权限。核对内容后再启用。
-2. 打开非敏感测试会话，检查能否进入侧栏。用 `Ctrl+F` 搜索同一轮出现多次的词，切换到末处，再打开原文检查高亮。标记已读后检查增量导出的起始轮次。
-3. 找不到面板时，先检查插件状态、桌面端版本、Node 版本和是否为本地会话。插件列表能看到条目只说明注册成功。反馈时只附版本、复现步骤和公开样例，勿附聊天、路径或账号信息。
+1. 从 [Google 官网](https://antigravity.google/download/)安装 Windows 桌面端和[官方 CLI](https://antigravity.google/docs/getting-started/?tab=cli)。安装器只使用 `%LOCALAPPDATA%\agy\bin\agy.exe`。先检查状态。安装或恢复时，核对提示后输入 `y` 确认，直接回车可取消。已停用、内容被改动或版本未知的插件不会被覆盖。
+2. 保留整个安装目录和 `.local-backups`。重复安装同一版本时，新的解压目录无法代替原目录恢复。保存草稿，等回复结束再重开应用，在 **Plugins → Installed → ThreadWarp** 核对权限，按需选择 **⋮ → Enable**。工作区里的 `.agents/plugins/` 不启动侧栏。找不到面板时仍可用 `Read.cmd`。
+3. 回退前从原目录再查状态，核对恢复目标。首次安装会退回未安装状态，升级会还原备份。重装过、启用状态或文件变动后，恢复可能被拒绝。保留目录和提示信息，勿手动删除插件或备份。
 
-Windows 预览不提供 AI 复盘、语义搜索、Mac 增强模式、主聊天跳转、跟随模型或客户端内安装更新。可以标记已读、查看变化、生成追问草稿和导出简报。只需要标准插件 ZIP，无需运行任何 `.command` 文件。要停用，可在插件管理页关闭 ThreadWarp。
+如果能进入侧栏，可在非敏感会话中用 `Ctrl+F` 搜索，再按 `F3` 逐处定位。没有内容时，打开「导出」中的自检，核对是否已绑定当前会话、日志是否可读。只在可信本机上处理个人文件，WSL、远程和独立 IDE 不在预览范围内。
 
-## 自动检查覆盖范围
+## 验证范围
 
-[工作流](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)将 Ubuntu 构建的标准 ZIP 和校验清单交给 `windows-latest`。仅在 CI 准备阶段下载独立的 [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/159.0.8154.112.json)，分别核对压缩包和可执行文件的 SHA-256。安装插件无需下载测试浏览器。
-
-[检查脚本](../../scripts/check-windows.mjs)逐文件比对源码，在临时用户目录内运行六组公开用例，用含中文和空格的路径和 CRLF 日志验证追加、截断、原文定位与 Markdown 内容。独立浏览器从本机回环地址打开侧栏，输入“240 毫秒”，核对第 2 轮原文高亮和星标，再把自选轮次下载成文件，逐字节比对预览。检查还覆盖窄窗、宽窗和页面对外请求。
-
-测试不安装插件，不访问账号、模型、日常浏览器资料或系统剪贴板。宿主菜单、插件启用和系统保存对话框仍需单独验证。
+[自动检查](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)分别验证独立浏览器与临时用户下的 CLI 注册和恢复。**[待验证]** Windows 客户端内的权限提示、[侧栏加载](https://antigravity.google/docs/sidecars/)与系统文件对话框。反馈时请附版本、操作步骤和公开样例，勿附个人日志。Windows 预览不提供 AI、主聊天跳转、模型跟随或应用内更新。

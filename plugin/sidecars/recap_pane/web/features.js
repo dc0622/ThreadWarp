@@ -1,5 +1,6 @@
 const smart = {offline:typeof offlineReader==='boolean' && offlineReader,panel:'',model:'follow',live:'',liveChecked:false,ambiguous:false,list:[],desktop:null,quickSeq:0,fastLoading:false,reviewTurns:new Set(),livePending:false,liveTime:0,entriesModel:null,pairs:new Map(),mode:'smart',
   results:null,searchBack:null,job:null,stopping:false,noticeFor:'',readingTarget:0,readRevision:0,sequence:0,source:null,drawerSource:null,selection:null,notice:'',issues:[],
+  snapshot:typeof readerSnapshot==='boolean' && readerSnapshot,
   pendingOnly:false,viewScroll:{},liveGen:0,cacheGen:0,retryLiveCache:false,toast:0,identity:0,menuOwner:null,query:'',local:false,jumpSeq:0,modelGen:0};
 const stale = () => new DOMException('会话已改变','AbortError');
 const sleepUI = ms => new Promise(r=>setTimeout(r,ms));
@@ -108,13 +109,22 @@ async function quickCopy(anchor) {
   const conversationId=state.boundConvId;
   if (!anchor || readBoundConversationId()!==conversationId) return;
   const key=++state.copySeq;
+  const isCurrent=()=>key===state.copySeq && conversationId===state.boundConvId && conversationId===readBoundConversationId();
   try {
-    const result=await postTo('copy',{conversationId,turn:anchor.turnIndex,mode:'raw',text:anchor.exactQuote,anchor});
-    if(key!==state.copySeq || conversationId!==readBoundConversationId())return;
+    const request={conversationId,turn:anchor.turnIndex,mode:'raw',text:anchor.exactQuote,anchor};
+    // The loopback reader has no OS clipboard writer. Check the exact
+    // occurrence first, then let the user's browser handle a local copy.
+    let result=await postTo('copy',smart.offline?{...request,verifyOnly:true}:request);
+    if (!isCurrent()) return;
+    if (smart.offline && result.ok) {
+      if (!result.verified || result.conversationId!==conversationId || result.turnIndex!==anchor.turnIndex || result.mode!=='raw') throw stale();
+      result=await copyLightQuoteWithVerify(anchor.exactQuote,{isCurrent});
+      if (!isCurrent()) return;
+    }
     if(!result.ok) throw Error(result.error || '复制失败。');
     toast(result.verifiedByReadback?'已复制原句，剪贴板内容已核对。':'已复制原句。');
   } catch {
-    if (key===state.copySeq && conversationId===readBoundConversationId()) {
+    if (isCurrent()) {
       await openOriginalDrawer({anchor});
       if ($('drawer').open) $('copy-notice').textContent='未能直接复制，请在原文中确认后重试。';
     }
@@ -181,6 +191,8 @@ function closePanel() {
 function setPanel(kind,owner) {
   closeKeyword();
   if (kind) window.__twCloseEnhanced?.();
+  if (smart.panel==='compat' && kind!=='compat') $('compat-fold').open=smart.compatWasOpen;
+  if (kind==='compat' && smart.panel!=='compat') smart.compatWasOpen=$('compat-fold').open;
   smart.panel=kind;
   smart.panelOwner=kind?(owner||document.querySelector('[data-panel="'+kind+'"]')):null;
   const tray=$('tool-panel');
@@ -188,13 +200,20 @@ function setPanel(kind,owner) {
   for (const el of document.querySelectorAll('[data-panel]')) el.setAttribute('aria-expanded',String(el.dataset.panel===kind));
   if (!kind) return;
   tray.dataset.open=kind;
-  $('tool-title').textContent={model:'模型',search:'搜索',turns:'轮次导航',export:'导出与工具'}[kind];
-  for (const el of document.querySelectorAll('[data-tools]')) el.hidden=el.dataset.tools!==kind;
+  $('tool-title').textContent={model:'模型',search:'搜索',turns:'轮次导航',export:'导出与工具',compat:'本机自检'}[kind];
+  const section=kind==='compat'?'export':kind;
+  for (const el of document.querySelectorAll('[data-tools]')) el.hidden=el.dataset.tools!==section;
   tray.scrollTop=0;
   // With a keyboard the next Tab should reach the opened controls. Leave
   // focus alone when a connection warning opens the model panel by itself.
   if(owner && kind!=='search') $('tray-close').focus({preventScroll:true});
+  if (kind==='compat') {
+    $('compat-fold').open=true;
+    $('compat-check').textContent='重新检查';
+    void runCompatCheck();
+  }
   if (kind==='export') {
+    $('compat-check').textContent='运行自检';
     $('export-status').textContent='';
     syncExportControls();
   }
@@ -368,6 +387,7 @@ function progressMarkup(job) {
 }
 function renderTools() {
   if (smart.panel==='export') syncExportControls();
+  if (smart.offline) return syncSearchMode();
   const job=smart.job, busy=Boolean(job);
   const tier=smart.model==='follow';
   const name=tier?smart.live:uiModel(smart.model);
@@ -855,10 +875,22 @@ function installFeatures() {
     smart.mode='literal';
     $('keyword-jump').hidden=true;
     $('drawer-host').hidden=true;
-    $('reader-label').hidden=false;
+    const label=$('reader-label');
+    label.hidden=false;
+    if (smart.snapshot) {
+      label.querySelector('span').textContent='只读快照';
+      label.setAttribute('aria-describedby','snapshot-note');
+      $('snapshot-note').hidden=false;
+      $('btn-refresh').hidden=true;
+    }
+    label.setAttribute('aria-label',label.textContent+' · 本机自检');
+    if (/^en\b/i.test(navigator.language)) {
+      label.title=smart.snapshot?'Read-only snapshot · Click for local diagnostics. Reopen Read.cmd to load changes.':
+        'Offline reader · Click for local diagnostics. No AI calls.';
+    }
     $('btn-export').title='导出 Markdown 与离线自检 · ?';
     $('compat-summary').textContent='检查本机版本与日志读取状态。';
-    document.querySelector('[data-panel="search"]').title='在本机搜索摘要和原文 · Ctrl F';
+    document.querySelector('[data-panel="search"]').title='在本机搜索摘要和原文 · '+(isMacKeyboard()?'⌘F':'Ctrl+F');
     syncSearchMode();
   }
   try {
@@ -929,7 +961,7 @@ function installFeatures() {
     } else if(e.key==='Escape') {
       if(!$('anchor-menu').hidden) closeKeyword(true);
       else if(smart.panel) closePanel();
-    } else if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='f' && !$('drawer').open) {
+    } else if ((e.metaKey||e.ctrlKey) && !e.altKey && !e.shiftKey && !e.isComposing && e.key.toLowerCase()==='f' && !$('drawer').open) {
       e.preventDefault(); setPanel('search');
     } else if (e.key==='F3' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing &&
                state.query && state.view==='chat' && !smart.results && !smart.source && !$('drawer').open &&
@@ -997,6 +1029,7 @@ function installFeatures() {
   window.addEventListener('scroll',()=>{updateReading();if(smart.source)closeKeyword();},{passive:true});
   window.addEventListener('resize',()=>{updateReading();closeKeyword();});
   window.addEventListener('pagehide',()=>{cancelJob(false);pauseLive();});
+  if (smart.offline) return;
   const syncVisible=()=>{if(!document.hidden && state.boundConvId===readBoundConversationId())syncLive();};
   // Focus can stay in the main editor while its model changes. This only
   // reads the local selector while visible. It never refreshes the catalog.

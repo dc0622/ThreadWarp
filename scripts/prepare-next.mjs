@@ -138,7 +138,7 @@ function updateLinks(text,current,next,displayName='') {
   const boundary=text.search(/^#{1,6}\s*(?:历史|版本历史|版本记录|更新日志|更新记录|变更记录|发布历史|过往版本|Changelog|Previous releases)/im);
   const end=boundary<0?text.length:boundary;
   const brand=displayName?displayName.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[ \\t]+|':'';
-  const pattern=new RegExp('((?<![\\p{L}\\p{N}_])(?:'+brand+'(?:当前)?版本[ \\t：:*]*|(?:Current[ \\t]+)?[Vv]ersion[ \\t:*]+)v?|conversation-recap-(?:mac|source|sidecar)-v|/releases/(?:download|tag)/v)'+
+  const pattern=new RegExp('((?<![\\p{L}\\p{N}_])(?:'+brand+'(?:当前)?版本[ \\t：:*]*|(?:Current[ \\t]+)?[Vv]ersion[ \\t:*]+)v?|conversation-recap-(?:mac|source|sidecar|windows)-v|/releases/(?:download|tag)/v)'+
     current.replaceAll('.','\\.')+'(?=\\.zip\\b|[^.\\w+-]|$)','gu');
   return text.slice(0,end).replace(pattern,(_,prefix)=>prefix+next)+text.slice(end);
 }

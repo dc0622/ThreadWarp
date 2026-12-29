@@ -122,7 +122,7 @@ function checkMarkdown(bundle,recap) {
   }
 }
 
-async function checkBrowser(baseUrl,conversationId) {
+async function checkBrowser(baseUrl,conversationId,appendTurn) {
   const downloadPath=join(tmpdir(),'下载');
   fs.mkdirSync(downloadPath);
   const {proc,browserWsUrl}=await launchChrome(join(tmpdir(),'profile'));
@@ -227,12 +227,41 @@ async function checkBrowser(baseUrl,conversationId) {
     assert.deepEqual(fs.readdirSync(downloadPath),[file]);
     const bytes=fs.readFileSync(join(downloadPath,file));
     assert(bytes.equals(Buffer.from(markdown)),'下载文件与预览内容不一致');
+    if (await js("document.querySelector('#tool-panel').hidden")) await click('#btn-export');
+    await click('#compat-fold summary');
+    await click('#compat-check');
+    await wait("document.querySelectorAll('#compat-summary .compat-row').length>=4");
+    assert(!(await js("document.querySelector('#compat-summary').textContent")).includes(conversationId));
+    await checkLayout('本机自检');
+    await click('#tray-close');
+    await click('#rail [data-panel=search]');
+    await click('[data-tools=search] [data-action=reset-filters]');
+    await wait("document.querySelectorAll('.turn').length===5");
+    await size(360);
+    await click('#turn-2 [data-bookmark]');
+    await wait("document.querySelector('#resume-panel [role=progressbar][aria-valuenow=\"2\"]')");
+    await click('[data-action=toggle-since]');
+    await wait("document.querySelectorAll('.turn').length===3 && !document.querySelector('#turn-2')");
+    await checkLayout('仅看新增');
+    appendTurn();
+    await click('#btn-refresh');
+    await wait("document.querySelector('#turn-6')");
+    await send('Page.reload',{ignoreCache:true});
+    await wait("document.querySelector('#turn-2 [data-bookmark][aria-pressed=true]') && document.querySelector('#turn-6')");
+    await wait("document.querySelector('#resume-panel [role=progressbar][aria-valuenow=\"2\"][aria-valuemax=\"6\"]')");
+    await click('[data-action=resume-export]');
+    await wait("document.querySelector('#export-preview').open");
+    const delta=await preview();
+    assert.match(delta,/第 2 轮后新增问答（4 轮）/);
+    assert.match(delta,/末轮 🦦 核对/);
+    assert.doesNotMatch(delta,/第 0[12] 轮|240 毫秒/);
+    await checkLayout('增量简报');
     assert.deepEqual(errors,[]);
     assert.deepEqual(external,[]);
-    assert(routes.includes('/api/recap') && routes.includes('/api/original'));
+    assert(routes.includes('/api/recap') && routes.includes('/api/original') && routes.includes('/api/compat'));
     assert(!routes.includes('/api/assist') && !routes.includes('/api/copy'),routes.join(' '));
     console.log(JSON.stringify({browser:product,widths:[360,760],reader:'offline',highlight:'240 毫秒',
-      pinned:[2],downloaded:[2,3,4],previewBytes:bytes.length,externalRequests:external.length}));
+      pinned:[2],downloaded:[2,3,4],resumedAfter:2,delta:[3,4,5,6],previewBytes:bytes.length,externalRequests:external.length}));
   } finally {
     const reap=setTimeout(()=>proc.kill('SIGKILL'),5000);
     if(chrome) chrome.send('Browser.close').catch(()=>{});
@@ -252,8 +281,8 @@ async function probe() {
   assert.equal(entry.command,'node');
   assert.deepEqual(entry.args,['main.mjs']);
   assert(entry.has_web_ui);
-  const {startStandaloneServer}=await import(pathToFileURL(join(pane,entry.args[0])));
-  const {resolveAppDataDir,isValidConversationId}=await import(pathToFileURL(join(pane,'lib/paths.mjs')));
+  const {startStandaloneServer,createRecapService}=await import(pathToFileURL(join(pane,entry.args[0])));
+  const {resolveAppDataDir,isValidConversationId,MAX_TRANSCRIPT_BYTES}=await import(pathToFileURL(join(pane,'lib/paths.mjs')));
   const {testRows}=await import('./recap-cases.mjs');
   const appDataDir=join(homedir(),'本地 会话');
   const conversationId='v3/cloud/reader/desktop/'+randomUUID();
@@ -266,6 +295,45 @@ async function probe() {
   const dir=join(appDataDir,'brain',conversationId,'.system_generated/logs');
   fs.mkdirSync(dir,{recursive:true});
   assert.equal(resolveAppDataDir({ANTIGRAVITY_SIDECAR_APP_DATA_DIR:appDataDir}),appDataDir);
+  const other=join(homedir(),'另一目录');
+  const invalid=join(homedir(),'不是目录');
+  fs.mkdirSync(join(other,'brain'),{recursive:true});
+  fs.mkdirSync(invalid);
+  fs.writeFileSync(join(invalid,'brain'),'');
+  const host={ANTIGRAVITY_LS_ADDRESS:'localhost',ANTIGRAVITY_SIDECAR_WEB_PORT:'1',RECAP_APP_DATA_DIR:other};
+  for (const id of ['recap_pane','conversation-recap-sidecar/recap_pane']) {
+    const data=join(appDataDir,'sidecar_data',id,'data');
+    fs.mkdirSync(data,{recursive:true});
+    const env={...host,ANTIGRAVITY_EXECUTABLE_DATA_DIR:data};
+    assert.equal(resolveAppDataDir(env),appDataDir);
+    assert.equal(resolveAppDataDir({...env,ANTIGRAVITY_APP_DATA_DIR:other}),other);
+    assert.equal(resolveAppDataDir({...env,ANTIGRAVITY_SIDECAR_APP_DATA_DIR:invalid}),appDataDir);
+  }
+  assert.equal(resolveAppDataDir({...host,ANTIGRAVITY_EXECUTABLE_DATA_DIR:join(appDataDir,'other','id','data'),
+    ANTIGRAVITY_APP_DATA_DIR:invalid}),join(appDataDir,'other','id','data'));
+  assert.equal(resolveAppDataDir({RECAP_APP_DATA_DIR:other,ANTIGRAVITY_APP_DATA_DIR:appDataDir}),other);
+  const offline=createRecapService({appDataDir,offlineReader:true,allowModel:true});
+  assert.equal(offline.handleHealth().inferenceEnabled,false);
+  assert.equal(offline.handleCompat().logStatus,'unbound');
+  const unavailable=createRecapService({appDataDir:invalid}).handleCompat({conversationId});
+  assert(!unavailable.storageReady && unavailable.logStatus==='unavailable');
+  const status=id=>offline.handleCompat({conversationId:id}).logStatus;
+  assert.equal(status(randomUUID()),'missing');
+  assert.equal(status(conversationId),'pending');
+  const compact=join(dir,'transcript.jsonl');
+  fs.writeFileSync(compact,'',{flag:'wx'});
+  assert.equal(status(conversationId),'pending');
+  fs.writeFileSync(compact,JSON.stringify(testRows[0]));
+  assert.equal(status(conversationId),'compact');
+  fs.truncateSync(compact,MAX_TRANSCRIPT_BYTES+1);
+  assert.equal(status(conversationId),'too_large');
+  fs.unlinkSync(compact);
+  if (windows) {
+    const native=createRecapService({appDataDir,native:true,offlineReader:false,allowModel:true});
+    assert(native.handleCompat({conversationId}).offlineReader);
+    assert(!native.handleHealth().inferenceEnabled);
+    assert.equal((await native.handleAssist({conversationId,action:'current'})).state,'offline');
+  }
   const path=join(dir,'transcript_full.jsonl');
   const encode=rows=>rows.map(row=>JSON.stringify(row)+'\r\n').join('');
   const initial=encode(testRows);
@@ -286,6 +354,17 @@ async function probe() {
     const compat=await request('/api/compat',{});
     assert(compat.ok && compat.nodeOk && compat.versionAligned && compat.storageReady && !compat.native);
     assert.equal(compat.platform,process.platform);
+    assert.equal(compat.windows,windows);
+    assert(compat.offlineReader && compat.logStatus==='full');
+    assert.equal((await request('/api/compat',{conversationId:randomUUID()})).logStatus,'unbound');
+    const report=JSON.stringify(compat);
+    for (const privateText of [conversationId,'本地 会话','240 毫秒',homedir().split(/[\\/]/).at(-2)]) {
+      assert(!report.includes(privateText),'自检不应包含路径、会话标识或内容');
+    }
+    for (const action of ['current','models','summary','jump']) {
+      const result=await request('/api/assist',{action});
+      assert(!result.ok && result.state==='offline');
+    }
     const {recap}=await request('/api/recap',{});
     assert.equal(recap.turnSummaries.length,5);
     const {fingerprint}=recap;
@@ -302,9 +381,12 @@ async function probe() {
     assert.equal(original.blocks[0].text.slice(hit.charOffset,hit.charOffset+hit.exactQuote.length),'240 毫秒');
     assert.equal(fs.readFileSync(path,'utf8'),initial);
     checkMarkdown(bundle,recap);
-    await checkBrowser(server.baseUrl,conversationId);
-    assert.equal(fs.readFileSync(path,'utf8'),initial);
-    fs.appendFileSync(path,encode([{...testRows[0],step_index:10,content:'末轮 🦦 核对'}]));
+    const added=encode([{...testRows[0],step_index:10,content:'末轮 🦦 核对'}]);
+    await checkBrowser(server.baseUrl,conversationId,()=>{
+      assert.equal(fs.readFileSync(path,'utf8'),initial);
+      fs.appendFileSync(path,added);
+    });
+    assert.equal(fs.readFileSync(path,'utf8'),initial+added);
     const changed=await request('/api/recap',{sinceTurn:5});
     assert.deepEqual(changed.deltaSinceBookmark.newTurns,[6]);
     const tail=await request('/api/original',{fingerprint:changed.recap.fingerprint,search:'🦦'});

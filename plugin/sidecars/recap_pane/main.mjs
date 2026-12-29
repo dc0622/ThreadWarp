@@ -11,12 +11,13 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { isValidConversationId, resolveAppDataDir } from './lib/paths.mjs';
+import { getBrainRootRealpath, isValidConversationId, MAX_TRANSCRIPT_BYTES, resolveAppDataDir,
+  resolveTranscriptFiles, sidecarDataRoot } from './lib/paths.mjs';
 import { loadConversationTranscript, buildLightweightIndex, checkTranscriptUnchangedFast } from './lib/transcript.mjs';
 import { resolveAnchorLocally } from './lib/anchor.mjs';
 import { searchOriginals } from './lib/search.mjs';
@@ -33,6 +34,7 @@ import { createEnhancedController, readEnhancedPreference } from './lib/enhanced
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = join(__dirname, 'web');
 const VERSION = JSON.parse(readFileSync(join(__dirname, 'package.json'), 'utf8')).version;
+const windows = process.platform === 'win32';
 
 const STATIC_ROUTES = new Map([
   ['/icon.svg', { file: join(__dirname, '../../assets/logo.svg'), contentType: 'image/svg+xml' }],
@@ -44,7 +46,7 @@ const STATIC_ROUTES = new Map([
 
 // The native plugin:// view needs a classic script. Embed only these local, static
 // sources, keeping the clipboard helper identical to the one covered by Node tests.
-function readStaticAsset(asset, nativeUpdates=false, offlineReader=process.platform==='win32') {
+function readStaticAsset(asset, nativeUpdates=false, offlineReader=windows, readerSnapshot=false) {
   if (!asset.bundle) return readFileSync(asset.file);
   return [
     "(() => { 'use strict';",
@@ -53,6 +55,7 @@ function readStaticAsset(asset, nativeUpdates=false, offlineReader=process.platf
     'const nativeUpdates='+JSON.stringify(nativeUpdates)+';',
     'const nativeEnhanced='+JSON.stringify(nativeUpdates)+';',
     'const offlineReader='+JSON.stringify(offlineReader)+';',
+    'const readerSnapshot='+JSON.stringify(readerSnapshot)+';',
     copyLightQuoteWithVerify.toString(),
     modelKey.toString(),
     computeDeltaSinceTurn.toString(),
@@ -160,10 +163,19 @@ export function createRecapService({
   lockDefaultConversation = false,
   clipboardWriter = writeSystemClipboard,
   allowModel = false, native = false, desktop = null,
+  offlineReader = false, snapshot = null,
 } = {}) {
-  const recapCache = new RecapCache(16);
-  const assistant = new RecapIntelligence(appDataDir,{allowModel,native});
+  offlineReader = windows || offlineReader === true;
   const pinnedId = lockDefaultConversation && isValidConversationId(defaultConversationId) ? defaultConversationId.trim() : '';
+  if (snapshot !== null && (!offlineReader || native || allowModel || !pinnedId ||
+      snapshot.conversationId !== pinnedId || snapshot.ok !== true || !Array.isArray(snapshot.turns))) {
+    throw new Error('A snapshot requires one locked offline conversation.');
+  }
+  if (offlineReader) allowModel = false;
+  const recapCache = new RecapCache(16);
+  const assistant = offlineReader ? null : new RecapIntelligence(appDataDir,{allowModel,native});
+  // Only a caller creating this service can supply the parsed snapshot.
+  const readTranscript = id => snapshot ?? loadConversationTranscript(appDataDir, id);
 
   function resolveTargetConvId(queryConvId) {
     const raw = typeof queryConvId === 'string' ? queryConvId.trim() : '';
@@ -193,11 +205,11 @@ export function createRecapService({
     const idRes = resolveTargetConvId(params.conversationId);
     if (!idRes.ok) return idRes;
     // Fast stat-only check: avoids re-reading large multi-MB transcripts when unchanged!
-    if (params.etag) {
+    if (params.etag && !snapshot) {
       const fastHit = checkTranscriptUnchangedFast(appDataDir, idRes.conversationId, params.etag);
       if (fastHit) return fastHit;
     }
-    const parsed = loadConversationTranscript(appDataDir, idRes.conversationId);
+    const parsed = readTranscript(idRes.conversationId);
     if (!parsed.ok) {
       return {
         ok: false,
@@ -224,7 +236,7 @@ export function createRecapService({
   function handleRecap(params = {}) {
     const idRes = resolveTargetConvId(params.conversationId);
     if (!idRes.ok) return idRes;
-    const parsed = loadConversationTranscript(appDataDir, idRes.conversationId);
+    const parsed = readTranscript(idRes.conversationId);
     if (!parsed.ok) {
       return {
         ok: false,
@@ -262,7 +274,7 @@ export function createRecapService({
   function handleOriginal(params = {}) {
     const idRes = resolveTargetConvId(params.conversationId);
     if (!idRes.ok) return idRes;
-    const parsed = loadConversationTranscript(appDataDir, idRes.conversationId);
+    const parsed = readTranscript(idRes.conversationId);
     if (!parsed.ok || parsed.turns.length === 0) {
       return { ok: false, state: parsed.state || 'empty_conversation', conversationId: idRes.conversationId, error: '当前会话无可读原文。' };
     }
@@ -347,7 +359,7 @@ export function createRecapService({
     if (!text.trim() || text.length > 4000) {
       return { ok: false, error: '复制内容为空或超出长度限制。' };
     }
-    const parsed = loadConversationTranscript(appDataDir, idRes.conversationId);
+    const parsed = readTranscript(idRes.conversationId);
     if (!parsed.ok || parsed.turns.length === 0) {
       return { ok: false, state: 'stale', error: '当前会话无有效原文，拒绝写入剪贴板。' };
     }
@@ -390,11 +402,12 @@ export function createRecapService({
   }
 
   async function handleAssist(params={}) {
+    if (offlineReader) return {ok:false,state:'offline',error:'仅本机阅读模式不支持模型或主对话操作。'};
     const idRes = resolveTargetConvId(params.conversationId);
     if (!idRes.ok) return idRes;
     try {
       let parsed;
-      try {parsed=loadConversationTranscript(appDataDir,idRes.conversationId);}
+      try {parsed=readTranscript(idRes.conversationId);}
       catch(error){
         if(params.action==='cancel' || params.action==='status')
           return assistant.handle({ok:false,conversationId:idRes.conversationId},params);
@@ -445,19 +458,38 @@ export function createRecapService({
     return '';
   }
 
+  function hasCli() {
+    if (!windows) return Boolean(findAgyBinary());
+    const local = process.env.LOCALAPPDATA;
+    const paths = [process.env.ANTIGRAVITY_CLI_BIN, local && join(local, 'agy', 'bin', 'agy.exe')];
+    return paths.some(file => {
+      if (!file || !/^[a-z]:[\\/]/i.test(file)) return false;
+      try { return statSync(file).isFile(); } catch { return false; }
+    });
+  }
+
+  // Only inspect metadata for the bound ID. Never copy paths, IDs, or log text into this response.
+  function logStatus(id) {
+    if (!id) return 'unbound';
+    if (snapshot) return snapshot.logSource === 'transcript_compact_fallback' ? 'compact' : 'full';
+    const files = resolveTranscriptFiles(appDataDir, id);
+    if (!files.ok) return files.reason === 'conversation_not_found' ? 'missing' : 'unavailable';
+    if (!files.transcript?.stat.size) return 'pending';
+    if (files.transcript.stat.size > MAX_TRANSCRIPT_BYTES) return 'too_large';
+    return files.hasFullLog ? 'full' : 'compact';
+  }
+
   // Zero-PII read-only compatibility self-check so Antigravity client upgrades
   // immediately report which contract (Node, CLI, storage, bridge) is healthy.
   function handleCompat(params = {}) {
     const [major, minor] = process.versions.node.split('.').map(Number);
     const nodeOk = major > 22 || (major === 22 && minor >= 4);
-    const cliAvailable = Boolean(findAgyBinary());
-    const brainOk = existsSync(join(appDataDir, 'brain'));
     const diskVer = installedVersion();
-    const convId = typeof params?.conversationId === 'string' && isValidConversationId(params.conversationId.trim())
-      ? params.conversationId.trim() : '';
-    const bridge = native && desktop
+    const binding = resolveTargetConvId(params?.conversationId);
+    const convId = binding.ok ? binding.conversationId : '';
+    const bridge = native && desktop && !offlineReader
       ? { ...desktop.status(convId || undefined), reason: desktop.reason?.(convId || undefined) || 'ok' }
-      : { available: false, connected: false, reason: 'standalone' };
+      : { available: false, connected: false, reason: native ? 'unsupported_platform' : 'standalone' };
     return {
       ok: true,
       version: VERSION,
@@ -466,10 +498,11 @@ export function createRecapService({
       node: process.versions.node,
       nodeOk,
       platform: process.platform,
-      native,
+      native, windows, offlineReader, snapshot: Boolean(snapshot),
       antigravityVersion: native ? detectAntigravityAppVersion() : '',
-      cliAvailable,
-      storageReady: brainOk,
+      cliAvailable: hasCli(),
+      storageReady: Boolean(snapshot || getBrainRootRealpath(appDataDir)),
+      logStatus: logStatus(convId),
       bridge,
     };
   }
@@ -482,12 +515,16 @@ async function tryLoadSidecarSdk() {
     return await import('sidecar_sdk');
   } catch {
     const appData = resolveAppDataDir(process.env);
+    const hostRoot = sidecarDataRoot();
     const fallbackPaths = [
       join(appData, 'lib', 'node_modules', 'sidecar_sdk', 'index.mjs'),
+      ...(hostRoot ? [join(hostRoot, 'lib', 'node_modules', 'sidecar_sdk', 'index.mjs')] : []),
       join(homedir(), '.gemini', 'antigravity', 'lib', 'node_modules', 'sidecar_sdk', 'index.mjs'),
       join(homedir(), '.gemini', 'config', 'node_modules', 'sidecar_sdk', 'index.mjs'),
-      '/Applications/Antigravity.app/Contents/Resources/app/node_modules/sidecar_sdk/index.mjs',
-      join(homedir(), 'Applications', 'Antigravity.app', 'Contents', 'Resources', 'app', 'node_modules', 'sidecar_sdk', 'index.mjs'),
+      ...(process.platform === 'darwin' ? [
+        '/Applications/Antigravity.app/Contents/Resources/app/node_modules/sidecar_sdk/index.mjs',
+        join(homedir(), 'Applications', 'Antigravity.app', 'Contents', 'Resources', 'app', 'node_modules', 'sidecar_sdk', 'index.mjs'),
+      ] : []),
     ];
     for (const p of [...new Set(fallbackPaths)]) {
       if (existsSync(p)) {
@@ -512,8 +549,10 @@ export async function startStandaloneServer({
   lockDefaultConversation = false,
   allowFixtureModel = false,
   offlineReader = false,
+  snapshot = null,
 } = {}) {
-  offlineReader = process.platform === 'win32' || offlineReader === true;
+  offlineReader = windows || offlineReader === true;
+  if (snapshot !== null && allowFixtureModel) throw new Error('A snapshot cannot enable inference.');
   const realDefaultAppData = canonicalDir(resolveAppDataDir({}));
   const realRequestedAppData = canonicalDir(appDataDir);
   if (!appDataDir || (!defaultConversationId && realDefaultAppData === realRequestedAppData)) {
@@ -521,7 +560,7 @@ export async function startStandaloneServer({
   }
   if (defaultConversationId && !isValidConversationId(defaultConversationId)) throw new Error('Invalid conversation.');
   if (defaultConversationId) lockDefaultConversation = true;
-  const service = createRecapService({ appDataDir, defaultConversationId, lockDefaultConversation,
+  const service = createRecapService({ appDataDir, defaultConversationId, lockDefaultConversation, offlineReader, snapshot,
     allowModel: !offlineReader && allowFixtureModel === true && Boolean(defaultConversationId) && realRequestedAppData !== realDefaultAppData });
   const server = createServer(async (req, res) => {
     try {
@@ -557,7 +596,7 @@ export async function startStandaloneServer({
           headers['X-Frame-Options'] = 'DENY';
         }
         res.writeHead(200, headers);
-        res.end(readStaticAsset(asset,false,offlineReader));
+        res.end(readStaticAsset(asset,false,offlineReader,Boolean(snapshot)));
         return;
       }
 
@@ -636,7 +675,7 @@ async function boot() {
       !process.env.SSH_CLIENT && Boolean(process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN);
     const updates=nativeUpdates?createUpdates({current:VERSION,install:installUpdate,installedVersion,readOutcome:readInstallOutcome}):null;
     const readEnabled=process.platform==='darwin' ? ()=>readEnhancedPreference().enabled : undefined;
-    const desktop=connectDesktop(appDataDir,updates,{readEnabled});
+    const desktop=windows?null:connectDesktop(appDataDir,updates,{readEnabled});
     const enhanced=nativeUpdates?createEnhancedController({desktop,conversationId:hostBoundConvId}):null;
     const service = createRecapService({
       appDataDir, desktop,

@@ -1,7 +1,7 @@
 {
   "name": "conversation-recap-sidecar",
   "displayName": "ThreadWarp",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "从上次已读处继续，核对原话、决定和待跟进问题。支持本地查找、收藏和 Markdown 交接简报，Mac 可按需用 AI 复盘新增问答。",
   "logo": "assets/logo.svg",
   "author": {

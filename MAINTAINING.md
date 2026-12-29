@@ -21,7 +21,7 @@
 | `plugin/sidecars/recap_pane/` | `main.mjs` 提供侧栏服务，`lib/` 处理解析、模型与更新，`web/` 实现交互与布局 |
 | [plugin-files.json](scripts/plugin-files.json) | 标准插件文件清单。增删运行时文件后人工核对 |
 | [源码包脚本](scripts/package-source.py) | 分发清单与隐私检查。按[文档约定](docs/AGENTS.md)登记公开文档，使用公开样例制作截图并审核 [SHA-256](scripts/doc-images.json) |
-| `dist/` | 同一版本的三个 ZIP、标准包展开目录、清单与 `SHA256SUMS`。Windows 预览使用标准插件 ZIP。仅发布三个 ZIP 和 `SHA256SUMS` |
+| `dist/` | 同版标准、Mac、Windows 和源码 ZIP，另有标准包展开目录、清单与 `SHA256SUMS`。仅发布四个 ZIP 和 `SHA256SUMS` |
 | `.work/`、`.local-backups/`、`verification/` | 本机测试与恢复资料，排除在 Git 和发布包之外。保留仍需恢复的安装目录 |
 
 ## 准备与验收
@@ -29,10 +29,10 @@
 1. 从可信来源核对上版标签。工具仅检查本地历史和内容，无法鉴定标签来源。用[公开样例](scripts/recap-cases.mjs)复现问题，保留失败断言后修复。问题单中不要粘贴真实聊天、用户日志或模型回放。
 2. 按[发布清单](docs/cookbook/release-checklist.md)先预览再写入。`prepare-next.mjs` 从上版标签计算插件指纹，更新升级记录、版本、说明标题和下载链接。它不会提交、安装、打标签或推送。若中断后留下 `.prepare-next/`，先确认没有其他写入进程，对照 `.prepare-next/before/` 和当前改动恢复。
 3. 仅在 [CHANGELOG.md](CHANGELOG.md) 维护版本历史，首个二级标题写本次版本号，保留旧版标题。若升级记录缺失，从可信标签恢复指纹并核对 `scripts/manage.mjs` 的版本常量和 `independent` 集合。检查双语首页与实际界面是否一致。
-4. 使用 macOS、Node.js 24 LTS、Python 3.10 以上、Git、`zip`、`unzip`、官方 `agy` 和独立的 `chrome-headless-shell` 完成发布检查。无需安装 npm 包。顺序构建三个 ZIP，使用上一版的可信 Mac 包在隔离环境验证升级、调用者中断、恢复和启停状态。
+4. 使用 macOS、Node.js 24 LTS、Python 3.10 以上、Git、`zip`、`unzip`、官方 `agy` 和独立的 `chrome-headless-shell` 完成发布检查。无需安装 npm 包。顺序构建四个 ZIP，使用上一版的可信 Mac 包在隔离环境验证升级、调用者中断、恢复和启停状态。
 5. 在真实 Mac 客户端的非敏感测试会话中分别验证普通与增强启动、输入框展开收起、首尾轮定位、模型跟随与手选、停止和重开。客户端改版时另查多窗口冲突、历史链接、窄输入框、折叠长文和定位不确定的情况，见[适配手册](docs/cookbook/adapt-antigravity-upgrade.md)。真实推理会消耗额度，应由获授权的测试账号单独验证。
-6. [Verify ThreadWarp](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml) 在推送主线、向主线提交拉取请求或手动触发时运行。Ubuntu 分别用 Node 22.4 和 24 检查治理规则、八组核心测试、公开样例、版本工具、文档和打包。Windows 作业接收 Ubuntu 的 Node 24 构建产物 `threadwarp-standard`，核对标准 ZIP 和 `manifest.sha256.json`，再从解压目录验证六组用例、本地服务和独立浏览器。两者均不登录 Antigravity，不安装或发布插件。
-7. [Windows 预览](docs/cookbook/windows-preview.md)按实际平台记录结果。CI 覆盖中文路径、CRLF 日志、原文高亮、收藏和 Markdown 下载。Windows 版 Antigravity 的插件注册、权限确认、侧栏加载和系统保存对话框仍需单独实测。未验证时保留预览标记，勿将浏览器通过写成宿主通过。
+6. [Verify ThreadWarp](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml) 在推送主线、向主线提交拉取请求或手动触发时运行。Ubuntu 分别用 Node 22.4 和 24 检查治理规则、八组核心测试、公开样例、版本工具、文档和打包。Windows 作业接收 Ubuntu 的 Node 24 构建产物 `threadwarp-standard`，核对标准 ZIP、Windows 套件和 `manifest.sha256.json`。六组用例、本地服务、五个入口和独立浏览器都从解压目录运行。官方 Windows CLI 与上一版基线按摘要固定，仅在临时用户中验证安装与恢复。CI 不登录或发布插件。
+7. [Windows 预览](docs/cookbook/windows-preview.md)按实际平台记录结果。CI 覆盖原生文件选择器、中文路径、CRLF 日志、原文高亮、收藏和 Markdown 下载。Windows 版 Antigravity 的权限确认、侧栏加载和系统保存对话框仍需单独实测。未验证时保留预览标记，勿将浏览器通过写成宿主通过。
 
 已知问题未解决、验收与提交不一致或文档使用过时实测结果时，保留本地候选，暂缓创建公开标签与发布附件。修复后用同一份最终源码重建和复验。
 

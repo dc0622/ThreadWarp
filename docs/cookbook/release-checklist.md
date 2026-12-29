@@ -48,6 +48,7 @@ test -x "$ANTIGRAVITY_HELPER_BIN" &&
 test -f "${PREVIOUS_MAC_ZIP:?请设置上版 Mac ZIP 路径}" &&
 node scripts/build.mjs &&
 node scripts/check-windows.mjs &&
+python3 -IB scripts/package-windows.py &&
 python3 -IB scripts/package-mac.py &&
 node scripts/check-update-install.mjs "$PREVIOUS_MAC_ZIP" &&
 python3 -IB scripts/package-source.py &&
@@ -69,7 +70,7 @@ git rev-parse HEAD
 
 核对该提交的 **Verify ThreadWarp**，确认 Ubuntu 两个 Node 版本和 Windows 作业均通过。
 
-Windows 作业从 Ubuntu 的 Node 24 作业接收标准 ZIP 和清单，执行 `node scripts/check-windows.mjs --require-windows`。核对 `platform` 为 `win32`、六组离线用例通过、下载与预览一致、无模型调用和页面外部请求。比对日志中的 `zipSha256` 与候选标准包，若不同须核对两份清单及解压内容。按[Windows 预览说明](windows-preview.md)单独记录宿主验证范围。
+Windows 作业从 Ubuntu 的 Node 24 作业接收标准包、Windows 包和清单。核对 `win32` 的六组用例、五个入口、选取和取消、下载与预览一致、模型和页面外部请求为零、CLI 新装升级与恢复。比对 ZIP 摘要，差异须逐项排查。按[Windows 预览说明](windows-preview.md)单独记录宿主验证范围。
 
 确认提交与验收源码一致后在干净工作树创建带注释标签。
 
@@ -84,5 +85,5 @@ git push origin "v$version"
 ```
 
 1. 用已推送的标签创建 GitHub Release 草稿。
-2. 上传三个 ZIP 和 `SHA256SUMS`，核对四个文件的名称、字节数与 SHA-256，再发布为 Latest。
-3. 从公开地址匿名下载四个文件，复验校验清单并逐个与本机文件比对。在新目录检出标签重跑离线测试，验证上版更新器能识别本次正式版。
+2. 上传四个 ZIP 和 `SHA256SUMS`，核对五个文件的名称、字节数与 SHA-256，再发布为 Latest。
+3. 从公开地址匿名下载五个文件，复验校验清单并逐个与本机文件比对。在新目录检出标签重跑离线测试，验证上版更新器能识别本次正式版。

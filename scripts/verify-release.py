@@ -127,7 +127,8 @@ def verify():
     standard = f'{PLUGIN}-v{version}.zip'
     mac = f'conversation-recap-mac-v{version}.zip'
     src = f'conversation-recap-source-v{version}.zip'
-    names = sorted((standard, mac, src))
+    windows = f'conversation-recap-windows-v{version}.zip'
+    names = sorted((standard, mac, src, windows))
     present = {entry.name for entry in DIST.iterdir()}
     require(not present.difference(names, {PLUGIN, MANIFEST, SUMS.name, '.DS_Store'}),
             'dist 含其他版本或未列出的文件，请只保留本次产物')
@@ -144,11 +145,16 @@ def verify():
     kit = {rel: inputs[rel] for rel in mac_files | source['PLUGIN']}
     kit.update({standard: archives[standard], MANIFEST: manifest})
     check_zip(mac, archives[mac], f'ThreadWarp {version}/', kit, launchers)
+    windows_recipe = runpy.run_path(str(ROOT / 'scripts/package-windows.py'))
+    windows_kit = windows_recipe['windows_files'](inputs, manifest)
+    folder = f'ThreadWarp-Windows-{version}'
+    check_zip(windows, archives[windows], folder + '/', windows_kit, set())
+    require(archives[windows] == source['archive'](windows_kit, folder), 'Windows 套件无法从当前仓库逐字节重建')
     check_zip(src, archives[src], src[:-4] + '/', inputs, launchers)
     require(archives[src] == source['archive'](inputs, src[:-4]), '源码包无法从当前仓库逐字节重建')
     require(source['sources']() == inputs and all(read_file(DIST / k) == archives[k] for k in names),
             '校验过程中源码或发布包发生了变化')
-    return {'version': version, 'files': {standard: len(plugin), mac: len(kit), src: len(inputs)},
+    return {'version': version, 'files': {standard: len(plugin), mac: len(kit), windows: len(windows_kit), src: len(inputs)},
             'sha256': {name: sha(archives[name]) for name in names}}
 
 

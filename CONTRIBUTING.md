@@ -14,19 +14,23 @@ node scripts/preview.mjs --check &&
 node scripts/check-version.mjs &&
 python3 -IB scripts/check-docs.py &&
 node scripts/build.mjs &&
+python3 -IB scripts/package-windows.py &&
 python3 -IB scripts/package-source.py
 ```
 
 - **协作规范与测试**　先用反例检查治理脚本，再验证实际文档和决策笔记。[测试入口](scripts/test-public.mjs)在隔离目录用[五轮公开样例](scripts/recap-cases.mjs)和边界用例运行八组核心测试。
 - **首页样例**　[预览脚本](scripts/preview.mjs)在临时目录创建独立的七轮对话，核对第六轮原句和「生产环境尚未验证」的前提。手动查看时执行 `node scripts/preview.mjs`，访问终端显示的本机地址，按 `Ctrl+C` 结束。
 - **版本与文档**　`check-version.mjs` 在临时 Git 仓库中验证版本准备与升级记录。`check-docs.py` 检查源码包内的文档、链接、图标、演示图和许可。
-- **构建**　标准插件目录、插件 ZIP、清单和源码 ZIP 生成在 `dist/`。源码包会在临时目录解压，重新检查治理规则、文档和离线测试，重建标准插件并逐个文件核对。
+- **构建**　标准插件目录、插件 ZIP、清单、Windows 套件和源码 ZIP 生成在 `dist/`。源码包会在临时目录解压，重新检查治理规则、文档和离线测试，重建标准插件并逐个文件核对。
 
 ## 桌面与分发测试
 
 在 macOS 中，将环境变量 `CHROME_BIN` 设置并导出为 Chrome for Testing 独立 `chrome-headless-shell` 的绝对路径，执行 `node scripts/test-public.mjs --desktop`。除八组核心测试外，还会运行窗口连接、模型跟随、断线恢复、导航、页面交互、停止处理、更新界面和增强模式界面八组桌面检查。使用 Node.js 24 LTS 或更新的受支持版本。临时测试资料与日常浏览器隔离。若本机系统路径中已有可用的 `agy`，部分停止测试会拒绝运行，以免误用真实账号。请在干净环境验证。
 
-验证 [Windows 预览](docs/cookbook/windows-preview.md)时，用同一提交的源码和 Ubuntu Node 24 作业产物 `threadwarp-standard`，将标准 ZIP 与 `manifest.sha256.json` 放在 `dist/`。在原生 Windows 使用 Node 24，将 `CHROME_BIN` 指向[工作流](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)指定的独立 `chrome-headless-shell.exe`，运行 `node scripts/check-windows.mjs --require-windows`。记录操作系统和浏览器版本，单独说明是否验证过 Antigravity 内的安装与侧栏加载。
+验证 [Windows 预览版](docs/cookbook/windows-preview.md)时，使用同一提交的源码和 Ubuntu Node 24 作业产物 `threadwarp-standard`，将标准 ZIP、Windows ZIP 和 `manifest.sha256.json` 放在 `dist/`。
+
+- **标准插件**　在原生 Windows 使用 Node 24，将 `CHROME_BIN` 指向[工作流](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)指定的独立 `chrome-headless-shell.exe`，运行 `node scripts/check-windows.mjs --require-windows`。记录系统、浏览器和被测包摘要。
+- **套件与安装**　CI 用独立临时用户目录和固定摘要的官方 Windows CLI 验证严格校验、插件注册、升级、恢复和中断保护。个人机器只运行不改动安装的离线检查。请分开记录浏览器、CLI 和 Antigravity 内的结果，未操作过真实桌面端时保留预览标记。
 
 执行 `python3 -IB scripts/check-distribution.py` 可在隔离目录回归测试打包一致性、错误包拒绝与原包保全。创建版本及最终校验见[维护手册](MAINTAINING.md)。
 
@@ -35,6 +39,8 @@ python3 -IB scripts/package-source.py
 | 命令 | 前提和覆盖范围 |
 | --- | --- |
 | `node scripts/check-windows.mjs` | 先构建标准 ZIP，配置独立浏览器。用解压的插件执行六组离线测试，再检查中文路径、CRLF 日志、原文高亮、收藏和 Markdown 下载。在 Mac 上执行只验证本机行为。 |
+| `python3 -IB scripts/package-windows.py` | 核对标准包与清单后生成 Windows 套件，包含同一份插件与双击入口。 |
+| `node scripts/windows/check-manager.mjs --kit "$KIT"` | 将 `KIT` 设为含 `Install.cmd` 的解压目录。只检查文件、清单与升级记录，不注册插件。 |
 | `node scripts/check-updates.mjs` | 用本地响应和临时目录检查正式版筛选、下载限制、多窗提醒、旧窗口与重试状态、只读动态缓存和限流。 |
 | `node scripts/check-update-ui.cjs` | 在独立浏览器中检查主题、焦点、提醒、切换来源、刷新失败和手动重试。用本地响应提供更新数据，由真实控制器保存偏好。 |
 | `node scripts/check-update-install.mjs` | 生成 Mac 包后运行，需要官方 `agy`。可在末尾追加上一个可信 Mac ZIP 的路径，在隔离 HOME 实测更新、中断和回退。 |

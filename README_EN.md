@@ -3,8 +3,8 @@
 <p align="center"><strong>Resume a long Antigravity chat, check a claim and see what still needs an answer.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-mac-v0.8.0.zip"><strong>Mac download</strong></a> ·
-  <a href="docs/cookbook/windows-preview.md">Windows preview</a> ·
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-mac-v0.9.0.zip"><strong>Mac download</strong></a> ·
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip"><strong>Windows download</strong> (preview)</a> ·
   <a href="#try-the-seven-turn-example">Demo</a> ·
   <a href="README.md">简体中文</a>
 </p>
@@ -13,7 +13,7 @@
 
 **“Did that index speed up production?”** In the [seven-turn example](scripts/preview.mjs), turn 6 reports that P99 fell from **1,840 ms to 190 ms**. Click the blue number to read what follows. **“Not yet verified in production.”** These numbers belong to the sample conversation.
 
-ThreadWarp is a read-only side pane for the current conversation. Summaries, exact search, decisions, reading progress, follow-up drafts and exports work locally without a model. The interface is in Simplified Chinese. Key labels appear below so you can follow along.
+ThreadWarp reads the current conversation or one local log you select. Summaries, exact search, decisions, reading progress, follow-up drafts and exports work locally without a model. The interface is in Simplified Chinese. Key labels appear below so you can follow along.
 
 ## You left at turn 4. What changed?
 
@@ -34,13 +34,13 @@ Use **增量简报** to share the decisions, follow-ups and questions since your
 <p align="center"><img src="docs/images/read-line.png" width="750" alt="Blue badge and border at turn 4, with a divider before turn 5" /></p>
 <p align="center"><img src="docs/images/dark.png" width="46%" alt="Unread outline in a narrow dark pane" /> <img src="docs/images/follow-up.png" width="42%" alt="A draft limited to the production question in turn 6 and the unanswered turn 7" /></p>
 
-The marker is stored locally and shared across windows. If part of the conversation is rewritten, truncated or forked, ThreadWarp tries to return to the last matching turn and displays a notice. Use 清除已读 to clear the marker.
+In the native pane the marker is stored locally and shared across windows. If part of the conversation is rewritten, truncated or forked, ThreadWarp tries to return to the last matching turn and displays a notice. Use 清除已读 to clear the marker.
 
 </details>
 
 ### When does AI help?
 
-A local excerpt often suffices for a short answer. If one turn mixes several requests and the answers are scattered across paragraphs, click **复盘这轮** to group them by question. Click the keywords to verify the result. When evidence is insufficient, the pane flags the match for review or keeps a local excerpt.
+The native Mac pane offers optional AI recaps. A local excerpt often suffices for a short answer. If one turn mixes several requests and the answers are scattered across paragraphs, click **复盘这轮** to group them by question. Click the keywords to verify the result. When evidence is insufficient, the pane flags the match for review or keeps a local excerpt.
 
 | Recap or search | What goes to the model |
 | --- | --- |
@@ -53,7 +53,9 @@ With **只看新增** selected, the header, right toolbar, model picker and quic
 
 ## Try the seven-turn example
 
-Use [Node.js](https://nodejs.org/) 22.4 or later. We recommend 24 LTS. Unpack the [source ZIP](https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-source-v0.8.0.zip) and run this from the directory containing `scripts`.
+On Windows with Node.js installed, extract the [Windows kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip) and double-click **Preview.cmd**.
+
+Use [Node.js](https://nodejs.org/) 22.4 or later. We recommend 24 LTS. Unpack the [source ZIP](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-source-v0.9.0.zip) and run this from the directory containing `scripts`.
 
 ```sh
 node scripts/preview.mjs
@@ -104,15 +106,18 @@ Press `P` to star a turn or enter `3, 6-7` under 自选轮次. The six export op
 
 ## Install and update
 
-Current version 0.8.0 · [Release and SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.8.0) · [Mac installation and recovery](安装说明.md) · [Agent installation](docs/INSTALL_AGENT.md)
+Current version 0.9.0 · [Release and SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.9.0) · [Mac installation and recovery](安装说明.md) · [Agent installation](docs/INSTALL_AGENT.md)
 
 **macOS** requires the Antigravity desktop app, the official `agy` CLI and Node.js 22.4 or newer. No administrator access or npm dependencies are required.
 
-1. Download the [Mac kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-mac-v0.8.0.zip). Check it against the matching `SHA256SUMS`, unzip it to a permanent directory and double-click **安装 ThreadWarp.command**. Keep the folder for recovery.
+1. Download the [Mac kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-mac-v0.9.0.zip). Check it against the matching `SHA256SUMS`, unzip it to a permanent directory and double-click **安装 ThreadWarp.command**. Keep the folder for recovery.
 2. Look for ThreadWarp under **Plugins → Installed**. If prompted, check the permissions before choosing **⋮ → Enable**. Open an existing conversation and use the toolbar or plugin menu.
 3. For an existing installation, click 更新. If an older version keeps reporting an incomplete update, use the latest Mac kit once. Save your drafts, let replies finish, quit with `⌘Q` and reopen.
 
-**Windows offline preview** uses the [standard plugin ZIP](https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-sidecar-v0.8.0.zip). Follow the [PowerShell instructions](docs/cookbook/windows-preview.md) for local reading, search, resume and export. Browser tests cover the standalone pane. Loading it inside Antigravity for Windows still needs separate verification.
+**Windows**　Download the [Windows kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip), check its SHA-256 and fully extract the folder. See the [Windows guide](docs/cookbook/windows-preview.md) for details.
+
+- **Read without installing a plugin.** Run `Preview.cmd` for the example or `Read.cmd` to select a local `transcript_full.jsonl`. Search, review decisions and export a handoff in your browser. Reopen the file to see later changes. Stars and progress in a snapshot belong to the current tab.
+- **Optional desktop integration.** With the official Windows `agy`, run `Status.cmd` to check, `Install.cmd` to register and `Restore.cmd` from the same folder to roll back. Windows remains a preview. Permission prompts and in-app display still need verification on the desktop client.
 
 <details>
 <summary><strong>Ask a local agent to install the Mac version</strong></summary>

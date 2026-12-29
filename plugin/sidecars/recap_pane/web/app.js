@@ -1,6 +1,7 @@
 // Served together with copyLightQuoteWithVerify in the native-compatible recap.js.
 
 const $ = (id) => document.getElementById(id);
+const isMacKeyboard = () => /^mac/i.test(navigator.userAgentData?.platform || navigator.platform);
 const esc = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const icon = (id) => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
@@ -155,9 +156,12 @@ const state = {
 const storageKey = (convId) => `recap:v1:${convId}:bookmark`;
 const pinStorageKey = (convId) => `recap:v1:${convId}:pins`;
 const LRU_INDEX_KEY = 'recap:v1:lru';
+// A selected file belongs only to this tab. A reload can restore its read
+// marks, but reopening the file starts a separate snapshot and scope.
+const readingStore = () => smart.snapshot ? sessionStorage : localStorage;
 
 function touchStorageLru(convId) {
-  if (!convId) return;
+  if (!convId || smart.snapshot) return;
   try {
     const raw = JSON.parse(localStorage.getItem(LRU_INDEX_KEY) || '[]');
     const list = Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && id !== convId) : [];
@@ -176,7 +180,7 @@ function touchStorageLru(convId) {
 // Cache validated turn numbers in memory. Older releases only stored numbers,
 // so they can be bound to the current content once, at first successful load.
 function readPins() {
-  const raw = JSON.parse(localStorage.getItem(pinStorageKey(state.boundConvId)) || '[]');
+  const raw = JSON.parse(readingStore().getItem(pinStorageKey(state.boundConvId)) || '[]');
   if (Array.isArray(raw)) return raw.map(turn => ({turn, legacy:true}));
   return raw?.version === 2 && Array.isArray(raw.items) ? raw.items : [];
 }
@@ -184,9 +188,9 @@ function readPins() {
 function savePins(items) {
   const key = pinStorageKey(state.boundConvId);
   if (items.length) {
-    localStorage.setItem(key, JSON.stringify({version:2, items}));
+    readingStore().setItem(key, JSON.stringify({version:2, items}));
     touchStorageLru(state.boundConvId);
-  } else localStorage.removeItem(key);
+  } else readingStore().removeItem(key);
 }
 
 function refreshPins(migrate = false) {
@@ -239,7 +243,7 @@ function togglePin(turnNum) {
 function getBookmarkRecord(convId = state.boundConvId) {
   if (!convId) return null;
   try {
-    const raw = localStorage.getItem(storageKey(convId));
+    const raw = readingStore().getItem(storageKey(convId));
     if (!raw) return null;
     if (/^\d+$/.test(raw)) {
       const n = Number(raw);
@@ -273,10 +277,10 @@ function writeBookmarkRecord(convId, record) {
   if (!convId) return;
   try {
     if (record && Number.isInteger(record.turn) && record.turn >= 1) {
-      localStorage.setItem(storageKey(convId), JSON.stringify(record));
+      readingStore().setItem(storageKey(convId), JSON.stringify(record));
       touchStorageLru(convId);
     } else {
-      localStorage.removeItem(storageKey(convId));
+      readingStore().removeItem(storageKey(convId));
     }
     return true;
   } catch {
@@ -355,6 +359,7 @@ function reconcileBookmarkWithRecap(convId, recap) {
 }
 
 window.addEventListener('storage', event => {
+  if (smart.snapshot) return;
   const id = state.boundConvId;
   if (!id || !state.recap || readBoundConversationId() !== id) return;
   if (event.key !== null && ![pinStorageKey(id),storageKey(id)].includes(event.key)) return;
@@ -408,7 +413,7 @@ function resetForSessionSwitch(nextConvId) {
     $('turn-rail').innerHTML = '';
   }
   if ($('export-status')) $('export-status').textContent = '';
-  if ($('compat-summary')) $('compat-summary').textContent = smart.offline ? '检查本机版本与日志读取状态。' : '点击下方按钮检查 Node、CLI 与增强模式状态。';
+  if ($('compat-summary')) $('compat-summary').textContent = smart.offline ? '检查本机版本与日志读取状态。' : '检查本机版本、日志和增强模式状态。';
 
   state.pins.clear();
   state.readUndo=null;
@@ -587,7 +592,7 @@ async function pollIndexChanges() {
     await loadIndexAndMaybeRecap({ autoGenerate: !lazyInitMode });
     return;
   }
-  if (!convId || !state.recap) return;
+  if (!convId || !state.recap || smart.snapshot) return;
   state.pollInFlight = true;
   const expectedGen = state.requestGen;
   try {
@@ -1275,7 +1280,7 @@ async function performVerifiedCopy(mode = 'ref') {
     $('manual-copy').hidden = true;
     const tag = mode === 'raw' ? '原句' : '引用';
     $('copy-notice').textContent = result.verifiedByReadback
-      ? `已复制${tag}并回读系统剪贴板核对一致，可直接 ⌘V 粘贴。`
+      ? `已复制${tag}，回读核对一致。按 ${isMacKeyboard()?'⌘V':'Ctrl+V'} 粘贴。`
       : `已写入${tag}，系统未回读核对。`;
   } else {
     const box = $('manual-copy');
@@ -1283,7 +1288,7 @@ async function performVerifiedCopy(mode = 'ref') {
     box.value = payload;
     box.focus();
     box.select();
-    $('copy-notice').textContent = '自动写入剪贴板失败，已选中下方文本，请按 ⌘C / Ctrl+C 手动复制。';
+    $('copy-notice').textContent = '已选中下方文本，请按 '+(isMacKeyboard()?'⌘C':'Ctrl+C')+' 手动复制。';
   }
 }
 
@@ -1417,12 +1422,32 @@ document.addEventListener('click', (e) => {
 // =========================================================================
 // Structured Markdown Export & Read-Only Environment Compatibility Check
 // =========================================================================
+function logCheck(res) {
+  switch (res.logStatus) {
+    case 'full': return ['transcript_full.jsonl', true, ''];
+    case 'compact': return [res.snapshot ? '未确认完整性' : 'transcript.jsonl', false,
+      '可能缺少早期记录。需要完整历史时，请核对同一会话的 transcript_full.jsonl。'];
+    case 'pending': return ['等待写入', false, '等待第一轮写入本机日志后，点击刷新。'];
+    case 'missing': return ['未找到会话', false, '请确认当前会话已同步到本机，再从该会话打开侧栏。'];
+    case 'unbound': return ['未绑定', false, '请从具体会话打开侧栏。不会自动读取其他对话。'];
+    case 'unavailable': return ['无法读取', false, '请确认本机会话目录存在，且当前账号有读取权限。'];
+    case 'too_large': return ['超过 96 MiB', false, res.windows ?
+      '用 Read.cmd 选择较小的 transcript.jsonl，只查看可读部分。' : '请改用较小的会话。'];
+    default: return ['未知', false, '请重新打开 ThreadWarp 后再检查。'];
+  }
+}
+
+let compatCheckId = 0;
 async function runCompatCheck() {
   const box = $('compat-summary');
   if (!box) return;
-  box.textContent = '正在检查运行环境与 Antigravity 兼容性…';
+  const id = ++compatCheckId, identity = smart.identity, conversationId = state.boundConvId;
+  const current = () => id === compatCheckId && identity === smart.identity &&
+    conversationId === state.boundConvId && conversationId === readBoundConversationId();
+  box.textContent = '正在检查本机环境…';
   try {
-    const res = await postTo('compat', { conversationId: state.boundConvId });
+    const res = await postTo('compat', { conversationId });
+    if (!current()) return;
     if (!res?.ok) throw Error('自检失败');
     const bridgeMap = {
       ok: '已连接增强模式',
@@ -1433,22 +1458,31 @@ async function runCompatCheck() {
       standalone: '独立预览模式',
       unsupported_platform: '当前系统仅支持标准模式',
     };
+    const [log, logOk, advice] = logCheck(res);
+    const local = smart.offline || res.offlineReader;
+    const platform = res.windows ? 'Windows' : ({darwin:'macOS', linux:'Linux'})[res.platform] || res.platform;
+    const mode = res.snapshot ? '只读快照' : res.native ? '原生侧栏' : '独立浏览器';
     const rows = [
       ['插件版本', `v${res.version}${res.versionAligned ? '（与磁盘一致）' : `（磁盘 v${res.installedVersion}，需重启）`}`, res.versionAligned],
       ['Node.js', `v${res.node}`, res.nodeOk],
-      ...(smart.offline ? [['运行模式', '仅本机 · '+res.platform, true]] : [
+      ...(local ? [['运行模式', platform+' · '+mode, true]] : [
         ['Antigravity', res.antigravityVersion || '未检测', true],
         ['官方 CLI (agy)', res.cliAvailable ? '可用' : '未找到（仅本地模式）', res.cliAvailable],
       ]),
-      ['会话目录', res.storageReady ? '只读就绪' : '未检测到 brain/', res.storageReady],
-      ...(!smart.offline ? [['主对话桥接', bridgeMap[res.bridge?.reason] || (res.bridge?.connected ? '已连接' : '标准模式'), res.bridge?.reason !== 'retired']] : []),
+      res.snapshot ? ['读取范围', '所选文件 · 仅内存', res.storageReady] :
+        ['会话目录', res.storageReady ? '只读就绪' : '未检测到 brain/', res.storageReady],
+      ['当前日志', log, logOk],
+      local ? ['本地阅读', '不调用模型', true] :
+        ['主对话桥接', bridgeMap[res.bridge?.reason] || (res.bridge?.connected ? '已连接' : '标准模式'), res.bridge?.reason !== 'retired'],
     ];
     box.innerHTML = rows.map(([k, v, ok]) =>
       `<div class="compat-row"><span>${esc(k)}</span><b class="${ok ? 'compat-ok' : 'compat-warn'}">${esc(v)}</b></div>`
-    ).join('');
+    ).join('') + (advice ? '<p class="compat-advice">'+esc(advice)+'</p>' : '');
   } catch {
-    box.textContent = '无法读取环境信息，请刷新复盘后重试。';
+    if (!current()) return;
+    box.textContent = smart.snapshot ? '无法连接本地阅读器。请重新打开 Read.cmd 选择文件。' : '无法读取环境信息，请刷新复盘后重试。';
   }
+  if (document.activeElement === $('compat-check')) $('compat-fold').scrollIntoView({block:'nearest'});
 }
 
 bindExport();
@@ -1478,7 +1512,7 @@ window.addEventListener('popstate', onResumeCheck);
 window.addEventListener('message', (ev) => {
   if (ev.data?.type === 'recap-set-conversation') onResumeCheck();
 });
-setInterval(pollIndexChanges, 4000);
+if (!smart.snapshot) setInterval(pollIndexChanges, 4000);
 
 // Initial boot
 if(typeof runtimeVersion==='string' && $('runtime-version')){

@@ -56,7 +56,10 @@ jobs:
       - name: 构建标准插件
         run: node scripts/build.mjs
 
-      - name: 将同一份标准插件交给 Windows 验证
+      - name: 从标准包构建 Windows 套件
+        run: python3 -IB scripts/package-windows.py
+
+      - name: 将标准插件和 Windows 套件交给 Windows 验证
         if: matrix.node == '24'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -64,6 +67,7 @@ jobs:
           path: |
             dist/conversation-recap-sidecar-v*.zip
             dist/manifest.sha256.json
+            dist/conversation-recap-windows-v*.zip
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -72,10 +76,10 @@ jobs:
         run: python3 -IB scripts/package-source.py
 
   windows:
-    name: Windows · Node 24 · 标准插件离线预览
+    name: Windows · Node 24 · 阅读、安装与恢复
     needs: verify
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: 检出同一提交
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,7 +92,7 @@ jobs:
           node-version: '24'
           package-manager-cache: false
 
-      - name: 取回 Ubuntu 构建的标准 ZIP 与校验清单
+      - name: 取回 Ubuntu 构建的标准 ZIP、Windows 套件与校验清单
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: threadwarp-standard
@@ -113,3 +117,55 @@ jobs:
 
       - name: 解压标准插件并离线验证公开样例、精确搜索、原文高亮、收藏和 Markdown 下载
         run: node scripts/check-windows.mjs --require-windows
+
+      - name: 展开 Windows 套件并验证五个入口、单文件续读与下载
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -Raw -LiteralPath 'plugin/plugin.json' | ConvertFrom-Json).version
+          if ($version -notmatch '^[0-9]+[.][0-9]+[.][0-9]+$') { throw 'Unexpected version' }
+          $archive = Join-Path 'dist' "conversation-recap-windows-v$version.zip"
+          $destination = Join-Path $env:RUNNER_TEMP 'Windows 阅读'
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          $kit = Join-Path $destination "ThreadWarp-Windows-$version"
+          "THREADWARP_KIT=$kit" >> $env:GITHUB_ENV
+          $env:THREADWARP_PROOF_DIR = Join-Path $env:RUNNER_TEMP 'threadwarp-preview'
+          Get-FileHash -LiteralPath $archive -Algorithm SHA256 | Format-List Hash
+          node scripts/windows/check-launchers.mjs "$kit" --require-windows
+
+      - name: 保留公开七轮样例的 Windows 实拍
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: threadwarp-windows-preview
+          path: ${{ runner.temp }}/threadwarp-preview/snapshot-*.png
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+      - name: 准备固定版本的 Google CLI 和已发布的 Windows 升级基线
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'agy.exe'
+          $uri = 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.5-6320729260687360/windows-x64/cli_windows_x64.exe'
+          Invoke-WebRequest -Uri $uri -OutFile $exe -MaximumRetryCount 2 -RetryIntervalSec 3
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA512).Hash -ne '4d119ea447aa8a49693c73126df61e3b33bd99b55c0535f745818f50e9e956ea3e2d9e2f730e9194c25a78892401715ba82d3c52bf13b13f9a0a341fc67e7eb3') {
+            throw 'CLI 1.6.5 校验失败'
+          }
+          $previous = Join-Path $env:RUNNER_TEMP 'conversation-recap-sidecar-v0.8.0.zip'
+          $release = 'https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-sidecar-v0.8.0.zip'
+          Invoke-WebRequest -Uri $release -OutFile $previous -MaximumRetryCount 2 -RetryIntervalSec 3
+          if ((Get-FileHash -LiteralPath $previous -Algorithm SHA256).Hash -ne '42a912eca953f89aa89cae3147efc62a6a38194587669fb78494ad82f37b0ea7') {
+            throw '0.8.0 标准包校验失败'
+          }
+
+      - name: 用 Windows 官方 CLI 在空用户中验证注册、升级和回退
+        shell: pwsh
+        run: |
+          node scripts/windows/check-native.mjs "$env:THREADWARP_KIT" "$env:RUNNER_TEMP/agy.exe" "$env:RUNNER_TEMP/conversation-recap-sidecar-v0.8.0.zip"
+
+      - name: 在 Windows 原生文件选择器中打开公开样例并验证取消
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/windows/check-dialog.ps1 -Kit "$env:THREADWARP_KIT"

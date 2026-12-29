@@ -28,6 +28,7 @@ export const release_0_6_1='f5a5a283db08773b8e1df8a0936d3d3a887f48852aa82e874d41
 export const release_0_6_2='dde556a1c5585c10b93ab60b580d71daa94bdd3699b8c180d2346824ca5278e6';
 export const release_0_7_0='2fbab7748ec3518c1658170908dec04ac936e7d51d22d754c9c8080652525b65';
 export const release_0_7_1='a6788e3019552fbf31258e6c7bbb58a66842b4165141e7ad8b762c1e0a154019';
+export const release_0_8_0='a7bd6748759e4174f286a958df84dcaa97dc019a56b06365faa90255a2aa0c26';
 export const previousRelease='83c829127f00367dde5c9b40be94bbdf8fe00766fe764c2a33ec45313ae9dd82';
 export const intermediate='91874de68d7fff88c6de6f5672e6807421e94d38e82a6649a1e51940c794177a';
 export const development024='84cc99fe1a1cdf0d75c0774c98d4527ac86df627ccea7f94da7f52ee07f2f975';
@@ -108,7 +109,7 @@ export function manage(action='status',target='',expected=null) {
   const receipt=join(backupRoot,'installation.json');
   const cli=cliFor(home), pkg=release(cli);
   const legacy=new Set([development021,development022,development023,development024]);
-  const independent=new Set([candidate030,release031,release032,release033,release_0_3_4,release_0_3_5,release_0_3_6,release_0_3_7,release_0_3_8,release_0_3_9,release_0_3_10,release_0_4_0,release_0_5_0,release_0_6_0,release_0_6_1,release_0_6_2,release_0_7_0,release_0_7_1]);
+  const independent=new Set([candidate030,release031,release032,release033,release_0_3_4,release_0_3_5,release_0_3_6,release_0_3_7,release_0_3_8,release_0_3_9,release_0_3_10,release_0_4_0,release_0_5_0,release_0_6_0,release_0_6_1,release_0_6_2,release_0_7_0,release_0_7_1,release_0_8_0]);
   const known=new Set([pkg.digest,...independent,previousRelease,intermediate,...legacy]);
   const snapshot=digest=>join(versions,digest);
   const installedIdentity=()=>identity(installed)+'/'+identity(join(installed,'plugin.json'));

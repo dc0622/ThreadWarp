@@ -1,4 +1,4 @@
-# ThreadWarp 0.8.0
+# ThreadWarp 0.9.0
 
 在 Antigravity 里打开一段对话，从工具栏或插件菜单进入 **ThreadWarp**。如果刚安装后没有入口，在 **Plugins → Installed** 找到插件，按需从 **⋮ → Enable** 核对权限并启用。
 
@@ -13,7 +13,13 @@
 
 点摘要关键词可查看原文或复制原句。按 `⌘F` 或 `Ctrl+F` 选「精确」，可限定发言方、区分大小写。按 `F3` 或 `Shift+F3` 在各处匹配间移动。原文有变时请刷新复盘。按 `P` 收藏，`J` / `K` 切轮，`?` 查快捷键。「导出」中也可运行环境自检。
 
-本地摘要、精确搜索、收藏、续读和 Markdown 导出不需要模型。已读位置、星标和部分偏好保存在本机。**Windows 离线预览**只提供本地功能，桌面宿主加载情况请以实际客户端为准。
+本地摘要、精确搜索、收藏、续读和 Markdown 导出不需要模型。已读位置、星标和部分偏好保存在本机。
+
+## Windows 预览版
+
+[Windows 套件](https://github.com/dc0622/ThreadWarp/blob/main/docs/cookbook/windows-preview.md)解压后就能在浏览器里用。需要 Node.js 22.4 或以上版本。双击 `Preview.cmd` 试读七轮公开样例，或用 `Read.cmd` 选择一个本机 Antigravity 日志。文件以只读快照打开，有新内容时请重新选取。已读和收藏仅供本次使用。先下载要保留的 Markdown，再按 `Ctrl+C` 关闭本机服务，最长运行 30 分钟。
+
+想在桌面端试用时，先用 `Status.cmd` 查状态，再用 `Install.cmd` 注册插件。保留含 `.local-backups` 的完整目录，回退时从这里运行 `Restore.cmd`。注册成功后仍需在实际客户端核对侧栏加载。Windows 只提供本地阅读功能。
 
 ## Mac 上的可选功能
 

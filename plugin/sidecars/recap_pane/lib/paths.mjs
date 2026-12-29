@@ -7,9 +7,9 @@
  *  - Enforces realpath containment under <appData>/brain/<conversationId>/.
  *  - Strictly read-only on conversation directories; zero writes to host or session logs.
  */
-import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve as resolvePath, sep } from 'node:path';
+import { basename, dirname, join, resolve as resolvePath, sep } from 'node:path';
 
 const UUID_OR_HEX_ID_RE = /^[0-9a-f-]{8,64}$/i;
 const V1_REALM_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -45,32 +45,42 @@ export function isValidConversationId(id) {
   return UUID_OR_HEX_ID_RE.test(trimmed) || isQualifiedConversationId(trimmed);
 }
 
-/**
- * Resolves Antigravity's local appData root using official sidecar env vars first.
- */
+function localPath(p) {
+  return typeof p === 'string' && p.trim() && !p.includes('\0') &&
+    (process.platform !== 'win32' || /^[a-z]:[\\/]/i.test(p));
+}
+
+// The host's private data folder is <root>/sidecar_data/<id>/data. A
+// plugin sidecar ID contains two segments. Never scan sibling directories.
+export function sidecarDataRoot(env = process.env) {
+  const data = env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+  if (!localPath(data)) return null;
+  const dir = resolvePath(data);
+  if (basename(dir) !== 'data') return null;
+  const parent = dirname(dirname(dir));
+  for (const candidate of [parent, dirname(parent)]) {
+    if (basename(candidate) === 'sidecar_data') return dirname(candidate);
+  }
+  return null;
+}
+
 export function resolveAppDataDir(env = process.env) {
   const isOfficialHost = Boolean(env.ANTIGRAVITY_LS_ADDRESS && env.ANTIGRAVITY_SIDECAR_WEB_PORT);
-  const official = [
+  const candidates = [
+    !isOfficialHost && env.RECAP_APP_DATA_DIR,
     env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR,
     env.ANTIGRAVITY_EXECUTABLE_DATA_DIR,
     env.ANTIGRAVITY_APP_DATA_DIR,
-  ];
-  const candidates = (isOfficialHost
-    ? [...official, join(homedir(), '.gemini', 'antigravity')]
-    : [env.RECAP_APP_DATA_DIR, ...official, join(homedir(), '.gemini', 'antigravity')]
-  ).filter((p) => typeof p === 'string' && p.trim().length > 0);
-
-  for (const dir of candidates) {
-    const abs = resolvePath(dir);
-    if (existsSync(join(abs, 'brain'))) return abs;
-  }
-  return resolvePath(candidates[0] || join(homedir(), '.gemini', 'antigravity'));
+    sidecarDataRoot(env),
+    join(homedir(), '.gemini', 'antigravity'),
+  ].filter(localPath).map(p => resolvePath(p));
+  return candidates.find(dir => getBrainRootRealpath(dir)) || candidates[0] || join(homedir(), '.gemini', 'antigravity');
 }
 
 export function getBrainRootRealpath(appDataDir) {
   const brainDir = resolvePath(appDataDir, 'brain');
-  if (!existsSync(brainDir)) return null;
   try {
+    if (!statSync(brainDir).isDirectory()) return null;
     const real = realpathSync(brainDir);
     return real.endsWith(sep) ? real : real + sep;
   } catch {

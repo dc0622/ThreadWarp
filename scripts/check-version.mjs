@@ -169,6 +169,9 @@ function run(temp) {
     assert(read(readme).startsWith(title+to+'\n'+links(to)) && read(readme).endsWith(history));
     assert(read(readmeEn).includes('Current version '+to) && read(readmeEn).includes('conversation-recap-mac-v'+to+'.zip'));
     assert(read(agentGuide).includes('conversation-recap-mac-v'+to+'.zip') && read(agentGuide).includes('ThreadWarp '+to));
+    for(const name of [readme,readmeEn,agentGuide]) {
+      assert(read(name).includes('/releases/download/v'+to+'/conversation-recap-windows-v'+to+'.zip'),name);
+    }
     const id='release_'+from.replaceAll('.','_');
     const declaration="export const "+id+"='"+expected+"';";
     const updated=read(manager);

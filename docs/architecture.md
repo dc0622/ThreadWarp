@@ -7,6 +7,7 @@ flowchart TB
   Logs["会话日志"] -->|只读| Service["侧栏服务"]
   View["复盘侧栏"] <-->|sidecar_sdk| Service
   Service -->|主动提交| AI["agy 模型推理"]
+  File["手选 JSONL"] -->|内存快照| Service
   Preview["独立预览"] <-->|本机 HTTP| Service
   Service <-->|Mac Unix 套接字| Bridge["增强桥接"]
   Bridge <-->|本机 CDP| Chat["主聊天窗口"]
@@ -29,7 +30,7 @@ flowchart TB
 ## 运行环境
 
 - **Mac 原生侧栏**　宿主提供 `sidecar_sdk`。具备界面令牌且不在 SSH 会话中时，注册增强模式和更新接口。本地阅读不依赖增强模式。
-- **[Windows 预览](cookbook/windows-preview.md)**　与 Mac 共用标准插件 ZIP。服务和界面使用离线阅读模式，不启用模型推理、桌面增强或内置更新。[打包检查](../scripts/check-windows.mjs)在 Windows 作业中启动解压后的本地服务与独立浏览器。宿主内的侧栏注册与显示须另行验证。
+- **[Windows 预览](cookbook/windows-preview.md)**　与 Mac 共用标准插件文件。[独立套件](../scripts/package-windows.py)支持直接打开样例，或用[阅读器](../scripts/windows/reader.mjs)在内存中查看一份手选日志。服务和界面使用离线阅读模式，不启用模型推理、桌面增强或内置更新。[打包检查](../scripts/check-windows.mjs)在 Windows 作业中启动解压后的本地服务与独立浏览器。[安装器](../scripts/windows/manage-windows.mjs)通过官方 Windows CLI 注册和恢复。桌面应用内的授权与显示须另行验证。
 - **[公开样例](../scripts/preview.mjs)**　在临时目录写入七轮示例，只监听本机回环地址。页面与服务绑定到示例会话，关闭时清理临时目录。
 
 ## 从哪里开始修改

@@ -55,7 +55,7 @@ def unpack(package, folder, expected, commands, destination):
 
 def check_release(base, packages, counts, version):
     # Exercise the verifier delivered in the source ZIP. Give it only the
-    # three downloadable ZIPs, a fresh home and no tools on PATH.
+    # four downloadable ZIPs, a fresh home and no tools on PATH.
     source = packages['source']
     checkout = base/'source'/source.stem
     dist = checkout/'dist'
@@ -112,11 +112,16 @@ def check_release(base, packages, counts, version):
     # Rewrite a single member, keeping valid ZIP headers and CRCs so rejection
     # must come from comparing the package with the trusted source inventory.
     mac = 'ThreadWarp '+version+'/'
+    windows = 'ThreadWarp-Windows-'+version+'/'
     for key, member, change, reason in (
         ('standard', 'README.md', 'content', '文件与源码不一致'),
         ('mac', mac+packages['standard'].name, 'embedded-zip', '文件与源码不一致'),
         ('mac', mac+'manifest.sha256.json', 'embedded-manifest', '文件与源码不一致'),
         ('mac', mac+'安装 ThreadWarp.command', 'mode', '文件类型或权限不符'),
+        ('windows', windows+'Read.cmd', 'launcher', '文件与源码不一致'),
+        ('windows', windows+'windows-upgrades.json', 'upgrade-map', '文件与源码不一致'),
+        ('windows', windows+'plugin/README.md', 'plugin', '文件与源码不一致'),
+        ('windows', windows+'scripts/windows/reader.mjs', 'reader', '文件与源码不一致'),
         ('source', source.stem+'/README.md', 'path', 'ZIP 文件列表或顺序不符'),
         ('source', source.stem+'/scripts/check-distribution.py', 'content', '文件与源码不一致'),
     ):
@@ -184,6 +189,7 @@ def check(base):
            'TZ': 'UTC', 'TMPDIR': str(base)+'/', 'RECAP_DISABLE_OS_CLIPBOARD': '1'}
     jobs = {'standard': [str(tools/'node'), 'scripts/build.mjs'],
             'mac': [sys.executable, '-IB', '-c', MAC],
+            'windows': [sys.executable, '-IB', 'scripts/package-windows.py'],
             'source': [sys.executable, '-IB', 'scripts/package-source.py']}
 
     def run(key, failure=None, **overrides):
@@ -204,6 +210,7 @@ def check(base):
     version = manifest['version']
     standard = dist/f'conversation-recap-sidecar-v{version}.zip'
     mac = dist/f'conversation-recap-mac-v{version}.zip'
+    windows = dist/f'conversation-recap-windows-v{version}.zip'
     source = dist/f'conversation-recap-source-v{version}.zip'
     assert digest(standard) == manifest['zipSha256']
     packed = {name.removeprefix('plugin/'): data for name, data in inputs.items() if name.startswith('plugin/')}
@@ -212,9 +219,22 @@ def check(base):
     kit = {name: data for name, data in inputs.items() if name in commands or name.startswith('plugin/')
            or name in ('安装说明.md', 'scripts/manage.mjs', 'scripts/desktop-link.mjs', 'scripts/release.mjs')}
     kit.update({f.name: f.read_bytes() for f in (standard, metadata)})
+    win_recipe = runpy.run_path(str(root/'scripts/package-windows.py'))
+    win_kit = win_recipe['windows_files'](inputs, metadata.read_bytes())
+    cmd_files = {'Install.cmd', 'Status.cmd', 'Restore.cmd', 'Preview.cmd', 'Read.cmd'}
+    assert win_kit.keys() == {'plugin/'+name for name in packed} | cmd_files | {
+        'README.txt', 'windows-upgrades.json', 'manifest.sha256.json', 'scripts/preview.mjs',
+        'scripts/windows/launch.mjs', 'scripts/windows/reader.mjs', 'scripts/windows/manage-windows.mjs'}
+    for filename in cmd_files:
+        script = win_kit[filename].decode('ascii')
+        assert '\r\n' in script and '\n' not in script.replace('\r\n', '')
+        assert 'TW_ACTION' not in script and ('" '+filename[:-4].lower()+' %TW_CHECK%') in script
+    upgrades = json.loads(win_kit['windows-upgrades.json'])
+    assert '0.8.0' in upgrades and upgrades['0.8.0'].encode() in inputs['scripts/manage.mjs']
     counts = {
         'standard': unpack(standard, '', packed, set(), base/'standard'),
         'mac': unpack(mac, 'ThreadWarp '+version, kit, commands, base/'mac'),
+        'windows': unpack(windows, 'ThreadWarp-Windows-'+version, win_kit, set(), base/'windows'),
         'source': unpack(source, source.stem, inputs, commands, base/'source'),
     }
     if sys.platform == 'darwin':
@@ -225,7 +245,7 @@ def check(base):
                 for p in extracted.rglob('*') if p.is_file()} == kit
         assert all(os.access(extracted/name, os.X_OK) for name in commands)
 
-    hashes = {file.name: digest(file) for file in (standard, mac, source, metadata)}
+    hashes = {file.name: digest(file) for file in (standard, mac, windows, source, metadata)}
     for key in jobs:
         run(key, TZ='Asia/Shanghai')
     assert hashes == {name: digest(dist/name) for name in hashes}
@@ -234,6 +254,7 @@ def check(base):
     for name, reasons in [
         ('plugin/local-notes.txt', {key: 'Plugin file list changed' for key in jobs}),
         ('plugin/README.md', {'standard': 'Hygiene gate failed (email)', 'mac': 'Plugin contents do not match',
+                              'windows': 'Unexpected private, binary or empty content',
                               'source': 'Unexpected private, binary or empty content'}),
     ]:
         path = root/name
@@ -267,6 +288,17 @@ def check(base):
             rejected.append('source/' + key.decode() + '/' + label)
         manager.write_bytes(original)
 
+    # A stale standard manifest must never produce a plausible Windows kit.
+    saved_manifest = base/'correct-manifest'
+    metadata.rename(saved_manifest)
+    metadata.write_bytes(saved_manifest.read_bytes() + b' ')
+    stale = snapshot(dist)
+    run('windows', 'Standard ZIP manifest mismatch')
+    assert stale == snapshot(dist)
+    rejected.append('windows/stale-manifest')
+    metadata.unlink()
+    saved_manifest.rename(metadata)
+    assert good == snapshot(dist)
     run('standard', 'ENOENT', PATH=str(home))
     assert good == snapshot(dist), 'Missing zip command destroyed prior artifacts'
     # Force failure at the final rename boundary, after the other two moves.
@@ -277,7 +309,7 @@ def check(base):
     metadata.rmdir()
     saved.rename(metadata)
     assert good == snapshot(dist), 'Failed manifest publication left a partial release'
-    release = check_release(base, {'standard': standard, 'mac': mac, 'source': source}, counts, version)
+    release = check_release(base, {'standard': standard, 'mac': mac, 'windows': windows, 'source': source}, counts, version)
     assert good == snapshot(dist), 'Verification tests changed the original release'
     assert not (root/'verification').exists()
     print(json.dumps({'members': counts, 'reproducible': True, 'rejected': rejected, 'priorReleaseIntact': True,

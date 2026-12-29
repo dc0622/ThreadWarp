@@ -118,17 +118,17 @@ def verify_versions(inputs, docs, intro):
     labels = re.findall(r'当前版本[\s：:*]*v?(\d+\.\d+\.\d+)(?![a-zA-Z0-9.+-])', intro)
     check(set(labels) == {version}, 'README.md 当前版本应为 ' + version)
     readme = HISTORY.split(docs['README.md'], 1)[0]
-    listed = re.findall(r'conversation-recap-(?:mac|source|sidecar)-v([\d.]+)\.zip', readme)
+    listed = re.findall(r'conversation-recap-(?:mac|source|sidecar|windows)-v([\d.]+)\.zip', readme)
     check(all(v == version for v in listed), 'README.md 下载包版本不符')
     en_intro = HISTORY.split(visible(docs['README_EN.md']), 1)[0]
     en_heading = re.search(r'(?ims)^[ \t]*(?:#\s+([^\n]+)|<h1\b[^>]*>(.*?)</h1>)', en_intro)
     check(en_heading and display and display in (en_heading[1] or en_heading[2]), 'README_EN.md 标题与插件名称不一致')
     en_labels = re.findall(r'Current version[\s:*]*v?(\d+\.\d+\.\d+)(?![a-zA-Z0-9.+-])', en_intro, re.I)
     check(set(en_labels) == {version}, 'README_EN.md Current version 应为 ' + version)
-    en_listed = re.findall(r'conversation-recap-(?:mac|source|sidecar)-v([\d.]+)\.zip',
+    en_listed = re.findall(r'conversation-recap-(?:mac|source|sidecar|windows)-v([\d.]+)\.zip',
                            HISTORY.split(docs['README_EN.md'], 1)[0])
     check(all(v == version for v in en_listed), 'README_EN.md 下载包版本不符')
-    agent_listed = re.findall(r'conversation-recap-(?:mac|source|sidecar)-v([\d.]+)\.zip', docs['docs/INSTALL_AGENT.md'])
+    agent_listed = re.findall(r'conversation-recap-(?:mac|source|sidecar|windows)-v([\d.]+)\.zip', docs['docs/INSTALL_AGENT.md'])
     check(set(agent_listed) == {version}, 'docs/INSTALL_AGENT.md 下载包版本不符')
     for name, suffix in [('plugin/README.md', ''), ('安装说明.md', ' · Mac 安装说明')]:
         check(docs[name].splitlines()[0].strip() == '# ' + display + ' ' + version + suffix,
@@ -151,7 +151,7 @@ def verify_versions(inputs, docs, intro):
 
 def verify_releases(intro, version, doc_name='README.md'):
     releases = set()
-    archives = {f'conversation-recap-{kind}-v{version}.zip' for kind in ('mac', 'source', 'sidecar')}
+    archives = {f'conversation-recap-{kind}-v{version}.zip' for kind in ('mac', 'source', 'sidecar', 'windows')}
     for image, target in links(intro):
         url = urlsplit(target)
         if image or not re.search(r'/releases/(?:tag|download)/', url.path):

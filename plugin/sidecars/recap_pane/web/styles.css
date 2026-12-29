@@ -60,7 +60,11 @@ h2{font-size:17px;line-height:1.4;letter-spacing:-.025em}
 #batch-estimate{color:var(--soft);font-size:10.5px;line-height:1.35;font-variant-numeric:tabular-nums}
 .primary-btn.run svg{width:14px}
 .primary-btn.is-busy{background:var(--rail);color:var(--ink)}
-#reader-label{color:var(--teal);background:var(--mint);padding:5px 10px}
+#reader-label{color:var(--teal);background:var(--mint);padding:5px 9px;white-space:nowrap;flex:none}
+#reader-label svg{width:14px;height:14px}
+#reader-label:hover{box-shadow:inset 0 0 0 1px var(--teal)}
+#snapshot-note{color:var(--sub);font-size:12px;line-height:1.6;margin:0 0 12px;padding-left:10px;border-left:2px solid var(--edge)}
+#snapshot-note b{color:var(--ink);font-weight:600}
 [data-reader=offline] :is(.run-controls,[data-panel=model],#rail-ai,#search-switch,#smart-options,[data-open-smart],[data-assist],[data-direct],#quick-row){display:none!important}
 [data-reader=offline] .rail-set:has(#rail-ai){display:none}
 [data-reader=offline] #literal-options{margin-top:10px}
@@ -168,10 +172,15 @@ h2{font-size:17px;line-height:1.4;letter-spacing:-.025em}
 .kbd-grid{display:grid;grid-template-columns:auto 1fr;gap:5px 10px;align-items:center;padding:8px 0 4px;font-size:11.5px;color:var(--sub)}
 .kbd-grid kbd{display:inline-block;padding:1px 5px;border-radius:5px;background:var(--rail);border:1px solid var(--rule);font:11px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink)}
 .compat-box{margin-top:6px;padding:8px 9px;border-radius:9px;background:var(--rail);font-size:11.5px;line-height:1.55;color:var(--sub);overflow-wrap:anywhere}
-.compat-row{display:flex;justify-content:space-between;gap:8px}
-.compat-row b{font-weight:580;color:var(--ink)}
-.compat-ok{color:light-dark(#157446,#91e8b6)}
-.compat-warn{color:var(--amber)}
+.compat-row{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
+.compat-row span{flex:none}
+.compat-row b{font-weight:580;text-align:right;min-width:0}
+.compat-row .compat-ok{color:var(--ink)}
+.compat-row .compat-warn{color:var(--amber)}
+.compat-box .compat-advice{margin-top:6px;padding-top:7px;border-top:1px solid var(--rule)}
+.tray[data-open=compat] [data-tools=export]>:not(#compat-fold),.tray[data-open=compat] #compat-fold>summary{display:none}
+.tray[data-open=compat] #compat-fold{margin:0;padding:0;border:0}
+.tray[data-open=compat] #compat-summary{margin:0}
 .tray .fold{margin-top:10px;border-top:1px solid var(--rule);padding-top:8px}
 .turn.kbd-focus{box-shadow:0 0 0 2px color-mix(in srgb,var(--teal) 55%,transparent),var(--shadow)}
 .turn .pair{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:start;margin:0;padding:16px 0;gap:clamp(14px,3.6vw,36px)}
@@ -246,7 +255,7 @@ select{width:100%;background:var(--rail);border:1px solid var(--rule);font-size:
 #export-rendered h3~p:first-of-type{font-size:11px;color:var(--soft)}
 @media(max-width:450px){
   [data-reader=offline] .masthead{gap:6px;margin-bottom:10px}
-  [data-reader=offline] .heading{flex:auto;justify-content:space-between}
+  [data-reader=offline] .heading{flex:auto;justify-content:space-between;gap:5px;flex-wrap:wrap}
   [data-reader=offline] .engine-line{flex:1 1 100%}
 }
 #literal-options{display:flex;align-items:stretch;gap:6px}
@@ -268,7 +277,12 @@ select{width:100%;background:var(--rail);border:1px solid var(--rule);font-size:
 #export-range-row:has([aria-invalid=true]){box-shadow:inset 0 0 0 1px var(--amber)}
 [data-tools=turns] .search-box{font-size:13px;margin-bottom:6px}
 .turn-pill .rail-star{color:var(--amber);margin-left:auto}
-@media(max-width:300px){#export-scope button{font-size:11px}}
+@media(max-width:300px){
+  #export-scope button{font-size:11px}
+  .compat-row{display:block}
+  .compat-row b{display:block;text-align:left}
+  .headline h2 button.keyword{max-width:calc(100% - 1.2em);text-align:left;vertical-align:bottom}
+}
 .option{display:flex;align-items:flex-start;gap:8px;margin-bottom:12px;font-size:13px;font-weight:560;cursor:pointer}
 .option small{display:block;font-weight:400;font-size:11px;color:var(--soft);margin-top:4px}
 .option input{margin:4px 0 0;accent-color:var(--teal)}
@@ -733,6 +747,9 @@ dialog::backdrop { background: rgb(14 27 25 / 0.38); }
   h1{font-size:17px}
   .heading{gap:5px}
   .primary-btn.run{padding-inline:8px}
+}
+@media (max-width:300px) {
+  .headline h2{font-size:14px}
 }
 @media (min-width:680px) {
   .app{padding-top:27px}

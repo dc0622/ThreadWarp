@@ -3,8 +3,8 @@
 <p align="center"><strong>在 Antigravity 长对话里续读、查原话、整理待办。</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-mac-v0.8.0.zip"><strong>Mac 下载</strong></a> ·
-  <a href="docs/cookbook/windows-preview.md">Windows 预览</a> ·
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-mac-v0.9.0.zip"><strong>Mac 下载</strong></a> ·
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip"><strong>Windows 下载</strong>（预览）</a> ·
   <a href="#试用七轮样例">试用样例</a> ·
   <a href="README_EN.md">English</a>
 </p>
@@ -13,7 +13,7 @@
 
 **“加完索引，线上到底快了多少？”** 在这段[七轮排障样例](scripts/preview.mjs)里，第 6 轮写着 P99 从 **1840 毫秒降至 190 毫秒**。点蓝色数字查看原句，下一句是 **“生产环境尚未验证。”** 这组样例数字只说明当时的测试结果。
 
-ThreadWarp 只读当前会话。逐轮摘要、原文查找、决定清单、续读和导出都在本机完成。**无需调用模型就能用。**
+ThreadWarp 只读当前会话或手动选择的日志。逐轮摘要、原文查找、决定清单、续读和导出都在本机完成。**无需调用模型就能用。**
 
 ## 第 4 轮之后，发生了什么？
 
@@ -34,13 +34,13 @@ ThreadWarp 只读当前会话。逐轮摘要、原文查找、决定清单、续
 <p align="center"><img src="docs/images/read-line.png" width="750" alt="第 4 轮蓝色已读至此标签、卡片描边和第 5 轮前的从这里续读分界线" /></p>
 <p align="center"><img src="docs/images/dark.png" width="46%" alt="深色窄栏里的续读大纲" /> <img src="docs/images/follow-up.png" width="42%" alt="增量追问草稿只列出第 6、7 轮及未验证的原话" /></p>
 
-跨窗口同步保存在本机的已读位置。已读部分被编辑、截断或分叉时，插件会尝试退到仍能核对的轮次并提示。点「清除已读」可移除标记。
+原生侧栏跨窗口同步保存在本机的已读位置。单文件快照中的已读与收藏只在本次标签页保留。已读部分被编辑、截断或分叉时，插件会尝试退到仍能核对的轮次并提示。点「清除已读」可移除标记。
 
 </details>
 
 ### 什么时候值得用 AI 复盘？
 
-一句话就能看明白的结果，直接读本地摘录。**同一轮问了好几件事，答复又散在几个段落里**，可以点「复盘这轮」，让模型按问题整理答案，再点关键词核对。证据不足的配对会提示复查或保留本地摘录。
+Mac 原生侧栏支持按需 AI 复盘。一句话就能看明白的结果，直接读本地摘录。**同一轮问了好几件事，答复又散在几个段落里**，可以点「复盘这轮」，让模型按问题整理答案，再点关键词核对。证据不足的配对会提示复查或保留本地摘录。
 
 | 想做什么 | 点哪里 | 交给模型的范围 |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ ThreadWarp 只读当前会话。逐轮摘要、原文查找、决定清单、续
 
 ## 试用七轮样例
 
-有 [Node.js](https://nodejs.org/) 22.4 或以上版本即可试用，推荐 24 LTS。下载[源码包](https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-source-v0.8.0.zip)解压，在含 `scripts` 的目录运行。
+需要 [Node.js](https://nodejs.org/) 22.4 或以上，推荐 24 LTS。Windows 可以直接解压 [Windows 套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip)，双击 **Preview.cmd**。其他平台下载[源码包](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-source-v0.9.0.zip)解压，在含 `scripts` 的目录运行。
 
 ```sh
 node scripts/preview.mjs
@@ -104,15 +104,18 @@ node scripts/preview.mjs
 
 ## 安装与更新
 
-当前版本 0.8.0 · [发布说明和 SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.8.0) · [Mac 安装与恢复](安装说明.md) · [Agent 安装指南](docs/INSTALL_AGENT.md)
+当前版本 0.9.0 · [发布说明和 SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.9.0) · [Mac 安装与恢复](安装说明.md) · [Agent 安装指南](docs/INSTALL_AGENT.md)
 
 **macOS**　准备 Antigravity 桌面端、官方 `agy` 和 Node.js 22.4 以上。无需管理员权限或安装 npm 依赖。
 
-1. 下载 [Mac 安装包](https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-mac-v0.8.0.zip)，核对同版 `SHA256SUMS`。解压到长期保留的目录，双击 **安装 ThreadWarp.command**，保留文件夹用于恢复。
+1. 下载 [Mac 安装包](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-mac-v0.9.0.zip)，核对同版 `SHA256SUMS`。解压到长期保留的目录，双击 **安装 ThreadWarp.command**，保留文件夹用于恢复。
 2. 在 **Plugins → Installed** 查找 ThreadWarp。如需授权，核对权限后从 **⋮ → Enable** 启用。打开已有会话，从工具栏或插件菜单进入侧栏。
 3. 已安装用户可点侧栏「更新」。旧版若反复提示更新未完成，用新版 Mac 包手动升级一次。保存草稿，等回复结束，再按 `⌘Q` 完全退出并重开。
 
-**Windows 离线预览**　使用[标准插件 ZIP](https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-sidecar-v0.8.0.zip)和 [PowerShell 指南](docs/cookbook/windows-preview.md)。仅提供本地阅读、搜索、续读和导出。独立浏览器验收无法证明 Windows 版 Antigravity 能加载侧栏，宿主兼容性仍待实测。
+**Windows**　下载 [Windows 套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip)，按[Windows 指南](docs/cookbook/windows-preview.md)核对 SHA-256 并完整解压。阅读和导出只需 Node.js 和浏览器。
+
+- **先试，再读自己的记录**　双击 `Preview.cmd` 打开七轮样例。双击 `Read.cmd` 选择本机的 `transcript_full.jsonl`，查原句、看决定、导出交接简报。只读这份文件的快照，重开后可见新内容。
+- **装进客户端**　有官方 Windows `agy` 时，用 `Status.cmd` 检查，`Install.cmd` 注册，保留目录，用 `Restore.cmd` 恢复。Windows 仍为预览版，客户端内的侧栏显示和授权流程待实测。
 
 <details>
 <summary><strong>交给本机 Agent 安装 Mac 版</strong></summary>

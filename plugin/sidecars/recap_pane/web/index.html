@@ -19,6 +19,7 @@
   <symbol id="ic-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="1.4"/></symbol>
   <symbol id="ic-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M4 16H3V5a2 2 0 0 1 2-2h10v2"/></symbol>
   <symbol id="ic-save" viewBox="0 0 24 24"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4-6 4Z"/></symbol>
+  <symbol id="ic-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></symbol>
   <symbol id="ic-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   <symbol id="ic-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
   <symbol id="ic-spark" viewBox="0 0 24 24"><path d="M12 2c0 7 3 10 10 10-7 0-10 3-10 10 0-7-3-10-10-10 7 0 10-3 10-10Z"/></symbol>
@@ -39,7 +40,7 @@
     <div class="brand"><span class="brand-mark" aria-hidden="true"><svg><use href="#ic-warp"/></svg></span>
       <div><h1 id="page-title">ThreadWarp</h1><div id="session-meta" class="sub">读取当前会话</div></div>
     </div>
-    <span class="pill" id="reader-label" title="本机复盘、搜索与导出，不调用模型" hidden>离线阅读</span>
+    <button type="button" class="pill" id="reader-label" data-panel="compat" aria-controls="tool-panel" aria-expanded="false" title="仅在本机阅读，不调用模型。点击自检" hidden><svg aria-hidden="true"><use href="#ic-info"/></svg><span>离线阅读</span></button>
     <div class="run-controls">
       <button type="button" class="primary-btn run" id="run-ai" data-assist="summary" aria-describedby="batch-estimate"><svg><use href="#ic-spark"/></svg><span>AI 复盘</span></button>
       <small id="batch-estimate" hidden></small>
@@ -55,6 +56,7 @@
     </div>
   </div>
   </div>
+  <p id="snapshot-note" hidden>已读和收藏仅在此标签页有效。查看文件更新，请重新打开 <b>Read.cmd</b>。</p>
   <div class="quick-row" id="quick-row" hidden>
     <button id="quick-summary" class="quick-action" type="button" aria-describedby="quick-note"><svg><use href="#ic-spark"/></svg><span>快速复盘</span></button>
     <small id="quick-note">使用账号额度</small>
@@ -170,14 +172,14 @@
         <span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span><span>切换简 / 中 / 详</span>
         <span><kbd>b</kbd> / <kbd>p</kbd></span><span>标记已读 / 收藏此轮</span>
         <span><kbd>r</kbd></span><span>回到第一轮未读</span>
-        <span><kbd>⌘F</kbd> / <kbd>Ctrl F</kbd></span><span>打开搜索</span>
+        <span><kbd>⌘F</kbd> / <kbd>Ctrl+F</kbd></span><span>打开搜索</span>
         <span><kbd>F3</kbd> / <kbd>⇧ F3</kbd></span><span>下一处 / 上一处原文</span>
         <span><kbd>[</kbd> / <kbd>]</kbd></span><span>原文抽屉翻轮</span>
       </div>
     </details>
     <details class="fold" id="compat-fold">
       <summary>环境与客户端兼容自检</summary>
-      <div id="compat-summary" class="compat-box">点击下方按钮检查 Node、CLI 与增强模式状态。</div>
+      <div id="compat-summary" class="compat-box" role="status" aria-atomic="true">检查本机版本、日志和增强模式状态。</div>
       <button type="button" class="quiet full" id="compat-check">运行自检</button>
     </details>
   </section>
