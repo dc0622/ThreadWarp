@@ -200,6 +200,11 @@
     </span>
     <input id="enhanced-toggle" type="checkbox" role="switch" aria-label="开启或关闭 macOS 增强模式" aria-describedby="enhanced-state-label enhanced-state-desc">
   </label>
+  <ul class="enh-caps" aria-label="增强模式包含的能力">
+    <li><strong>输入框旁按钮</strong>：主聊天输入框旁常驻 ThreadWarp / W 快捷开关</li>
+    <li><strong>自动跟随模型</strong>：侧栏 AI 复盘自动同步主聊天当前选中的模型</li>
+    <li><strong>跳回主对话高亮</strong>：点摘要关键词「跳到主对话」自动滚动并高亮原句</li>
+  </ul>
   <div id="enhanced-confirm" class="enh-confirm" hidden>
     <p id="enhanced-confirm-text"></p>
     <div class="enh-confirm-actions">
@@ -208,6 +213,10 @@
     </div>
   </div>
   <p id="enhanced-feedback" class="enh-feedback" role="status" aria-live="polite" hidden></p>
+  <div id="enhanced-port-row" class="enh-port-row" hidden>
+    <p class="hint">当前 Antigravity 进程仍开着本机调试端口（若装有 agy-powertools 等插件，重启后可能由其重新启用）。</p>
+    <button type="button" id="enhanced-port-btn" class="quiet">重启关闭底层端口</button>
+  </div>
   <div id="enhanced-launcher" class="enh-launcher">
     <div class="enh-launcher-head">
       <strong>直启应用图标（可选）</strong>

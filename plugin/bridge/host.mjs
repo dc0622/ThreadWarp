@@ -440,10 +440,19 @@ function trackWindows(root,updates=null) {
   return {clear,attach,connected};
 }
 
-export function connectDesktop(root,updates=null) {
+export function connectDesktop(root,updates=null,opts={}) {
   const tracker=trackWindows(root,updates);
-  let timer,stopped=false,current=0,stamp='',lastCheck=0,polling;
+  let timer,stopped=false,enabled=opts?.enabled!==false,current=0,stamp='',lastCheck=0,polling;
   let candidate='',firstSeen=0,retired=false;
+  async function probePort() {
+    if(retired || process.platform!=='darwin')return false;
+    if(enabled && current)return true;
+    try{
+      const s=lstatSync(portFile());
+      if(!s.isFile())return false;
+      return Boolean(await macPortAsync());
+    }catch{return false;}
+  }
   async function refresh() {
     if(stopped)return;
     const version=installedVersion();
@@ -472,46 +481,63 @@ export function connectDesktop(root,updates=null) {
       return;
     }
     candidate='';
+    if(!enabled)return;
     try{
       let latest='';
       try{const s=lstatSync(portFile());latest=s.ino+'-'+s.mtimeMs;}catch{}
       if(!latest || latest!==stamp || Date.now()-lastCheck>30000 || !current){
         const next=latest?await macPortAsync():0;
-        if(stopped)return;
+        if(stopped || !enabled)return;
         if(next!==current||stamp!==latest)tracker.clear();
         current=next;stamp=latest;lastCheck=Date.now();
       }
-      if(!current)return;
+      if(!current || !enabled)return;
       const targets=await windows(current);
-      if(stopped)return;
+      if(stopped || !enabled)return;
       tracker.attach(current,targets.slice(0,16));
     }catch{current=0;tracker.clear();}
   }
   function renew(){
-    if(stopped)return;
+    if(stopped || !enabled)return;
     if(polling)return polling;
     clearTimeout(timer);
     polling=refresh().finally(()=>{
       polling=null;
-      if(!stopped){timer=setTimeout(renew,current?(tracker.connected()?4700:1150):7500);timer.unref?.();}
+      if(!stopped && enabled){timer=setTimeout(renew,current?(tracker.connected()?4700:1150):7500);timer.unref?.();}
     });
     return polling;
+  }
+  function setEnabled(next){
+    const flag=Boolean(next);
+    if(stopped || retired || flag===enabled)return;
+    enabled=flag;
+    if(!enabled){
+      current=0;stamp='';lastCheck=0;clearTimeout(timer);
+      tracker.clear();
+    }else if(process.platform==='darwin'){
+      void renew();
+    }
   }
   function dispose(){
     stopped=true;current=0;clearTimeout(timer);
     tracker.clear();
   }
-  if(process.platform==='darwin')void renew();
+  if(process.platform==='darwin' && enabled)void renew();
   return {
     status:id=>retired?{available:false,connected:false,retiredVersion:runtimeVersion}:
+      !enabled?{available:false,connected:false,disabled:true}:
       {available:!!current,connected:tracker.connected(id)},
     reason:id=>{
       if(retired)return 'retired';
       if(process.platform!=='darwin')return 'unsupported_platform';
+      if(!enabled)return 'disabled_by_user';
       if(!current)return 'no_devtools_port';
       if(tracker.connected(id))return 'ok';
       return tracker.connected()?'pane_not_open':'attaching';
     },
+    isEnabled:()=>enabled,
+    setEnabled,
+    probePort,
     renew,dispose
   };
 }

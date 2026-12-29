@@ -27,7 +27,7 @@ import { connectDesktop, installedVersion } from '../../bridge/host.mjs';
 import { copyLightQuoteWithVerify } from './lib/clipboard.mjs';
 import { createUpdates } from './lib/updates.mjs';
 import { installUpdate, readInstallOutcome } from './lib/install-update.mjs';
-import { createEnhancedController } from './lib/enhanced.mjs';
+import { createEnhancedController, readEnhancedPreference } from './lib/enhanced.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = join(__dirname, 'web');
@@ -441,7 +441,8 @@ export function createRecapService({
         if(params.action==='cached')return {...id,ok:true,model:null,entries:[]};
         if(params.action==='jump'||follow)return {...id,ok:false,state:'disconnected',
           error:id.desktop.retiredVersion?'插件已更新，此窗口仍在运行 ThreadWarp '+id.desktop.retiredVersion+'。请保存草稿，完全退出并重新打开 Antigravity。':
-            params.action==='jump'?'主聊天未连接。请用「启动增强模式」打开 Antigravity。':'无法跟随主聊天。请手选模型，或用「启动增强模式」打开 Antigravity。'};
+            id.desktop.disabled?(params.action==='jump'?'增强模式已关闭。点侧栏顶部「增强模式」可立即重新开启。':'增强模式已关闭。请手选模型，或点侧栏顶部「增强模式」开启。'):
+            params.action==='jump'?'主聊天未连接。请在侧栏顶部点「增强模式」开启，或用「启动增强模式」打开 Antigravity。':'无法跟随主聊天。请手选模型，或在侧栏顶部开启「增强模式」。'};
       }
       const result=await assistant.handle({...parsed,conversationId:idRes.conversationId},params);
       if(showConnection && desktop) result.desktop=connection();
@@ -663,7 +664,8 @@ async function boot() {
     const nativeUpdates=process.platform==='darwin' && !process.env.SSH_CONNECTION &&
       !process.env.SSH_CLIENT && Boolean(process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN);
     const updates=nativeUpdates?createUpdates({current:VERSION,install:installUpdate,installedVersion,readOutcome:readInstallOutcome}):null;
-    const desktop=connectDesktop(appDataDir,updates);
+    const initialEnhanced=nativeUpdates?readEnhancedPreference().enabled:true;
+    const desktop=connectDesktop(appDataDir,updates,{enabled:initialEnhanced});
     const enhanced=nativeUpdates?createEnhancedController({desktop,conversationId:hostBoundConvId}):null;
     const service = createRecapService({
       appDataDir, desktop,

@@ -15,9 +15,11 @@ import {
   installDirectLauncher,
   isTrustedAntigravityBundle,
   listAppProcesses,
+  readEnhancedPreference,
   readLastOutcome,
   removeDirectLauncher,
   runRelaunchWorker,
+  writeEnhancedPreference,
 } from '../plugin/sidecars/recap_pane/lib/enhanced.mjs';
 
 const temp = fs.mkdtempSync(join(fs.realpathSync(tmpdir()), 'recap-enhanced-'));
@@ -141,8 +143,9 @@ try {
   fs.rmSync(launcherRoot, { recursive: true, force: true });
   checks += 1;
 
-  // 3. Controller behavior: renew(), conversationId, retired mode, lockf contention (75), spawn error safety.
-  let active = false;
+  // 3. Controller behavior: instant hot-toggle, persistent preference, renew(), conversationId, retired mode, lockf contention (75), spawn error safety.
+  let portOpen = false;
+  let bridgeEnabled = true;
   let retiredVersion = '';
   let renewCalls = 0;
   let lastStatusConv = 'unset';
@@ -152,11 +155,19 @@ try {
     status(cid) {
       lastStatusConv = cid;
       if (retiredVersion) return { available: false, connected: false, retiredVersion };
-      return { available: active, connected: active };
+      if (!bridgeEnabled) return { available: false, connected: false, disabled: true };
+      return { available: portOpen, connected: portOpen };
     },
     reason() {
       if (retiredVersion) return 'retired';
-      return active ? 'ok' : 'no_devtools_port';
+      if (!bridgeEnabled) return 'disabled_by_user';
+      return portOpen ? 'ok' : 'no_devtools_port';
+    },
+    setEnabled(flag) {
+      bridgeEnabled = Boolean(flag);
+    },
+    async probePort() {
+      return portOpen;
     },
     async renew() {
       renewCalls += 1;
@@ -187,31 +198,83 @@ try {
 
   const st1 = await controller.handle({ action: 'status' });
   assert.equal(st1.ok, true);
+  assert.equal(st1.enabled, true);
   assert.equal(st1.active, false);
+  assert.equal(st1.portAvailable, false);
   assert.equal(st1.retired, false);
   assert.equal(lastStatusConv, 'conv-42', 'status 应传递绑定会话 ID');
   assert.equal(renewCalls, 1, '不可用状态查询应触发 desktop.renew()');
 
+  // Instant hot-toggle OFF while debug port is open (e.g. another plugin keeps --remote-debugging-port=0):
+  // zero restart, persists enabled=false, disconnects bridge immediately!
+  portOpen = true;
+  const offInstant = await controller.handle({ action: 'toggle', enabled: false });
+  assert.equal(offInstant.ok, true);
+  assert.equal(offInstant.instant, true, '关闭增强模式必须立即生效无需重启');
+  assert.equal(offInstant.enabled, false);
+  assert.equal(offInstant.active, false);
+  assert.equal(offInstant.portAvailable, true);
+  assert.equal(bridgeEnabled, false, '应立即断开桥接');
+  assert.equal(spawns.length, 0, '关闭增强模式不应派生重启进程');
+  assert.equal(readEnhancedPreference(home).enabled, false, '关闭偏好必须持久化');
+
+  // Re-reading status while port is STILL open must keep active=false and bridgeEnabled=false!
+  bridgeEnabled = true;
+  const stAfterRestartWithPort = await controller.handle({ action: 'status' });
+  assert.equal(stAfterRestartWithPort.enabled, false);
+  assert.equal(stAfterRestartWithPort.active, false, '其他插件保留调试端口时 ThreadWarp 必须维持关闭');
+  assert.equal(bridgeEnabled, false, 'status 轮询应跨窗口同步关闭状态');
+
+  // Optional relaunch mode=off IS allowed when portOpen=true even though active=false!
+  const closePortRel = await controller.handle({ action: 'relaunch', mode: 'off', confirm: true });
+  assert.equal(closePortRel.ok, true);
+  assert.equal(closePortRel.relaunching, true);
+  assert.equal(spawns.length, 1);
+
+  // Instant hot-toggle back ON while debug port is already listening: zero restart!
+  const onInstant = await controller.handle({ action: 'toggle', enabled: true });
+  assert.equal(onInstant.ok, true);
+  assert.equal(onInstant.instant, true, '端口已就绪时开启增强模式应零重启秒开');
+  assert.equal(onInstant.needsRestart, false);
+  assert.equal(onInstant.active, true);
+  assert.equal(bridgeEnabled, true);
+  assert.equal(spawns.length, 1);
+
+  // Turning ON when port is NOT open reports needsRestart=true without spawning yet.
+  portOpen = false;
+  const onNeedsRestart = await controller.handle({ action: 'toggle', enabled: true });
+  assert.equal(onNeedsRestart.ok, true);
+  assert.equal(onNeedsRestart.instant, false);
+  assert.equal(onNeedsRestart.needsRestart, true);
+  assert.equal(spawns.length, 1);
+
+  // Loose-perm enhanced-prefs.json is ignored (falls back safely).
+  const prefFile = join(home, 'Library', 'Application Support', 'ThreadWarp', 'enhanced-prefs.json');
+  assert.equal(writeEnhancedPreference(home, false), true);
+  fs.chmodSync(prefFile, 0o644);
+  assert.equal(readEnhancedPreference(home).explicit, false, '权限过宽的偏好文件必须忽略');
+  assert.equal(writeEnhancedPreference(home, true), true);
+
   // Unconfirmed or invalid relaunch must fail closed.
   assert.equal((await controller.handle({ action: 'relaunch', mode: 'on' })).ok, false);
   assert.equal((await controller.handle({ action: 'relaunch', mode: 'on', confirm: 'true' })).ok, false);
-  assert.equal(spawns.length, 0);
+  assert.equal(spawns.length, 1);
 
-  // Already off rejects mode=off unless retired.
+  // Already off with no port rejects mode=off unless retired.
   const noopOff = await controller.handle({ action: 'relaunch', mode: 'off', confirm: true });
   assert.equal(noopOff.ok, true);
   assert.equal(noopOff.relaunching, undefined);
-  assert.equal(spawns.length, 0);
+  assert.equal(spawns.length, 1);
 
   // Retired plugin state reports retired=true and allows restarting in either mode.
-  retiredVersion = '0.7.0';
+  retiredVersion = '0.7.1';
   const retiredStatus = await controller.handle({ action: 'status' });
   assert.equal(retiredStatus.retired, true);
-  assert.equal(retiredStatus.retiredVersion, '0.7.0');
+  assert.equal(retiredStatus.retiredVersion, '0.7.1');
   const retiredOff = await controller.handle({ action: 'relaunch', mode: 'off', confirm: true });
   assert.equal(retiredOff.ok, true);
   assert.equal(retiredOff.relaunching, true);
-  assert.equal(spawns.length, 1);
+  assert.equal(spawns.length, 2);
   retiredVersion = '';
 
   // lockf exit 75 returns busy conflict instead of false success.

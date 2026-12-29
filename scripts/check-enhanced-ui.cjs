@@ -87,7 +87,8 @@ async function run() {
 
     const currentVer = require('../plugin/plugin.json').version;
     const nextVer = currentVer.split('.').map((n, i) => (i === 2 ? Number(n) + 1 : n)).join('.');
-    let active = false;
+    let enabled = true;
+    let portAvailable = false;
     let retired = false;
     let managed = false;
     let lastOutcome = null;
@@ -96,18 +97,23 @@ async function run() {
     const enhancedCalls = [];
     const updateCalls = [];
 
-    const enhancedState = () => ({
-      ok: true,
-      supported: true,
-      active,
-      connected: active,
-      retired,
-      retiredVersion: retired ? nextVer : '',
-      reason: retired ? 'retired' : active ? 'ok' : 'no_devtools_port',
-      appName: 'Antigravity',
-      launcher: { exists: managed, managed, name: 'Antigravity (ThreadWarp).app' },
-      lastOutcome,
-    });
+    const enhancedState = () => {
+      const active = Boolean(enabled && portAvailable && !retired);
+      return {
+        ok: true,
+        supported: true,
+        enabled,
+        active,
+        portAvailable,
+        connected: active,
+        retired,
+        retiredVersion: retired ? nextVer : '',
+        reason: retired ? 'retired' : !enabled ? 'disabled_by_user' : portAvailable ? 'ok' : 'no_devtools_port',
+        appName: 'Antigravity',
+        launcher: { exists: managed, managed, name: 'Antigravity (ThreadWarp).app' },
+        lastOutcome,
+      };
+    };
 
     await send('Page.enable');
     await send('Runtime.enable');
@@ -167,7 +173,20 @@ async function run() {
             return;
           }
           let body = enhancedState();
-          if (req.action === 'install_launcher') {
+          if (req.action === 'toggle') {
+            enabled = Boolean(req.enabled);
+            const instant = !enabled || portAvailable;
+            body = {
+              ...enhancedState(),
+              instant,
+              needsRestart: !instant,
+              message: !enabled
+                ? '已立即关闭 ThreadWarp 增强模式（无需重启）。'
+                : portAvailable
+                  ? '已立即开启增强模式（无需重启）。'
+                  : '当前 Antigravity 未开启本机调试端口，需优雅重启一次客户端以生效。',
+            };
+          } else if (req.action === 'install_launcher') {
             managed = true;
             body = { ...enhancedState(), message: '已创建直启图标，可在「应用程序」或聚焦搜索中直接打开。' };
           } else if (req.action === 'remove_launcher') {
@@ -260,22 +279,41 @@ async function run() {
     await wait('document.getElementById("enhanced-launcher-btn").textContent === "生成直启图标"');
     checks.push('stale_refresh_race_protected');
 
-    // 6. Retired state displays explicit restart guidance and allows toggling.
+    // 6. Retired state displays explicit restart guidance; active state supports instant hot-toggle OFF/ON without restart!
     retired = true;
     await press('Escape', 27);
     await click('#enhanced-shortcut');
     await wait('document.getElementById("enhanced-state-label").textContent.includes("已换版")');
     assert.equal(await js('document.getElementById("enhanced-shortcut").textContent.trim()'), '需重启');
+
     retired = false;
-    active = true;
+    enabled = true;
+    portAvailable = true;
     await press('Escape', 27);
     await click('#enhanced-shortcut');
     await wait('document.getElementById("enhanced-shortcut").classList.contains("is-active")');
-    checks.push('retired_and_active_states');
+    assert.equal(await js('document.querySelectorAll(".enh-caps li").length'), 3, '应展示三项增强能力清单');
 
-    // 7. Narrow dark viewport (280x310) has zero horizontal overflow and keeps confirm/launcher visible.
+    // Instant hot-toggle OFF (zero restart!) when debug port is open.
+    const relaunchesBeforeHot = enhancedCalls.filter((x) => x.action === 'relaunch').length;
+    await click('#enhanced-toggle');
+    await wait('document.getElementById("enhanced-shortcut").textContent.trim() === "增强已关" && !document.getElementById("enhanced-port-row").hidden');
+    assert.equal(enhancedCalls.filter((x) => x.action === 'relaunch').length, relaunchesBeforeHot, '关闭增强模式绝不触发重启');
+    assert.equal(await js('document.getElementById("enhanced-confirm").hidden'), true, '关闭增强模式不应弹出重启确认框');
+
+    // Instant hot-toggle back ON (zero restart!) when debug port is still open.
+    await click('#enhanced-toggle');
+    await wait('document.getElementById("enhanced-shortcut").classList.contains("is-active") && document.getElementById("enhanced-port-row").hidden');
+    assert.equal(enhancedCalls.filter((x) => x.action === 'relaunch').length, relaunchesBeforeHot, '端口就绪时重新开启绝不触发重启');
+    checks.push('retired_and_instant_hot_toggle');
+
+    // 7. Narrow dark viewport (280x310): turning OFF exposes optional close-port button; clicking it opens confirm with zero overflow.
     await size(280, 310, true);
     await click('#enhanced-toggle');
+    await wait('!document.getElementById("enhanced-port-row").hidden');
+    await js('document.getElementById("enhanced-port-btn").scrollIntoView({block:"nearest"})');
+    await frames();
+    await click('#enhanced-port-btn');
     await wait('!document.getElementById("enhanced-confirm").hidden');
     const layout = await js('(()=>{const c=document.getElementById("enhanced-card");' +
       'const btn=document.getElementById("enhanced-launcher-btn").getBoundingClientRect();' +

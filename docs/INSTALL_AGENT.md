@@ -1,6 +1,6 @@
 # ThreadWarp 安装指南 · Agent installation
 
-当前版本 0.7.0 · Current version 0.7.0 · [正式版发布页](https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.0)
+当前版本 0.7.1 · Current version 0.7.1 · [正式版发布页](https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.1)
 
 用户已授权在 Mac 上安装 ThreadWarp 时，在本机终端执行以下步骤。安装包由 ThreadWarp 社区发布，安装器通过官方 `agy` 操作插件。
 
@@ -22,14 +22,14 @@
   mkdir -p "$base"
   dest=$(mktemp -d "$base/install-XXXXXXXX")
   cd "$dest"
-  zip=conversation-recap-mac-v0.7.0.zip
-  url=https://github.com/dc0622/ThreadWarp/releases/download/v0.7.0
+  zip=conversation-recap-mac-v0.7.1.zip
+  url=https://github.com/dc0622/ThreadWarp/releases/download/v0.7.1
   curl --proto '=https' --proto-redir '=https' -fsSL "$url/$zip" -o "$zip"
   curl --proto '=https' --proto-redir '=https' -fsSL "$url/SHA256SUMS" -o SHA256SUMS
   awk -v file="$zip" '$2 == file && NF == 2 {print $1 "  " file; n++} END {exit n != 1}' SHA256SUMS > mac.sha256
   shasum -a 256 -c mac.sha256
   ditto -x -k "$zip" "$dest"
-  cd "ThreadWarp 0.7.0"
+  cd "ThreadWarp 0.7.1"
   pwd
   node scripts/manage.mjs install --human
   node scripts/manage.mjs status --human

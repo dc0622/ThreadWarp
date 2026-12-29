@@ -4,7 +4,7 @@
 
 ## 连接哪个窗口
 
-[enhanced.mjs](../../plugin/sidecars/recap_pane/lib/enhanced.mjs) 为 Mac 原生侧栏提供 `/api/enhanced` 控制接口，支持一键切换增强模式（开启或关闭）以及管理个人直启应用 `~/Applications/Antigravity (ThreadWarp).app`。侧栏确认后通过 `lockf` 启动独立后台进程（在 Electron Helper 下注入 `ELECTRON_RUN_AS_NODE=1` 与 `ELECTRON_NO_ASAR=1`），先发 AppleScript 正常退出指令（兜底仅发 `SIGTERM`，绝不 `SIGKILL`），等待旧进程退出再拉起对应渠道客户端；若客户端因未保存弹窗阻止退出，进程自动中止并在 `~/Library/Application Support/ThreadWarp/enhanced-state.json` 记录原因。直启图标仅操作带 `.threadwarp-launcher` 标记的受管目录，拒绝覆写或删除符号链接及非受管应用。[启动脚本](../../启动增强模式.command)保留作命令行与排查兜底，`--check` 只检查连接。其他同机程序也可能访问调试接口，使用条件见[安全说明](../../SECURITY.md)。
+[enhanced.mjs](../../plugin/sidecars/recap_pane/lib/enhanced.mjs) 为 Mac 原生侧栏提供 `/api/enhanced` 控制接口，支持零重启热开关（偏好持久化于 `~/Library/Application Support/ThreadWarp/enhanced-prefs.json` 并跨窗口同步至 `connectDesktop.setEnabled()`）、按需优雅重启，以及管理个人直启应用 `~/Applications/Antigravity (ThreadWarp).app`。仅当未开放调试端口时开启、插件换版，或用户主动点击关闭底层端口并确认后，才经 `lockf` 启动独立后台进程（在 Electron Helper 下注入 `ELECTRON_RUN_AS_NODE=1` 与 `ELECTRON_NO_ASAR=1`，并在重启子进程前清洗环境），以 AppleScript 请求正常退出（超时或遇未保存弹窗绝不补发信号，仅在权限明确拒绝时对主进程发 `SIGTERM`），待主进程与 Helper 排空后再拉起客户端并在 `enhanced-state.json` 记录白名单结果码。直启图标仅操作带 `.threadwarp-launcher` 标记的受管目录，拒绝覆写或删除符号链接及非受管应用。[启动脚本](../../启动增强模式.command)保留作命令行与排查兜底，`--check` 只检查连接。其他同机程序也可能访问调试接口，使用条件见[安全说明](../../SECURITY.md)。
 
 [host.mjs](../../plugin/bridge/host.mjs) 从 `DevToolsActivePort` 读取端口。可用 `ANTIGRAVITY_USER_DATA_DIR` 指定用户数据目录，或用 `ANTIGRAVITY_CDP_PORT_FILE` 直接指定端口文件。连接前检查目录和文件权限，按完整目录和应用路径匹配进程，异步执行 `lsof`、`ps` 核对监听地址、进程和应用路径。进程识别也接受 Next、Insiders 的路径，这两种渠道不在启动脚本的查找范围内。
 

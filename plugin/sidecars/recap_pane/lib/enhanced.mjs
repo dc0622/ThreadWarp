@@ -419,6 +419,53 @@ export function removeDirectLauncher({ homeDir = homedir() } = {}) {
   }
 }
 
+export function readEnhancedPreference(homeDir = homedir()) {
+  let fd;
+  try {
+    const { dir, uid } = stateRoot(homeDir, false);
+    const file = join(dir, 'enhanced-prefs.json');
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.uid !== uid || st.nlink !== 1 || (st.mode & 0o077) || st.size <= 0 || st.size > 1024) {
+      return { enabled: true, explicit: false };
+    }
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const fst = fs.fstatSync(fd);
+    if (!fst.isFile() || fst.uid !== uid || (fst.mode & 0o077) || fst.ino !== st.ino || fst.dev !== st.dev || fst.size !== st.size) {
+      return { enabled: true, explicit: false };
+    }
+    const buf = Buffer.alloc(st.size);
+    if (fs.readSync(fd, buf, 0, st.size, 0) !== st.size) return { enabled: true, explicit: false };
+    const parsed = JSON.parse(buf.toString('utf8'));
+    if (typeof parsed?.enabled !== 'boolean') return { enabled: true, explicit: false };
+    return { enabled: parsed.enabled, explicit: true };
+  } catch {
+    return { enabled: true, explicit: false };
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch {}
+  }
+}
+
+export function writeEnhancedPreference(homeDir, enabled) {
+  let stage = '';
+  try {
+    const { dir } = stateRoot(homeDir, true);
+    const file = join(dir, 'enhanced-prefs.json');
+    stage = join(dir, `.enhanced-prefs.${randomUUID()}.tmp`);
+    fs.writeFileSync(stage, JSON.stringify({ enabled: Boolean(enabled), updatedAt: Date.now() }) + '\n', {
+      flag: 'wx',
+      mode: 0o600,
+      flush: true,
+    });
+    fs.renameSync(stage, file);
+    stage = '';
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (stage) try { fs.unlinkSync(stage); } catch {}
+  }
+}
+
 export function readLastOutcome(homeDir = homedir()) {
   let fd;
   try {
@@ -541,12 +588,14 @@ export function createEnhancedController({
   removeLauncherFn = removeDirectLauncher,
   settleMs = 150,
 } = {}) {
-  function snapshot() {
+  function snapshot(portAvailableOverride = null) {
     if (platform !== 'darwin') {
       return {
         ok: true,
         supported: false,
+        enabled: false,
         active: false,
+        portAvailable: false,
         connected: false,
         retired: false,
         retiredVersion: '',
@@ -556,16 +605,23 @@ export function createEnhancedController({
         lastOutcome: null,
       };
     }
+    const pref = readEnhancedPreference(homeDir);
     const conv = typeof conversationId === 'string' && conversationId ? conversationId : undefined;
     const st = desktop?.status?.(conv) || { available: false, connected: false };
-    const reason = desktop?.reason?.(conv) || (st.available ? 'ok' : 'no_devtools_port');
+    const reason = desktop?.reason?.(conv) || (st.available ? 'ok' : pref.enabled ? 'no_devtools_port' : 'disabled_by_user');
     const retired = Boolean(st.retiredVersion || reason === 'retired');
+    const portAvailable = typeof portAvailableOverride === 'boolean'
+      ? portAvailableOverride
+      : Boolean(st.available);
+    const active = Boolean(pref.enabled && st.available && !retired);
     const appPath = bundleFinder({ homeDir, execPath });
     return {
       ok: true,
       supported: Boolean(appPath),
-      active: Boolean(st.available),
-      connected: Boolean(st.connected),
+      enabled: pref.enabled,
+      active,
+      portAvailable,
+      connected: Boolean(active && st.connected),
       retired,
       retiredVersion: typeof st.retiredVersion === 'string' ? st.retiredVersion : '',
       reason,
@@ -575,8 +631,21 @@ export function createEnhancedController({
     };
   }
 
+  async function probePortLive() {
+    if (platform !== 'darwin') return false;
+    const st = desktop?.status?.(conversationId || undefined);
+    if (st?.available) return true;
+    if (typeof desktop?.probePort === 'function') {
+      try { return Boolean(await desktop.probePort()); } catch { return false; }
+    }
+    return false;
+  }
+
   async function refreshDesktopIfNeeded(force = false) {
-    if (platform !== 'darwin' || typeof desktop?.renew !== 'function') return;
+    if (platform !== 'darwin') return;
+    const pref = readEnhancedPreference(homeDir);
+    desktop?.setEnabled?.(pref.enabled);
+    if (!pref.enabled || typeof desktop?.renew !== 'function') return;
     if (!force) {
       const cur = desktop?.status?.(conversationId || undefined);
       if (cur?.available || cur?.retiredVersion) return;
@@ -590,40 +659,91 @@ export function createEnhancedController({
 
     if (action === 'status') {
       await refreshDesktopIfNeeded(false);
-      return snapshot();
+      return snapshot(await probePortLive());
     }
 
     if (platform !== 'darwin') {
       return { ok: false, error: '增强模式仅支持 macOS 桌面端。' };
     }
 
+    if (action === 'toggle') {
+      if (typeof req.enabled !== 'boolean') {
+        return { ok: false, error: '请指定要开启还是关闭增强模式。' };
+      }
+      if (!writeEnhancedPreference(homeDir, req.enabled)) {
+        return { ok: false, error: '无法保存增强模式开关设置，请检查本机目录权限。' };
+      }
+      desktop?.setEnabled?.(req.enabled);
+      if (req.enabled) {
+        try { await desktop?.renew?.(); } catch {}
+      }
+      const portAvailable = await probePortLive();
+      const cur = snapshot(portAvailable);
+      if (!req.enabled) {
+        return {
+          ...cur,
+          instant: true,
+          needsRestart: false,
+          message: '已立即关闭 ThreadWarp 增强模式（无需重启）。输入框按钮已移除，后续重启也会保持关闭。',
+        };
+      }
+      if (cur.retired) {
+        return {
+          ...cur,
+          instant: false,
+          needsRestart: true,
+          message: '插件已换版，请重启一次 Antigravity 加载新版。',
+        };
+      }
+      if (portAvailable) {
+        return {
+          ...cur,
+          instant: true,
+          needsRestart: false,
+          message: '已立即开启增强模式（无需重启），输入框按钮、模型跟随与原句跳转已生效。',
+        };
+      }
+      return {
+        ...cur,
+        instant: false,
+        needsRestart: true,
+        message: '当前 Antigravity 未开启本机调试端口，需优雅重启一次客户端以生效。',
+      };
+    }
+
     if (action === 'install_launcher') {
       const appPath = bundleFinder({ homeDir, execPath });
       const res = installLauncherFn({ homeDir, appPath });
-      return res.ok ? { ...snapshot(), message: '已创建直启图标，可在「应用程序」或聚焦搜索中直接打开。' } : res;
+      return res.ok ? { ...snapshot(await probePortLive()), message: '已创建直启图标，可在「应用程序」或聚焦搜索中直接打开。' } : res;
     }
 
     if (action === 'remove_launcher') {
       const res = removeLauncherFn({ homeDir });
-      return res.ok ? { ...snapshot(), message: '已删除直启图标。' } : res;
+      return res.ok ? { ...snapshot(await probePortLive()), message: '已删除直启图标。' } : res;
     }
 
     if (action === 'relaunch') {
       const mode = req.mode === 'on' || req.mode === 'off' ? req.mode : '';
       if (!mode || req.confirm !== true) {
-        return { ok: false, error: '请先在界面中确认切换增强模式。' };
+        return { ok: false, error: '请先在界面中确认重启操作。' };
       }
       await refreshDesktopIfNeeded(true);
-      const cur = snapshot();
+      const portAvailable = await probePortLive();
+      const cur = snapshot(portAvailable);
       if (!cur.supported) {
         return { ok: false, error: '未在「应用程序」文件夹找到 Antigravity，无法自动重启。' };
       }
       if (!cur.retired) {
-        if (mode === 'on' && cur.active) {
-          return { ...cur, message: '增强模式已经处于开启状态。' };
+        if (mode === 'on' && portAvailable) {
+          writeEnhancedPreference(homeDir, true);
+          desktop?.setEnabled?.(true);
+          try { await desktop?.renew?.(); } catch {}
+          return { ...snapshot(true), instant: true, message: '调试端口已就绪，已直接开启增强模式（无需重启）。' };
         }
-        if (mode === 'off' && !cur.active) {
-          return { ...cur, message: '当前已是标准模式，未开启本机调试端口。' };
+        if (mode === 'off' && !portAvailable) {
+          writeEnhancedPreference(homeDir, false);
+          desktop?.setEnabled?.(false);
+          return { ...snapshot(false), instant: true, message: '当前已是标准模式，未开启本机调试端口。' };
         }
       }
       const appPath = bundleFinder({ homeDir, execPath });
@@ -634,6 +754,7 @@ export function createEnhancedController({
       try { lock = lockPathFor(homeDir); }
       catch { return { ok: false, error: '无法访问本机配置目录，请检查权限后重试。' }; }
 
+      writeEnhancedPreference(homeDir, mode === 'on');
       clearOutcome(homeDir);
 
       const env = buildCleanLaunchEnv(homeDir);

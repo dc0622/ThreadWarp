@@ -4,7 +4,7 @@
   <p><strong>Conversation recap, keyword tracing, and jump-to-source sidecar for Antigravity</strong></p>
   <p>Automatic Q&amp;A recaps, clickable keyword verification, one-click jump to main chat highlights, decision &amp; evolution review, context &amp; semantic search, Markdown export, in-app updates</p>
   <p>
-    <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.0"><img src="https://img.shields.io/github/v/release/dc0622/ThreadWarp?label=Release&color=2563eb" height="20" alt="Release" /></a>
+    <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.1"><img src="https://img.shields.io/github/v/release/dc0622/ThreadWarp?label=Release&color=2563eb" height="20" alt="Release" /></a>
     <a href="https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/dc0622/ThreadWarp/verify.yml?label=CI" height="20" alt="CI" /></a>
     <a href="LICENSE.md"><img src="https://img.shields.io/github/license/dc0622/ThreadWarp?label=License&color=16a34a" height="20" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Antigravity-2.43%2B-0f172a" height="20" alt="Antigravity 2.43+" />
@@ -20,9 +20,9 @@
     <a href="#privacy-and-technical-details">Details</a>
   </p>
   <p>
-    Current version 0.7.0 ·
-    <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.7.0/conversation-recap-mac-v0.7.0.zip"><strong>Download macOS Kit</strong></a> ·
-    <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.0">Release &amp; SHA-256</a> ·
+    Current version 0.7.1 ·
+    <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.7.1/conversation-recap-mac-v0.7.1.zip"><strong>Download macOS Kit</strong></a> ·
+    <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.1">Release &amp; SHA-256</a> ·
     <a href="docs/INSTALL_AGENT.md">Agent Install</a> ·
     <a href="安装说明.md">Troubleshooting (中文)</a>
   </p>
@@ -84,7 +84,7 @@ Summaries are only trustworthy when you can verify them in one click. ThreadWarp
 
 Need to continue right from an earlier reply in Antigravity? Toggle **macOS Enhanced Mode** directly from the **「增强模式」** button at the top of the sidecar (shown in the hero banner above) — no manual scripts needed:
 
-- **One-click in-UI toggle**: Click **增强模式** (turns green as **增强已开** when active), flip the switch, and confirm to gracefully restart Antigravity into Enhanced or Standard mode. ThreadWarp asks macOS to quit Antigravity politely (never `SIGKILL`) and aborts automatically if an unsaved prompt blocks exit.
+- **Instant in-UI toggle**: Click **增强模式** (turns green as **增强已开** when active, **增强已关** when disabled). Turning Enhanced Mode **off** — or back **on** when the debug port is already listening — takes effect immediately with zero restart and persists across restarts (even if another plugin such as `agy-powertools` keeps `--remote-debugging-port=0` enabled). A polite graceful restart (never `SIGKILL`) is requested only when enabling without an open debug port.
 - **Optional direct-launch app icon**: From the same popover, create or remove `~/Applications/Antigravity (ThreadWarp).app` in one click so you can launch Enhanced Mode straight from Spotlight or the Dock.
 - **Jump and highlight in place**: Clicking **Jump to main chat** scrolls the main conversation to the target turn, attempts to expand collapsed replies, and highlights the exact sentence. When a target cannot be confirmed, ThreadWarp stops and tells you instead of jumping blindly.
 - **Composer toggle & live model following**: Adds a quick toggle beside the Antigravity composer and automatically tracks your active chat model (e.g., `Gemini Neon (High)`).
@@ -106,7 +106,7 @@ Need to continue right from an earlier reply in Antigravity? Toggle **macOS Enha
 | Composer toggle & live model following | — | ✓ |
 | Jump to main chat, expand collapsed turns & highlight exact quote | — | ✓ |
 
-> **Enhanced Mode security boundary**: Enhanced Mode uses a loopback-only (`127.0.0.1`) debugging port. Other local processes with access to that port can inspect or control client pages, so enable it only on trusted machines and never forward the port. Toggle **增强已开** off in the sidecar (or quit Antigravity with `⌘Q` and reopen normally) whenever you do not need it. See [SECURITY.md](SECURITY.md).
+> **Enhanced Mode security boundary**: Enhanced Mode uses a loopback-only (`127.0.0.1`) debugging port. Other local processes with access to that port can inspect or control client pages, so enable it only on trusted machines and never forward the port. Switching **增强已开** off disconnects ThreadWarp immediately without restarting; to also close the underlying debug port, use **重启关闭底层端口** inside the same card (or quit with `⌘Q` and reopen normally; check companion plugins such as `agy-powertools` if they auto-relaunch with debug flags). See [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -169,16 +169,16 @@ See [docs/INSTALL_AGENT.md](docs/INSTALL_AGENT.md) for the exact steps and safet
 
 ### Option 2: macOS installer kit
 
-1. Download [`conversation-recap-mac-v0.7.0.zip`](https://github.com/dc0622/ThreadWarp/releases/download/v0.7.0/conversation-recap-mac-v0.7.0.zip) from the [v0.7.0 Release page](https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.0) and unzip it into a folder you can keep (rollback backups live there).
+1. Download [`conversation-recap-mac-v0.7.1.zip`](https://github.com/dc0622/ThreadWarp/releases/download/v0.7.1/conversation-recap-mac-v0.7.1.zip) from the [v0.7.1 Release page](https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.1) and unzip it into a folder you can keep (rollback backups live there).
 2. Double-click **安装 ThreadWarp.command** and wait for Terminal confirmation.
 3. Open an existing chat in Antigravity and click **ThreadWarp** in the session toolbar (or **Overview → Plugins**).
-4. **Enable jump-to-chat & composer toggle (Enhanced Mode)**: Click **增强模式** at the top of the sidecar, flip the switch, and confirm to restart gracefully (you can also toggle it off or create a Dock/Spotlight direct launcher from the same card; **启动增强模式.command** remains available as a CLI fallback).
+4. **Toggle jump-to-chat & composer button (Enhanced Mode)**: Click **增强模式** at the top of the sidecar. Turning it off — or back on while a debug port is open — happens instantly without restarting; enabling from a cold standard launch asks for one graceful restart (you can also create a Dock/Spotlight direct launcher from the same card, and **启动增强模式.command** stays available as a CLI fallback).
 
 > **Upgrading from 0.4.0–0.6.0 with “更新未完成”?** Run steps 1–2 once to upgrade in place without uninstalling, then save drafts and quit/reopen Antigravity with `⌘Q`. Users on `0.6.1+` can update directly via the top **更新** button.
 
 ### Option 3: CLI install (plugin archive only)
 
-Download [`conversation-recap-sidecar-v0.7.0.zip`](https://github.com/dc0622/ThreadWarp/releases/download/v0.7.0/conversation-recap-sidecar-v0.7.0.zip), extract it to an empty directory, and run `agy plugin install .` inside the directory containing `plugin.json`. Uninstall with `agy plugin uninstall conversation-recap-sidecar`.
+Download [`conversation-recap-sidecar-v0.7.1.zip`](https://github.com/dc0622/ThreadWarp/releases/download/v0.7.1/conversation-recap-sidecar-v0.7.1.zip), extract it to an empty directory, and run `agy plugin install .` inside the directory containing `plugin.json`. Uninstall with `agy plugin uninstall conversation-recap-sidecar`.
 
 ---
 
@@ -216,10 +216,10 @@ Download [`conversation-recap-sidecar-v0.7.0.zip`](https://github.com/dc0622/Thr
 
 | File | Intended for |
 | --- | --- |
-| `conversation-recap-mac-v0.7.0.zip` | **macOS users** — plugin bundle plus click-to-run installer, status check, enhanced launcher, and rollback kit. |
-| `conversation-recap-sidecar-v0.7.0.zip` | Plugin directory only (`agy plugin install .`). |
-| `conversation-recap-source-v0.7.0.zip` | Reproducible source archive with docs and offline tests. |
-| [SHA256SUMS](https://github.com/dc0622/ThreadWarp/releases/download/v0.7.0/SHA256SUMS) | SHA-256 manifest for all three archives (`shasum -a 256 -c SHA256SUMS`). |
+| `conversation-recap-mac-v0.7.1.zip` | **macOS users** — plugin bundle plus click-to-run installer, status check, enhanced launcher, and rollback kit. |
+| `conversation-recap-sidecar-v0.7.1.zip` | Plugin directory only (`agy plugin install .`). |
+| `conversation-recap-source-v0.7.1.zip` | Reproducible source archive with docs and offline tests. |
+| [SHA256SUMS](https://github.com/dc0622/ThreadWarp/releases/download/v0.7.1/SHA256SUMS) | SHA-256 manifest for all three archives (`shasum -a 256 -c SHA256SUMS`). |
 
 </details>
 

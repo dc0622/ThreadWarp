@@ -1,5 +1,9 @@
-// macOS native-only Enhanced Mode toggle card. Never auto-restarts Antigravity
-// without an explicit trusted click from the user.
+// macOS native-only Enhanced Mode instant hot-toggle card.
+// Turning Enhanced Mode OFF (or ON when the debug port is already listening)
+// takes effect immediately without restarting Antigravity and persists across
+// restarts. Graceful restart is requested only when enabling without an open
+// debug port, when plugin version retired, or when the user explicitly chooses
+// to close the underlying debug port.
 function installEnhancedControls() {
   const card = $('enhanced-card');
   const entry = $('enhanced-shortcut');
@@ -12,13 +16,17 @@ function installEnhancedControls() {
   const confirmRun = $('enhanced-confirm-run');
   const confirmCancel = $('enhanced-confirm-cancel');
   const feedback = $('enhanced-feedback');
+  const portRow = $('enhanced-port-row');
+  const portBtn = $('enhanced-port-btn');
   const launcherBtn = $('enhanced-launcher-btn');
   const launcherDesc = $('enhanced-launcher-desc');
   if (!card || !entry || !toggle) return;
 
   let info = {
     supported: true,
+    enabled: true,
     active: false,
+    portAvailable: false,
     connected: false,
     retired: false,
     retiredVersion: '',
@@ -47,11 +55,14 @@ function installEnhancedControls() {
     feedback.classList.toggle('is-error', Boolean(isError));
   }
 
+  function syncSidecarBridgeUI() {
+    if (typeof syncLive === 'function') void syncLive();
+  }
+
   function applyOutcome(res) {
     const out = res?.lastOutcome;
     if (!out || out.ok || !out.error || !Number.isFinite(out.at)) return;
-    // Ignore stale failed outcomes once actual client state already matches the requested mode.
-    if (!res.retired && ((out.mode === 'on' && res.active) || (out.mode === 'off' && !res.active))) {
+    if (!res.retired && ((out.mode === 'on' && res.portAvailable) || (out.mode === 'off' && !res.portAvailable))) {
       seenOutcomeAt = Math.max(seenOutcomeAt, out.at);
       return;
     }
@@ -74,17 +85,22 @@ function installEnhancedControls() {
     const focused = document.activeElement;
     const active = Boolean(info.active);
     const retired = Boolean(info.retired);
+    const turnedOff = info.enabled === false;
     entry.classList.toggle('is-active', active && !retired);
     entry.querySelector('span:last-child').textContent = retired
       ? '需重启'
       : active
         ? '增强已开'
-        : '增强模式';
+        : turnedOff
+          ? '增强已关'
+          : '增强模式';
     entry.title = retired
       ? '插件已换版，请重启 Antigravity 生效'
       : active
-        ? 'macOS 增强模式已开启 · 点击管理或关闭'
-        : 'macOS 增强模式未开启 · 点击一键开启';
+        ? 'macOS 增强模式已开启 · 点击可即时关闭或管理'
+        : turnedOff
+          ? 'macOS 增强模式已关闭 · 点击可立即重新开启'
+          : 'macOS 增强模式未开启 · 点击开启';
 
     card.dataset.active = String(active && !retired);
     card.setAttribute('aria-busy', String(busy));
@@ -95,13 +111,16 @@ function installEnhancedControls() {
     } else if (retired) {
       const ver = info.retiredVersion ? `（v${info.retiredVersion}）` : '';
       stateLabel.textContent = `插件已换版${ver} · 需重启生效`;
-      stateDesc.textContent = '磁盘上的插件版本已更新。拨动开关并确认即可重启 Antigravity，以增强模式或标准模式重新加载新版。';
+      stateDesc.textContent = '磁盘上的插件版本已更新。拨动开关并确认即可重启 Antigravity 加载新版。';
     } else if (active) {
       stateLabel.textContent = info.connected ? '已开启 · 桥接已连接' : '已开启 · 调试端口就绪';
-      stateDesc.textContent = '已启用输入框开关、主聊天模型跟随，以及关键词一键跳回主对话高亮原句。';
+      stateDesc.textContent = '关闭后会立即断开桥接并移除输入框按钮，无需重启 Antigravity。';
+    } else if (turnedOff && info.portAvailable) {
+      stateLabel.textContent = '已关闭 · 当前为标准侧栏';
+      stateDesc.textContent = '已停止挂载输入框按钮与主对话跳转；再次打开可立即生效，无需重启。';
     } else {
       stateLabel.textContent = '未开启 · 当前为标准侧栏';
-      stateDesc.textContent = '开启后将获得输入框旁一键开关、自动跟随主模型，以及跳回主聊天高亮原句。';
+      stateDesc.textContent = '当前客户端未开放调试端口；拨动开启后只需优雅重启一次即可启用下方功能。';
     }
 
     toggle.checked = pendingMode ? pendingMode === 'on' : active;
@@ -110,17 +129,23 @@ function installEnhancedControls() {
     if (pendingMode) {
       confirmBox.hidden = false;
       confirmText.textContent = pendingMode === 'on'
-        ? `开启增强模式需要优雅重启一次 ${info.appName || 'Antigravity'}（请先保存未发送草稿并等回复结束）。调试接口仅监听本机 127.0.0.1，请仅在可信电脑开启。`
-        : `关闭增强模式需要正常重启一次 ${info.appName || 'Antigravity'} 以关闭本机调试接口，请先保存未发送草稿。`;
+        ? `当前 ${info.appName || 'Antigravity'} 未开启本机调试端口，需优雅重启一次以生效（请先保存未发送草稿并等回复结束）。调试接口仅监听本机 127.0.0.1，请仅在可信电脑开启。`
+        : `将优雅重启一次 ${info.appName || 'Antigravity'} 以关闭底层调试端口（请先保存草稿）。注意：若同时安装了 agy-powertools 等带自动重启的插件，重启后可能由其他插件重新开启该端口。`;
       confirmRun.textContent = busy
         ? '正在重启客户端…'
         : pendingMode === 'on'
           ? '立即重启并开启'
-          : '立即重启并关闭';
+          : '立即重启并关闭端口';
       confirmRun.disabled = busy;
       confirmCancel.disabled = busy;
     } else {
       confirmBox.hidden = true;
+    }
+
+    if (portRow && portBtn) {
+      const showPortRow = Boolean(info.supported && !retired && turnedOff && info.portAvailable && pendingMode !== 'off');
+      portRow.hidden = !showPortRow;
+      portBtn.disabled = busy;
     }
 
     const managed = Boolean(info.launcher?.managed);
@@ -132,7 +157,7 @@ function installEnhancedControls() {
         ? '已生成 ~/Applications/Antigravity (ThreadWarp).app，从启动台或聚焦搜索打开即默认进入增强模式。'
         : conflict
           ? '个人「应用程序」目录已存在同名外部应用，为避免覆盖已停用此项。'
-          : '在 ~/Applications 生成直启图标，以后点它启动默认即为增强模式，无需再手动重启。';
+          : '在 ~/Applications 生成直启图标，以后冷启动时点它即可自带调试端口。';
     }
     if (!card.hidden && card.contains(focused) && (focused.disabled || !focused.getClientRects().length)) {
       close?.focus({ preventScroll: true });
@@ -146,7 +171,7 @@ function installEnhancedControls() {
       if (gen !== reqGen) return;
       if (res && res.ok) {
         info = res;
-        if (!busy && pendingMode && !info.retired && ((pendingMode === 'on' && info.active) || (pendingMode === 'off' && !info.active))) {
+        if (!busy && pendingMode && !info.retired && ((pendingMode === 'on' && info.active) || (pendingMode === 'off' && !info.portAvailable))) {
           pendingMode = '';
         }
         applyOutcome(res);
@@ -172,7 +197,6 @@ function installEnhancedControls() {
     if (restore) target?.focus({ preventScroll: true });
   }
 
-  // Silent mutual-exclusion hook so panels/update card can close this card without stealing focus.
   window.__twCloseEnhanced = () => dismiss(false);
 
   function show(button) {
@@ -197,21 +221,70 @@ function installEnhancedControls() {
   };
   close.onclick = () => dismiss(true);
 
-  toggle.onchange = () => {
-    if (busy || !info.supported) return;
-    const want = toggle.checked ? 'on' : 'off';
-    setNotice('');
-    if (!info.retired && ((want === 'on' && info.active) || (want === 'off' && !info.active))) {
-      pendingMode = '';
-    } else {
-      pendingMode = want;
+  toggle.onchange = async (e) => {
+    if (!e.isTrusted || busy || !info.supported) {
+      paint();
+      return;
     }
-    paint();
-    if (pendingMode) {
+    const want = toggle.checked;
+    setNotice('');
+
+    // Retired plugin version always requires one restart to load the new build.
+    if (info.retired) {
+      pendingMode = want ? 'on' : 'off';
+      paint();
       confirmBox.scrollIntoView({ block: 'nearest' });
       confirmRun?.focus({ preventScroll: true });
+      return;
+    }
+
+    // Turning ON when no debug port is currently open needs one graceful restart.
+    if (want && !info.portAvailable) {
+      pendingMode = 'on';
+      paint();
+      confirmBox.scrollIntoView({ block: 'nearest' });
+      confirmRun?.focus({ preventScroll: true });
+      return;
+    }
+
+    // Instant hot-toggle: turning OFF (always zero-restart!) or turning ON while port is ready.
+    pendingMode = '';
+    reqGen += 1;
+    busy = true;
+    paint();
+    try {
+      const res = await postTo('enhanced', { action: 'toggle', enabled: want }, AbortSignal.timeout(8000));
+      if (!res?.ok) throw Error(res?.error || '切换增强模式失败。');
+      info = res;
+      if (res.needsRestart && want) {
+        pendingMode = 'on';
+        setNotice(res.message || '当前未检测到调试端口，需重启一次客户端以开启。', false);
+      } else {
+        setNotice(res.message || (want ? '已立即开启增强模式。' : '已立即关闭增强模式。'), false);
+        syncSidecarBridgeUI();
+      }
+    } catch (err) {
+      setNotice(err?.message || '切换失败，请稍后重试。', true);
+    } finally {
+      busy = false;
+      paint();
+      if (pendingMode) {
+        confirmBox.scrollIntoView({ block: 'nearest' });
+        confirmRun?.focus({ preventScroll: true });
+      }
     }
   };
+
+  if (portBtn) {
+    portBtn.onclick = (e) => {
+      if (!e.isTrusted || busy || !info.supported) return;
+      setNotice('');
+      pendingMode = 'off';
+      paint();
+      confirmBox.scrollIntoView({ block: 'nearest' });
+      confirmRun?.focus({ preventScroll: true });
+    };
+  }
 
   confirmCancel.onclick = () => {
     if (busy) return;
@@ -228,7 +301,7 @@ function installEnhancedControls() {
     busy = true;
     relaunchStartedAt = Date.now();
     clearRelaunchTimers();
-    setNotice(mode === 'on' ? '正在优雅重启 Antigravity 并开启增强模式…' : '正在优雅重启 Antigravity 并关闭增强模式…', false);
+    setNotice(mode === 'on' ? '正在优雅重启 Antigravity 并开启增强模式…' : '正在优雅重启 Antigravity 以关闭底层调试端口…', false);
     paint();
     try {
       const res = await postTo('enhanced', { action: 'relaunch', mode, confirm: true }, AbortSignal.timeout(10000));
@@ -237,7 +310,6 @@ function installEnhancedControls() {
         if (Number.isFinite(res.startedAt)) relaunchStartedAt = res.startedAt;
         setNotice(`已通知 ${res.appName || 'Antigravity'} 优雅重启，几秒后将自动重新打开…`, false);
         paint();
-        // Poll during graceful quit so any 18s abort/timeout surfaces immediately even if card stays open.
         relaunchPoll = setInterval(() => { if (!document.hidden && busy) void refresh(); }, 2500);
         relaunchTimer = setTimeout(() => {
           clearRelaunchTimers();
@@ -254,6 +326,7 @@ function installEnhancedControls() {
         relaunchStartedAt = 0;
         info = { ...info, ...res };
         if (res.message) setNotice(res.message, false);
+        syncSidecarBridgeUI();
         paint();
       }
     } catch (err) {

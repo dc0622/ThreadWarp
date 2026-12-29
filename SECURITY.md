@@ -22,7 +22,7 @@ Mac 原生插件服务默认约每两分钟匿名访问 `api.github.com/repos/dc
 
 macOS 的增强模式为本次 Antigravity 进程开启仅限本机的调试接口，用于接入主聊天。**同机能访问这个接口的其他程序可能查看或控制客户端页面。** 随机端口与本机地址不能替代访问控制。仅在信任本机程序的环境下使用。勿把接口转发给其他机器，也不要分享调试地址、端口记录或窗口标识。
 
-Mac 原生侧栏顶部提供「增强模式」开关，需人工点击确认后才会经独立后台进程向当前 Antigravity 发送正常退出请求并重开，不会强制结束进程。可选创建的直启应用 `~/Applications/Antigravity (ThreadWarp).app` 仅写入带受管标记的个人应用程序目录，状态与报错记录保存在 `~/Library/Application Support/ThreadWarp/enhanced-state.json`，不包含对话或绝对路径。不需要增强功能时，可直接点侧栏开关一键关闭，或保存工作后完全退出客户端再从普通图标启动。单独收起侧栏不会关闭客户端调试接口。共享设备或受管环境应先遵守设备管理要求。
+Mac 原生侧栏顶部提供「增强模式」即时开关：关闭会立即断开 ThreadWarp 桥接并写入偏好 `~/Library/Application Support/ThreadWarp/enhanced-prefs.json`，无需重启客户端；仅在未开端口开启或用户主动点「重启关闭底层端口」并确认后，才会经独立后台进程向当前 Antigravity 发送正常退出请求并重开，绝不强制结束进程。可选创建的直启应用 `~/Applications/Antigravity (ThreadWarp).app` 仅写入带受管标记的个人应用程序目录，状态与错误码记录保存在 `~/Library/Application Support/ThreadWarp/enhanced-state.json`，不包含对话或绝对路径。仅关闭增强模式不会关闭其他插件已开启的调试接口；如需彻底关闭底层端口，请点「重启关闭底层端口」或保存工作后完全退出客户端再从普通图标启动（若装有其他自动重启调试端口的插件需一并检查）。共享设备或受管环境应先遵守设备管理要求。
 
 ## 报告问题
 

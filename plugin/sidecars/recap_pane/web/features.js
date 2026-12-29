@@ -384,6 +384,7 @@ function renderTools() {
   help.hidden=!retired && (checking || (!smart.desktop && !smart.ambiguous) || !!smart.live);
   help.textContent=retired?'插件已更新，此窗口仍在运行 ThreadWarp '+retired+'。请保存草稿，完全退出并重新打开 Antigravity。':
     smart.ambiguous?'请只在一个窗口展开这段对话的复盘，再跟随模型或跳回主对话。也可以直接手选模型。':
+    smart.desktop?.disabled?'增强模式已关闭。点侧栏顶部「增强模式」可立即重新开启，或直接手选模型。':
     smart.desktop?.available?'请保持对话在主栏打开。暂时无法识别时仍可手选。':'跟随模型和跳回主聊天需要「启动增强模式」。请仅在信任本机其他程序时开启。';
   $('live-model').textContent=smart.ambiguous?'无法确认是哪个窗口':smart.live || (!smart.liveChecked?'正在识别主窗口选择':recent?'最近回复 · '+recent+'（仅参考）':'未识别当前模型，请手选');
   $('run-ai').querySelector('span').textContent=smart.stopping?'正在停止':busy?'停止':smart.pairs.size?'更新复盘':'AI 复盘';
