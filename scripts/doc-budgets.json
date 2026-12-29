@@ -1,0 +1,22 @@
+{
+  "description": "Hard unit budgets (CJK characters + ASCII word tokens) for AI governance and truth-source docs.",
+  "files": {
+    "AGENTS.md": 1600,
+    "scripts/AGENTS.md": 750,
+    "docs/AGENTS.md": 750,
+    ".agents/notes/AGENTS.md": 850,
+    "docs/architecture.md": 1800,
+    "docs/subsystems/recap-pane.md": 1500,
+    "docs/subsystems/desktop-bridge.md": 1500,
+    "docs/subsystems/updates-and-packaging.md": 1400,
+    "docs/cookbook/adapt-antigravity-upgrade.md": 1200,
+    "docs/cookbook/release-checklist.md": 1000,
+    "docs/postmortem/2026-12-29-v050-audit-and-regressions.md": 1600
+  },
+  "defaults": {
+    "docs/subsystems/": 1800,
+    "docs/cookbook/": 1400,
+    "docs/postmortem/": 2200,
+    ".agents/notes/": 1500
+  }
+}

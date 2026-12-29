@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Offline service smoke test. Only the bundled examples enter a fresh home.
+// Note: O_NOFOLLOW & symlink_escape_blocked policy -> .agents/notes/implemented/privacy/2026-12-29-safe-transcript-reads-and-balanced-redaction.md
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {linkSync,mkdirSync,mkdtempSync,readFileSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';

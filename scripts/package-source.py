@@ -14,10 +14,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = {'安装 ThreadWarp.command', '检查安装状态.command', '恢复安装前.command', '启动增强模式.command'}
-DOCS = {'README.md', 'README_EN.md', 'docs/INSTALL_AGENT.md', '安装说明.md', 'LICENSE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'MAINTAINING.md', 'CHANGELOG.md'}
+DOCS = {'AGENTS.md', 'README.md', 'README_EN.md', 'docs/INSTALL_AGENT.md', '安装说明.md', 'LICENSE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'MAINTAINING.md', 'CHANGELOG.md'}
 SCRIPTS = {
-    'build.mjs', 'manage.mjs', 'release.mjs', 'desktop-link.mjs', 'package-mac.py', 'package-source.py', 'test-public.mjs',
-    'verify-release.py', 'check-distribution.py', 'check-docs.py',
+    'AGENTS.md', 'build.mjs', 'manage.mjs', 'release.mjs', 'desktop-link.mjs', 'package-mac.py', 'package-source.py', 'test-public.mjs',
+    'verify-release.py', 'check-distribution.py', 'check-docs.py', 'check-governance.mjs', 'doc-budgets.json',
     'prepare-next.mjs', 'check-version.mjs', 'doc-images.json', 'test-browser.cjs', 'check-interactions.cjs', 'check-stop.cjs',
     'check-source.mjs', 'check-bridge.mjs', 'check-navigation.cjs', 'check-editorial.mjs', 'check-usage.mjs',
     'recap-cases.mjs', 'plugin-files.json', 'check-paragraphs.mjs', 'check-headline.mjs', 'check-host.mjs', 'check-privacy.mjs', 'check-selection.mjs',
@@ -34,7 +34,27 @@ if not isinstance(relative, list) or relative != sorted(set(relative)) or not al
         re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', part) for rel in relative for part in rel.split('/')):
     raise ValueError('Invalid plugin file list')
 PLUGIN = {'plugin/' + name for name in relative}
-FILES = DOCS | COMMANDS | PLUGIN | IMAGES | {'scripts/' + script for script in SCRIPTS}
+
+
+def collect_markdown(base):
+    found = set()
+    target = ROOT / base
+    if not target.exists():
+        return found
+    if target.resolve() != target or not target.is_dir():
+        raise ValueError('Invalid markdown directory: ' + base)
+    for item in target.rglob('*.md'):
+        if item.is_symlink() or not item.is_file() or item.resolve() != item:
+            raise ValueError('Linked markdown file: ' + str(item))
+        rel = item.relative_to(ROOT).as_posix()
+        if not all(re.fullmatch(r'(?:\.agents|[A-Za-z0-9][A-Za-z0-9_.-]*)', part) for part in rel.split('/')):
+            raise ValueError('Invalid markdown path: ' + rel)
+        found.add(rel)
+    return found
+
+
+GOVERNANCE_DOCS = collect_markdown('docs') | collect_markdown('.agents/notes')
+FILES = DOCS | GOVERNANCE_DOCS | COMMANDS | PLUGIN | IMAGES | {'scripts/' + script for script in SCRIPTS}
 FORBIDDEN = re.compile(
     r'/(?:Users|home|private/var/folders)/[\w.@+-][^/\n]*?/|[A-Z]:\\Users\\[^\\\s]+\\'
     r'|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b'
@@ -158,6 +178,7 @@ def verify(data, folder, inputs, version):
                 run(node, '--check', rel)
             if rel in COMMANDS and shutil.which('zsh'):
                 run('zsh', '-n', rel)
+        run(node, 'scripts/check-governance.mjs')
         run(node, 'scripts/test-public.mjs')
         run(node, 'scripts/build.mjs')
         plugin_zip = checkout / 'dist' / ('conversation-recap-sidecar-v' + version + '.zip')

@@ -1,12 +1,13 @@
 # ThreadWarp 贡献指南
 
-源码包可在独立目录里检查和构建。先阅读 [许可说明](LICENSE.md) 和 [安全说明](SECURITY.md)。本项目采用 MIT 许可证，请只提交你有权发布的内容。
+源码包可在独立目录里检查和构建。开工前先读 [AGENTS.md](AGENTS.md)、[系统架构全景](docs/architecture.md)、[许可说明](LICENSE.md) 和 [安全说明](SECURITY.md)。本项目采用 MIT 许可证，请只提交你有权发布的内容。
 
 ## 从干净目录开始
 
 使用 Node.js 22.4 或更新版本，建议用当前 LTS。生成标准插件需要命令行工具 `zip` 和 `unzip`。文档与打包建议使用 Python 3.10 以上，版本测试需 Git。以下命令从源码根目录执行，无需安装 npm 依赖、登录账号或配置模型。
 
 ```sh
+node scripts/check-governance.mjs
 node scripts/test-public.mjs
 node scripts/check-version.mjs
 python3 -IB scripts/check-docs.py
@@ -45,7 +46,8 @@ python3 -IB scripts/package-source.py
 
 ## 修改前后
 
-- 从 `plugin/sidecars/recap_pane/` 查看侧栏服务、摘要分析和前端，从 `plugin/bridge/` 查看桌面连接与原文定位。真实客户端运行侧栏时由 Antigravity 提供 `sidecar_sdk`。
+- 从 `plugin/sidecars/recap_pane/` 查看侧栏服务、摘要分析和前端（契约见 [recap-pane.md](docs/subsystems/recap-pane.md)），从 `plugin/bridge/` 查看桌面连接与原文定位（契约见 [desktop-bridge.md](docs/subsystems/desktop-bridge.md)）。真实客户端运行侧栏时由 Antigravity 提供 `sidecar_sdk`。
+- 非平凡改动（涉及行为、架构、跨文件契约、构建/测试或格式）需按 [.agents/notes/AGENTS.md](.agents/notes/AGENTS.md) 同批提交决策笔记，并通过 `node scripts/check-governance.mjs`。
 - 用最短的合成对话展示原问题，并补充失败和成功两类断言。引文必须能回查到相同轮次、发言者和原文版本。客户端未显示目标时不可报告精确高亮。
 - 新增分发文件时同步审查 `scripts/package-source.py` 的文件清单。更新版本时核对插件元数据、侧栏版本、健康检查以及用户说明。
 - 提交说明写明改动、复现步骤、实际运行过的检查和未验证范围。只附去标识化证据。不要提交构建产物、本机日志、备份、缓存或账号配置。

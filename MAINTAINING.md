@@ -9,6 +9,9 @@
 
 | 位置 | 用途 |
 | --- | --- |
+| `AGENTS.md` 与各子目录 `AGENTS.md` | Agent 开工必读短军规与按改动层级精准跑检映射，由 `scripts/check-governance.mjs` 卡死字数预算。 |
+| `docs/` | 当前系统运转事实真理源（[architecture.md](docs/architecture.md)、`subsystems/`、`cookbook/`、`postmortem/`）。 |
+| `.agents/notes/` | 仓库决策与被否决方案记忆库（[规范](.agents/notes/AGENTS.md)），禁止全局索引，代码与笔记同批提交。 |
 | `plugin/plugin.json` 与 `plugin/sidecars/recap_pane/sidecar.json` | 安装标识、插件名称和原生侧栏入口。保留 `conversation-recap-sidecar` 内部标识以便升级。 |
 | `plugin/bridge/` | 输入框按钮、当前窗口、模型读取和原文定位。随桌面端升级重点复查。 |
 | `plugin/sidecars/recap_pane/lib/` | 对话解析、分段、摘要、证据校验、本机缓存和模型调用。 |
@@ -42,6 +45,7 @@ git diff
 在干净工作目录顺序执行。Node.js 24 LTS、Git、Python 3.10 以上、`zip`、`unzip` 为推荐构建环境。Mac 包需要 macOS 和官方 `agy`。无需安装 npm 包。
 
 ```sh
+node scripts/check-governance.mjs
 node scripts/test-public.mjs
 node scripts/check-version.mjs
 python3 -IB scripts/check-docs.py

@@ -35,6 +35,9 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
 
+      - name: 检查治理规范、字数预算与决策笔记
+        run: node scripts/check-governance.mjs --self-test && node scripts/check-governance.mjs
+
       - name: 运行核心离线测试
         run: node scripts/test-public.mjs
 
