@@ -55,13 +55,14 @@ async function run() {
     const wait = (expr, ms = 4500) => waitFor(chrome, sid, expr, ms);
     const frames = () => js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
 
-    async function click(selector) {
+    async function click(selector, afterPress) {
       const point = await js('(()=>{const b=document.querySelector(' + JSON.stringify(selector) + ');' +
         'if(!b)return null;const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;' +
         'return r.width && r.height && b.contains(document.elementFromPoint(x,y))?{x,y}:null})()');
       assert(point, '无法点击 ' + selector);
       for (const type of ['mousePressed', 'mouseReleased']) {
         await send('Input.dispatchMouseEvent', { ...point, button: 'left', type, clickCount: 1 });
+        if (type === 'mousePressed' && afterPress) await afterPress(point);
       }
       await frames();
     }
@@ -96,6 +97,7 @@ async function run() {
     let relaunchId = '';
     let holdSlowStatus = null;
     let sendPromptOnce = true;
+    let modelRead;
     const enhancedCalls = [];
     const updateCalls = [];
 
@@ -133,6 +135,11 @@ async function run() {
             responseHeaders: [{ name: 'Content-Type', value: 'text/javascript; charset=utf-8' }],
             body: Buffer.from(native).toString('base64'),
           });
+          return;
+        }
+        if (!modelRead && u.pathname === '/api/assist' && JSON.parse(request.postData || '{}').action === 'current') {
+          // Let the actual selector reply arrive between press and release.
+          modelRead = requestId;
           return;
         }
         if (u.pathname === '/api/update') {
@@ -221,8 +228,24 @@ async function run() {
 
     // 1. Opening Enhanced card while Update bottom prompt is shown must NOT snooze updates (no `later` request!).
     await wait('!document.getElementById("update-card").hidden', 5000);
-    await click('#enhanced-shortcut');
+    await wait('document.getElementById("model-label").textContent.includes("正在识别")');
+    for (let n = 0; !modelRead && n < 100; n++) await delay(10);
+    assert(modelRead, '未收到当前模型读取请求');
+    await click('#enhanced-shortcut', async ({ x, y }) => {
+      await send('Fetch.continueRequest', { requestId: modelRead });
+      await wait('document.getElementById("model-label").textContent.includes("最近回复")');
+      await frames();
+      const stable = await js(`(() => {
+        const entry = document.getElementById('enhanced-shortcut'), r = entry.getBoundingClientRect();
+        const model = document.getElementById('model-label');
+        return entry.contains(document.elementFromPoint(${x},${y})) &&
+          Math.abs(r.x+r.width/2-${x})<1 && Math.abs(r.y+r.height/2-${y})<1 &&
+          model.title.includes(model.textContent) && model.textContent.includes('仅参考');
+      })()`);
+      assert(stable, '读取模型期间不可移动已按下的增强入口');
+    });
     await wait('!document.getElementById("enhanced-card").hidden && document.getElementById("update-card").hidden');
+    checks.push('model_resolves_during_press');
     await delay(120);
     assert.equal(updateCalls.filter((x) => x.action === 'later').length, 0, '切到增强模式卡片绝不能静默推迟更新 24 小时');
     checks.push('mutual_exclusion_no_update_snooze');

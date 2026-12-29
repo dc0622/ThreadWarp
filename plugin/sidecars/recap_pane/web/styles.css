@@ -148,8 +148,30 @@ body:has(#tool-panel:not([hidden]),#drawer[open]) #reader-lifetime{visibility:hi
 .engine-tool{font-size:11.5px;color:var(--soft);padding:2px 6px;border-radius:7px;gap:4px;white-space:nowrap}
 .engine-tool svg{width:13px;height:13px}
 .engine-tool[aria-expanded=true]{background:var(--mint);color:var(--teal);font-weight:600}
-#model-label{font-size:11.5px;color:var(--soft);text-align:left;padding:2px 0;overflow-wrap:anywhere;justify-content:flex-start}
-#model-label:after{content:'';display:block;width:5px;height:5px;flex:none;border-right:1.3px solid;border-bottom:1.3px solid;transform:translateY(-1px) rotate(45deg);margin:0 5px}
+/* Reserve the same place for the header actions while the host resolves
+   its model. Only the selector text may change width. */
+.masthead:has(#update-shortcut:not([hidden])){container-type:inline-size}
+.engine-line:has(#update-shortcut:not([hidden])){
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  align-items:start
+}
+#model-label{
+  position:relative;display:block;justify-self:start;
+  min-width:0;max-width:100%;padding:2px 18px 2px 0;
+  font-size:11.5px;color:var(--soft);text-align:left;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+#model-label:after{content:'';position:absolute;right:6px;top:50%;width:5px;height:5px;border-right:1.3px solid;border-bottom:1.3px solid;transform:translateY(-65%) rotate(45deg)}
+@container (max-width:295px){
+  .engine-actions{gap:3px}
+  .engine-actions .engine-tool{padding-inline:3px;gap:3px}
+  .engine-actions .pill{padding-inline:5px}
+}
+@container (min-width:460px){
+  .engine-line:has(#update-shortcut:not([hidden])){grid-template-columns:minmax(0,1fr) auto}
+  #model-label{white-space:normal;overflow-wrap:anywhere}
+}
 #model-label:hover{color:var(--teal);background:none}
 .pill,.state-tag,.source-tag,.pending-link{font-size:11px;line-height:1.4;font-weight:500}
 .pill{padding:3px 7px;white-space:nowrap}

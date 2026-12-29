@@ -424,9 +424,9 @@ function renderTools() {
   estimate.hidden=busy || !plan;
   estimate.textContent=plan;
   estimate.title='按未使用缓存的文字量估算，实际调用会扣除已复用的批次。';
-  $('model-label').textContent=connecting?'正在连接主窗口 · 可指定模型':checking?'正在识别当前模型…':unknown && smart.ambiguous?'多个窗口 · 请手选模型':unknown?('请手选模型'+(recent?' · 最近回复 '+recent+'（仅参考）':'')):
+  $('model-label').textContent=connecting?'正在连接主窗口 · 可指定模型':checking?'正在识别当前模型…':unknown && smart.ambiguous?'多个窗口 · 请手选模型':unknown?('请手选模型'+(recent?' · 最近回复（仅参考）'+recent:'')):
     (tier?'跟随当前对话':'指定')+(name?' · '+name:'');
-  $('model-label').title='更换模型。点击 AI 操作会使用 Antigravity 账号额度。';
+  $('model-label').title=$('model-label').textContent+'。更换模型。点击 AI 操作会使用 Antigravity 账号额度。';
   const fast=quickTarget(), quick=$('quick-summary');
   $('quick-note').textContent=fast?.slow?'极高档可能需数分钟 · 快速档不改主聊天 · 使用账号额度':'使用账号额度';
   const picking=Boolean(smart.aiSelection?.active), afterPick=Boolean(smart.selectedResult);
