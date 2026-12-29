@@ -39,7 +39,11 @@ export async function exercise(browser,url,folder,dialog) {
   const js=expr=>evalJs(browser,sid,expr);
   const wait=expr=>waitFor(browser,sid,expr,10000);
   const local=s=>s.startsWith(origin+'/')||s.startsWith('blob:'+origin+'/')||s.startsWith('data:');
-  let external=0,errors=0;
+  let external=0,errors=0,state='silent';
+  browser.on('Page.downloadWillBegin',()=>{state='began';});
+  browser.on('Page.downloadProgress',event=>{
+    state=({inProgress:'pending',completed:'completed',canceled:'canceled'})[event.state]||'other';
+  });
   browser.on('Network.requestWillBeSent',({request})=>{if(!local(request.url))external++;});
   browser.on('Network.webSocketCreated',()=>external++);
   browser.on('Runtime.exceptionThrown',()=>errors++);
@@ -84,6 +88,7 @@ export async function exercise(browser,url,folder,dialog) {
     },true);
   })()`);
   for (const action of ['cancel','save']) {
+    state='silent';
     await dialog(action,async()=>{
       await click('#export-download');
       const names=await js('window.archiveNames');
@@ -99,14 +104,27 @@ export async function exercise(browser,url,folder,dialog) {
     }
   }
   const saved=join(folder,outputName);
-  for(let i=0;i<100 && (!fs.existsSync(saved) || fs.statSync(saved).size<bytes.length);i++)await delay(100);
-  assert.deepEqual(fs.readdirSync(folder),[outputName]);
+  const deadline=performance.now()+30000;
+  while(performance.now()<deadline) {
+    if (fs.existsSync(saved) && fs.statSync(saved).size>=bytes.length) break;
+    await delay(100);
+  }
+  const files=fs.readdirSync(folder);
+  const kind=files.length===0?'empty':files.length>1?'multiple':
+    files[0]===outputName?'target':files[0]===outputName+'.md'?'double-extension':
+    files[0]==='threadwarp-delta.md'?'suggestion':files[0].endsWith('.crdownload')?'partial':
+    files[0].endsWith('.md')?'renamed':'other';
+  // Keep diagnostics to fixed categories. Never print a file name or a URL.
+  stage='delivery-'+state+'-'+kind;
+  assert.deepEqual(files,[outputName]);
   assert(fs.lstatSync(saved).isFile() && fs.readFileSync(saved).equals(bytes));
+  stage='health';
   const status=await fetch(origin+'/api/health',{redirect:'error',signal:AbortSignal.timeout(3000)});
   const h=await status.json();
   assert(status.ok && h.readOnly && !h.inferenceEnabled && h.networkCallsMade===0);
   assert.equal(external,0);
   assert.equal(errors,0);
+  stage='cleanup';
   await send('Fetch.disable');
   return {version:h.version,turns:7,bookmark:4,pinned:6,cancelFiles:0,retry:true,
     unicodeName:true,proposedNames:2,verifiedBytes:bytes.length,external,errors,modelCalls:h.networkCallsMade};
