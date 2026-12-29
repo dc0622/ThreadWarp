@@ -47,6 +47,7 @@
     <button id="model-label" data-panel="model" type="button" aria-controls="tool-panel">正在识别当前模型</button>
     <div class="engine-actions">
       <span id="completeness-pill" class="pill" hidden></span>
+      <button id="update-shortcut" class="engine-tool" type="button" aria-controls="update-card" aria-expanded="false" title="关于与更新 · GitHub 社区动态" hidden><svg aria-hidden="true"><use href="#ic-refresh"/></svg><span>更新</span></button>
       <button id="btn-export" class="engine-tool" data-panel="export" type="button" aria-controls="tool-panel" title="导出 Markdown、快捷键与环境自检 · ?"><svg><use href="#ic-export"/></svg><span>导出</span></button>
     </div>
   </div>
@@ -154,10 +155,11 @@
 </div>
 <section id="update-card" aria-labelledby="update-heading" hidden>
   <button type="button" id="update-close" aria-label="收起更新提示"><svg aria-hidden="true"><use href="#ic-close"/></svg></button>
+  <div class="about-title"><span class="brand-mark"><svg aria-hidden="true"><use href="#ic-warp"/></svg></span>关于与更新</div>
   <div role="status" aria-atomic="true">
     <h2 id="update-heading"></h2>
     <div class="update-versions">
-      <span id="update-current"></span>
+      <span class="about-name">ThreadWarp</span><span id="update-current"></span>
       <strong id="update-new" hidden></strong>
     </div>
     <p id="update-info"></p>
@@ -168,9 +170,23 @@
     <button type="button" id="update-skip" class="text-link">跳过此版</button>
   </div>
   <div id="update-settings">
-    <label><input id="update-auto" type="checkbox" role="switch" aria-describedby="update-policy">自动检查更新</label>
-    <button type="button" id="update-check" class="text-link">检查更新</button>
-    <p id="update-policy">只查询 GitHub 正式版。由你决定是否安装。</p>
+    <button type="button" id="update-check" class="icon-btn">检查更新</button>
+    <label class="auto-row" for="update-auto"><span>自动检查更新<small id="update-policy">约每 2 分钟查询正式版，确认后才安装。</small></span>
+      <input id="update-auto" type="checkbox" role="switch" aria-label="自动检查更新" aria-describedby="update-policy">
+    </label>
+  </div>
+  <div id="community">
+    <div class="activity-bar">
+      <label for="activity-feed">社区动态</label>
+      <select id="activity-feed" aria-label="社区动态来源">
+        <option value="stable">最新稳定版</option>
+        <option value="releases">发布（含 Beta）</option>
+        <option value="commits">主线提交</option>
+      </select>
+      <button type="button" id="activity-refresh" aria-label="刷新社区动态" title="刷新社区动态" hidden><svg aria-hidden="true"><use href="#ic-refresh"/></svg></button>
+    </div>
+    <div id="activity-list" aria-live="polite" aria-atomic="true"></div>
+    <div class="activity-foot"><span id="activity-time"></span><a id="activity-link" href="https://github.com/dc0622/ThreadWarp/releases" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">GitHub <svg aria-hidden="true"><use href="#ic-pop"/></svg></a></div>
   </div>
 </section>
 <section class="choice" id="anchor-menu" aria-label="原文操作" role="dialog" hidden>

@@ -164,6 +164,13 @@ def check(base):
         path = root/name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
+    # Local scratch documents and early proposals must never change the source
+    # inventory. unpack() below compares the ZIP with the original inputs.
+    (root/'docs/private-draft.md').write_text('Unpublished draft\n')
+    proposal = root/'.agents/notes/proposed/2026-12-29-draft.md'
+    proposal.parent.mkdir(parents=True, exist_ok=True)
+    note = next(path for path in sorted(inputs) if path.startswith('.agents/notes/implemented/'))
+    proposal.write_bytes(inputs[note].replace(b'Status: implemented', b'Status: proposed'))
     tools, home = base/'tools', base/'home'
     tools.mkdir()
     home.mkdir()

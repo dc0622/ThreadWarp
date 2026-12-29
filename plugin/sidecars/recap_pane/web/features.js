@@ -138,6 +138,10 @@ function activeTurn() {
   }
   return cards[low];
 }
+function shortcutTurn() {
+  // A second keystroke can arrive before smooth scrolling reaches the new card.
+  return (smart.readingTarget && $('turn-' + smart.readingTarget)) || activeTurn();
+}
 let readFrame=0;
 function updateReading() {
   if(readFrame)return;
@@ -189,7 +193,10 @@ function setPanel(kind,owner) {
   // With a keyboard the next Tab should reach the opened controls. Leave
   // focus alone when a connection warning opens the model panel by itself.
   if(owner && kind!=='search') $('tray-close').focus({preventScroll:true});
-  if (kind==='export' && $('export-status')) $('export-status').textContent='';
+  if (kind==='export') {
+    $('export-status').textContent='';
+    syncExportControls();
+  }
   if (kind==='search') {
     if (state.view!=='chat') smart.mode='literal';
     syncSearchMode();
@@ -337,6 +344,7 @@ function progressMarkup(job) {
     (parts.length?'<div class="ai-facts">'+parts.join(' · ')+'</div>':'');
 }
 function renderTools() {
+  if (smart.panel==='export') syncExportControls();
   const job=smart.job, busy=Boolean(job);
   const tier=smart.model==='follow';
   const name=tier?smart.live:uiModel(smart.model);
@@ -891,27 +899,24 @@ function installFeatures() {
         if (k === 'j' || k === 'k') {
           const cards = Array.from($('content').getElementsByClassName('turn'));
           if (!cards.length) return;
-          const cur = (state.kbdTurn && $('turn-' + state.kbdTurn)) || activeTurn() || cards[0];
+          const cur = shortcutTurn() || cards[0];
           const idx = Math.max(0, cards.indexOf(cur));
           const next = cards[Math.max(0, Math.min(cards.length - 1, idx + (k === 'j' ? 1 : -1)))];
           if (next) {
             e.preventDefault();
             for (const c of cards) c.classList.remove('kbd-focus');
             next.classList.add('kbd-focus');
-            state.kbdTurn = Number(next.dataset.index) || 0;
-            smart.readingTarget = state.kbdTurn;
+            smart.readingTarget = Number(next.dataset.index) || 0;
             next.scrollIntoView({ behavior: 'smooth', block: 'start' });
             updateReading();
           }
-        } else if (k === 'o') {
-          const n = state.kbdTurn || Number(activeTurn()?.dataset.index);
-          if (n > 0) { e.preventDefault(); openTurnInDrawer(n, 'assistant'); }
-        } else if (k === 'b') {
-          const n = state.kbdTurn || Number(activeTurn()?.dataset.index);
-          if (n > 0) { e.preventDefault(); setBookmark(getBookmark() === n ? 0 : n); }
-        } else if (k === 'p') {
-          const n = state.kbdTurn || Number(activeTurn()?.dataset.index);
-          if (n > 0) { e.preventDefault(); togglePin(n); }
+        } else if (k === 'o' || k === 'b' || k === 'p') {
+          const n = Number(shortcutTurn()?.dataset.index);
+          if (!n) return;
+          e.preventDefault();
+          if (k === 'o') openTurnInDrawer(n, 'assistant');
+          else if (k === 'b') setBookmark(getBookmark() === n ? 0 : n);
+          else togglePin(n);
         } else if (k === '1' || k === '2' || k === '3') {
           const tiers = { '1': 'brief', '2': 'medium', '3': 'detailed' };
           state.tier = tiers[k];

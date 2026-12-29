@@ -61,22 +61,90 @@ export function classifyToolStrict(toolName, args = {}) {
   return 'read_only';
 }
 
-function isCompatibleToolResult(toolName, content) {
-  const c = String(content || '');
-  if (!c) return false;
-  if (toolName === 'update_steps' || toolName === 'update_focus') return /\bOK\b|Updated|Encountered error/i.test(c);
-  if (toolName === 'run_command') {
-    return /Command exited with code \d+|Background command|still running|Encountered error|output was truncated|Command output:/i.test(c);
+// Keep a bounded set of matchers so long batches of the same tool scan each
+// unlabelled result once per format, even when many results are missing.
+const resultPatterns = new Map([
+  ['run_command', /Command exited with code \d+|Background command|still running|Encountered error|output was truncated|Command output:/i],
+  ['write_file', /Created file|Wrote|Appended|Encountered error/i],
+  ['edit_file', /Applied \d+ edit|Made 1 replacement|Encountered error/i],
+  ['read_file', /Showing lines|Partial read|Image|Resource offloaded|Encountered error|output was truncated/i],
+  ['search_web', /The search for|returned the following|Encountered error/i],
+  ['ask_question', /\bA1:\s|Encountered error/i],
+]);
+const anyResult = /[\s\S]/;
+const progressResult = /\bOK\b|Updated|Encountered error/i;
+const agentResult = /conversationId|Subagent|Message|tasks|Encountered error|OK/i;
+for (const name of ['update_steps', 'update_focus']) resultPatterns.set(name, progressResult);
+for (const name of ['invoke_subagent', 'send_message', 'manage_subagents', 'manage_task']) resultPatterns.set(name, agentResult);
+
+function startsUserTurn(row) {
+  return row.type === 'USER_INPUT' && (row.source === 'USER_EXPLICIT' || (!row.source && typeof row.content === 'string'));
+}
+
+// A result may have its own event ID as well as a reference to the call.
+const invalidId = Symbol('invalid tool reference');
+function toolReference(row, result = false) {
+  const ids = [row?.tool_call_id, row?.call_id];
+  if (!result || ids.every(id => id == null || id === '')) ids.push(row?.id);
+  const values = new Set(ids.filter(id => id != null && id !== ''));
+  if (!values.size) return null;
+  const [id] = values;
+  const valid = (typeof id === 'string' && id.trim() === id) || Number.isSafeInteger(id);
+  return values.size === 1 && valid ? id : invalidId;
+}
+
+// Keep a single owner only. Repeated keys are ambiguous, even if the counts agree.
+function recordUnique(map, key, value) {
+  map.set(key, map.has(key) ? null : value);
+}
+
+function pairToolResults(calls, results) {
+  const callIds = calls.map(call => toolReference(call));
+  const owners = new Map(), identified = new Map(), anonymous = new Map();
+  let ordered = calls.length === results.length;
+  callIds.forEach((id, i) => { if (id !== null) recordUnique(owners, id, i); });
+  results.forEach((entry, i) => {
+    const id = toolReference(entry.row, true);
+    if (id === null) anonymous.set(i, entry);
+    else {
+      // One out-of-order ID invalidates positional evidence for the whole batch.
+      if (id === invalidId || owners.get(id) !== i) ordered = false;
+      recordUnique(identified, id, entry);
+    }
+  });
+
+  const pairs = new Map(), pending = new Map();
+  const fits = (pattern, entry) => pattern.test(String(entry.row.content || ''));
+  for (const [i, id] of callIds.entries()) {
+    if (id === invalidId || (id !== null && owners.get(id) !== i)) continue;
+    const pattern = resultPatterns.get(calls[i]?.name) || anyResult;
+    // Identified results are reserved for their owner, never available to fallback.
+    if (identified.has(id)) {
+      const paired = identified.get(id);
+      if (paired && fits(pattern, paired)) pairs.set(i, { paired, pairingMode: 'paired_id_verified' });
+    } else if (ordered && anonymous.has(i) && fits(pattern, results[i])) {
+      pairs.set(i, { paired: results[i], pairingMode: 'paired_positional_verified' });
+      anonymous.delete(i);
+    } else {
+      recordUnique(pending, pattern, i);
+    }
   }
-  if (toolName === 'write_file') return /Created file|Wrote|Appended|Encountered error/i.test(c);
-  if (toolName === 'edit_file') return /Applied \d+ edit|Made 1 replacement|Encountered error/i.test(c);
-  if (toolName === 'read_file') return /Showing lines|Partial read|Image|Resource offloaded|Encountered error|output was truncated/i.test(c);
-  if (toolName === 'search_web') return /The search for|returned the following|Encountered error/i.test(c);
-  if (toolName === 'ask_question') return /\bA1:\s|Encountered error/i.test(c);
-  if (toolName === 'invoke_subagent' || toolName === 'send_message' || toolName === 'manage_subagents' || toolName === 'manage_task') {
-    return /conversationId|Subagent|Message|tasks|Encountered error|OK/i.test(c);
+
+  // For incomplete legacy batches, a compatible match must be unique both ways.
+  const candidates = new Map(), claimants = new Map();
+  for (const [pattern, i] of pending) {
+    for (const entry of anonymous.values()) {
+      if (!fits(pattern, entry)) continue;
+      if (i !== null) recordUnique(candidates, i, entry);
+      recordUnique(claimants, entry, i);
+    }
   }
-  return true;
+  for (const [i, paired] of candidates) {
+    if (paired && claimants.get(paired) === i && calls[i]?.name !== 'ask_question') {
+      pairs.set(i, { paired, pairingMode: 'paired_compatible_verified' });
+    }
+  }
+  return pairs;
 }
 
 function classifyResultOutcome(toolName, row) {
@@ -241,10 +309,7 @@ export function parseTranscriptText(
   for (let i = 0; i < parsedRows.length; i++) {
     const { lineNum, row: o } = parsedRows[i];
 
-    const isExplicitUserTurn =
-      o.type === 'USER_INPUT' && (o.source === 'USER_EXPLICIT' || (!o.source && typeof o.content === 'string'));
-
-    if (isExplicitUserTurn) {
+    if (startsUserTurn(o)) {
       if (cur) turns.push(cur);
       turnSeq++;
       const tid = `T${String(turnSeq).padStart(2, '0')}`;
@@ -331,19 +396,13 @@ export function parseTranscriptText(
         const genericResults = [];
         for (let j = i + 1; j < parsedRows.length; j++) {
           const nxt = parsedRows[j].row;
-          if (nxt.type === 'PLANNER_RESPONSE' || (nxt.type === 'USER_INPUT' && nxt.source === 'USER_EXPLICIT')) break;
+          if (nxt.type === 'PLANNER_RESPONSE' || startsUserTurn(nxt)) break;
           if (nxt.type === 'GENERIC') {
             genericResults.push({ lineNum: parsedRows[j].lineNum, row: nxt });
           }
         }
 
-        const countsMatch = genericResults.length === o.tool_calls.length;
-        const usedGeneric = new Set();
-        const resultById = new Map();
-        for (let g = 0; g < genericResults.length; g++) {
-          const rid = genericResults[g].row.tool_call_id || genericResults[g].row.call_id || genericResults[g].row.id;
-          if (typeof rid === 'string' && rid && !resultById.has(rid)) resultById.set(rid, g);
-        }
+        const pairs = pairToolResults(o.tool_calls, genericResults);
         for (let k = 0; k < o.tool_calls.length; k++) {
           const tc = o.tool_calls[k];
           const name = tc?.name || 'unknown';
@@ -356,32 +415,10 @@ export function parseTranscriptText(
           const args = tc?.args || {};
           const cat = classifyToolStrict(name, args);
           const targetPaths = extractTargetNames(name, args);
-          const callId = tc?.id || tc?.tool_call_id || tc?.call_id || '';
-          let paired = null;
-          let pairingMode = 'unpaired_or_ambiguous';
-          if (callId && resultById.has(callId) && !usedGeneric.has(resultById.get(callId))) {
-            const idxG = resultById.get(callId);
-            usedGeneric.add(idxG);
-            paired = genericResults[idxG];
-            pairingMode = 'paired_id_verified';
-          } else if (countsMatch && !usedGeneric.has(k)) {
-            usedGeneric.add(k);
-            paired = genericResults[k];
-            pairingMode = 'paired_positional_verified';
-          } else if (name !== 'ask_question') {
-            const avail = genericResults
-              .map((entry, idxG) => ({ entry, idxG }))
-              .filter(({ entry, idxG }) => !usedGeneric.has(idxG) && isCompatibleToolResult(name, entry.row.content));
-            if (avail.length === 1) {
-              usedGeneric.add(avail[0].idxG);
-              paired = avail[0].entry;
-              pairingMode = 'paired_compatible_verified';
-            }
-          }
-          const compatible = paired ? isCompatibleToolResult(name, paired.row.content) : false;
+          const { paired, pairingMode } = pairs.get(k) || {};
 
           // ONLY record ask_question user answers when STRICTLY paired with an ask_question tool_call!
-          if (name === 'ask_question' && paired && compatible) {
+          if (name === 'ask_question' && paired) {
             const ansLines = String(paired.row.content || '')
               .split('\n')
               .filter((l) => /^A\d+:\s/.test(l.trim()))
@@ -406,7 +443,7 @@ export function parseTranscriptText(
           let pairingStatus = 'unpaired_or_ambiguous';
           let resultLine = null;
 
-          if (paired && compatible) {
+          if (paired) {
             pairingStatus = pairingMode;
             resultLine = paired.lineNum;
             truncatedUpstream = /truncated due to being too long/i.test(String(paired.row.content || ''));
@@ -579,27 +616,31 @@ function isProgressOnly(text) {
 const parseCache = new Map();
 const MAX_PARSE_CACHE = 16;
 
+function lookupTranscript(appDataDir, conversationId, { path, stat }) {
+  const cacheSlot = `${appDataDir}|${conversationId}`;
+  const cacheKey = `${path}|${stat.dev}|${stat.ino}|${stat.size}|${stat.mtimeMs}|${stat.ctimeMs}`;
+  const hit = parseCache.get(cacheSlot);
+  return { cacheSlot, cacheKey, data: hit?.cacheKey === cacheKey ? hit.data : null };
+}
+
 /**
- * Stat-only fast check: when file (dev, ino, size, mtimeMs) matches parseCache and client
- * etag matches cached fingerprint, returns unchanged immediately WITHOUT reading the file!
+ * The polling fast path and full load must agree on both the slot and file identity.
  */
 export function checkTranscriptUnchangedFast(appDataDir, conversationId, clientEtag) {
   if (!clientEtag) return null;
   const resolved = resolveTranscriptFiles(appDataDir, conversationId);
   if (!resolved.ok || !resolved.transcript) return null;
-  const { path: filePath, stat } = resolved.transcript;
-  const cacheKey = `${filePath}|${stat.dev}|${stat.ino}|${stat.size}|${stat.mtimeMs}`;
-  const hit = parseCache.get(conversationId);
-  if (hit && hit.cacheKey === cacheKey && hit.data.fingerprint === clientEtag) {
+  const { data } = lookupTranscript(appDataDir, conversationId, resolved.transcript);
+  if (data?.fingerprint === clientEtag) {
     return {
       ok: true,
       unchanged: true,
       statOnlyHit: true,
-      state: hit.data.turns.length ? 'ready' : 'empty_conversation',
+      state: data.turns.length ? 'ready' : 'empty_conversation',
       conversationId,
-      fingerprint: hit.data.fingerprint,
-      turnCount: hit.data.turns.length,
-      hasRunningTurn: hit.data.hasRunningTurn,
+      fingerprint: data.fingerprint,
+      turnCount: data.turns.length,
+      hasRunningTurn: data.hasRunningTurn,
     };
   }
   return null;
@@ -633,11 +674,9 @@ export function loadConversationTranscript(appDataDir, conversationId) {
   }
 
   const { path: filePath, stat } = resolved.transcript;
-  const cacheSlot = `${appDataDir}|${conversationId}`;
-  const cacheKey = `${filePath}|${stat.dev}|${stat.ino}|${stat.size}|${stat.mtimeMs}`;
-  const hit = parseCache.get(cacheSlot);
-  if (hit && hit.cacheKey === cacheKey) {
-    return { ok: true, state: hit.data.turns.length ? 'ready' : 'empty_conversation', ...hit.data };
+  const { cacheSlot, cacheKey, data } = lookupTranscript(appDataDir, conversationId, resolved.transcript);
+  if (data) {
+    return { ok: true, state: data.turns.length ? 'ready' : 'empty_conversation', ...data };
   }
 
   const read = readSafeFileUtf8(filePath, stat);

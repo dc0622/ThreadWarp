@@ -1,0 +1,335 @@
+// Only the native sidecar has an update service. No conversation fields,
+// links or filenames are needed for any of these requests.
+function installUpdateControls() {
+  const card=$('update-card'), title=$('page-title'), entry=$('update-open');
+  const brand=document.createElement('button');
+  brand.type='button';
+  brand.id='update-brand';
+  brand.textContent=title.textContent;
+  brand.setAttribute('aria-controls',card.id);
+  brand.setAttribute('aria-expanded','false');
+  title.replaceChildren(brand);
+  entry.prepend($('runtime-version'));
+  const shortcut=$('update-shortcut'), entries=[entry,brand,shortcut];
+  entry.hidden=shortcut.hidden=false;
+  const community=communityPanel();
+  const close=$('update-close'), auto=$('update-auto'), install=$('update-install'), check=$('update-check');
+  const actions=$('update-actions'), later=$('update-later'), skip=$('update-skip');
+  const labels={
+    idle:'ThreadWarp 更新', checking:'正在检查更新', current:'已是最新版本',
+    available:'ThreadWarp 有新版本', installing:'正在更新 ThreadWarp',
+    installed:'新版已安装', error:'更新遇到问题', unsupported:'当前无法更新',
+  };
+  let info={state:'idle',current:runtimeVersion}, owner=null, offer=null, frame=0, active=null, timer, awaitingInstall=false;
+  const write=(node,text)=>{if(node.textContent!==text)node.textContent=text;};
+  const working=()=>info.state==='checking' || info.state==='installing';
+  const canPrompt=()=>!document.hidden && !smart.panel && !smart.source && !smart.job &&
+    !smart.fastLoading && !smart.jumpBusy && !$('drawer').open && $('toast').hidden &&
+    !document.activeElement?.matches('input,textarea,select,[contenteditable=true]');
+  function paint(){
+    const focused=document.activeElement;
+    const stage=active?.action==='install'?'installing':active?.action==='check'?'checking':info.state;
+    const busy=stage==='installing' || stage==='checking';
+    const ready=stage==='available', retry=stage==='error' && info.canRetry===true && !!info.latest;
+    const offered=ready || retry;
+    const restart=stage==='installed' || (stage==='unsupported' && !!info.latest);
+    const badge=(ready && info.enabled && !info.muted) || restart || retry;
+    const label=restart?'重启后生效':stage==='installing'?'更新中':badge?'有新版本':'版本与更新';
+    brand.toggleAttribute('data-badge',badge);
+    shortcut.toggleAttribute('data-badge',badge);
+    shortcut.title='关于与更新 · '+label;
+    community.sync(info);
+    brand.title='ThreadWarp '+runtimeVersion+' · '+label;
+    brand.setAttribute('aria-description',brand.title);
+    write($('update-label'),label);
+    card.dataset.state=stage;
+    card.setAttribute('aria-busy',String(busy));
+    const ahead=stage==='current' && info.latest && info.latest!==runtimeVersion;
+    write($('update-heading'),restart && stage==='unsupported'?'重启后生效':ahead?'当前版本高于正式版':labels[stage]);
+    write($('update-current'),'v'+runtimeVersion);
+    const next=$('update-new');
+    next.hidden=!info.latest || info.latest===runtimeVersion || !(offered || stage==='installed' || stage==='installing');
+    write(next,next.hidden?'':'v'+info.latest);
+    const when=new Date(info.checkedAt);
+    const message={
+      idle:'检查是否有可用的新版本。', checking:'正在向 GitHub 查询正式版。',
+      current:info.checkedAt>0 && !isNaN(when)
+        ?'上次检查 '+when.toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'已完成检查。',
+      available:'安装后，请完全退出并重新打开 Antigravity。',
+      installing:'正在下载、校验并安装。请保持 Antigravity 运行。',
+      installed:'请先另存未发送的草稿，等回复结束并保存工作，再用 ⌘Q 完全退出并重新打开 Antigravity。',
+      unsupported:info.error || '请在 Mac 版 Antigravity 中检查更新。',
+      error:info.error || '暂时无法检查更新，请稍后重试。',
+    };
+    write($('update-info'),message[stage]);
+    actions.hidden=!offered && stage!=='installing';
+    later.hidden=skip.hidden=!ready;
+    write(install,retry?'重试更新':stage==='installing'?'正在更新…':'立即更新');
+    $('community').hidden=$('update-settings').hidden=stage==='installed' || stage==='unsupported';
+    write(check,stage==='checking'?'正在检查…':stage==='error'?'重新检查':'检查更新');
+    if(active?.action!=='configure')auto.checked=info.enabled===true;
+    const locked=busy || !!active && !active.read;
+    for(const button of [install,check,later,skip])button.setAttribute('aria-disabled',String(locked));
+    auto.setAttribute('aria-disabled',String(stage==='installing' || !!active && !active.read || typeof info.enabled!=='boolean'));
+    if(!card.hidden && card.contains(focused) && !focused.getClientRects().length)
+      close.focus({preventScroll:true});
+  }
+  function clearOffer(){
+    offer=null;
+    if(frame)cancelAnimationFrame(frame);
+    frame=0;
+  }
+  function show(button){
+    if(button){
+      clearOffer();
+      closePanel();
+      closeKeyword();
+    }
+    owner=button;
+    card.toggleAttribute('data-prompt',!button);
+    card.hidden=false;
+    card.scrollTop=0;
+    for(const item of entries)item.setAttribute('aria-expanded','true');
+    // A background prompt never grabs focus from the reader.
+    if(button)close.focus({preventScroll:true});
+  }
+  function dismiss(restore=false,action='',silent=false){
+    if(card.hidden)return;
+    // A manual visit may have shown a new release before the next poll.
+    // Closing it should not immediately produce a second, automatic prompt.
+    const defer=action || (info.state==='available' && !info.muted && (!offer || restore)?'later':'');
+    const target=owner;
+    card.hidden=true;
+    community.reset();
+    clearOffer();
+    owner=null;
+    for(const item of entries)item.setAttribute('aria-expanded','false');
+    if(restore)target?.focus({preventScroll:true});
+    if(defer && !silent)void request(defer,{version:info.latest});
+  }
+  function expireOffer(){
+    if(!offer)return;
+    // Count from the start of the poll. A suspended or slow window cannot
+    // revive an old 90-second reservation now owned by another window.
+    const age=Date.now()-offer.start;
+    if(age>=0 && age<90000)return;
+    clearOffer();
+    if(!owner && !card.hidden)dismiss(false,'',true);
+  }
+  function presentOffer(){
+    expireOffer();
+    if(!offer || owner || !canPrompt())return;
+    if(card.hidden)show(null);
+    if(frame)return;
+    const ticket=offer;
+    // Allow a paint before checking that the prompt actually reached the
+    // visible pane. A hidden window or covered button is not an impression.
+    frame=requestAnimationFrame(()=>{
+      frame=requestAnimationFrame(()=>{
+        frame=0;
+        expireOffer();
+        if(offer!==ticket || owner || !canPrompt() || card.hidden || !card.isConnected ||
+           card.dataset.state!=='available' || info.latest!==ticket.version ||
+           !card.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return;
+        const r=install.getBoundingClientRect();
+        if(!r.width || !r.height || !install.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)))return;
+        clearOffer();
+        // This receipt cannot lock the controls or redraw over a later click.
+        void postTo('update',{action:'shown',version:ticket.version},AbortSignal.timeout(5000)).catch(()=>{});
+      });
+    });
+  }
+  async function request(action,params={}){
+    const read=action==='status' || action==='poll';
+    if(active && (read || !active.read))return;
+    active?.controller.abort();
+    clearTimeout(timer);
+    const task=active={action,read,start:Date.now(),controller:new AbortController()};
+    if(!read)paint();
+    let timeout;
+    try{
+      const result=await Promise.race([
+        postTo('update',{action,...params},task.controller.signal),
+        new Promise((_,reject)=>{timeout=setTimeout(()=>{task.controller.abort();reject(Error());},action==='install'?90000:20000);}),
+      ]);
+      if(active!==task)return;
+      if(!result || !Object.hasOwn(labels,result.state) || result.current!==runtimeVersion ||
+        (result.latest && (typeof result.latest!=='string' || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(result.latest))) ||
+        (result.state==='available' && (!result.latest || result.ok!==true)))throw Error();
+      // Other windows share these preferences. Retire a muted or superseded
+      // offer without writing a new snooze over the other window's choice.
+      if(action==='status' && !card.hidden && !owner && info.state==='available' && result.state!=='unsupported'){
+        if(result.muted || !result.enabled || result.state==='current' || result.state==='idle' ||
+           (result.state==='available' && result.latest!==info.latest))dismiss(false,'',true);
+        else if(result.state==='checking' || result.state==='error' && !result.canRetry)return;
+      }
+      info=result;
+      if(action==='poll' && result.prompt===true && card.hidden)offer={version:result.latest,start:task.start};
+      if(info.state!=='available' || info.latest!==offer?.version || info.muted || !info.enabled)clearOffer();
+    }catch{
+      if(active!==task)return;
+      info={...info,ok:false,state:'error',canRetry:false,error:'未能连接更新服务。请稍后重新检查。'};
+      clearOffer();
+    }finally{
+      clearTimeout(timeout);
+      if(active===task){
+        active=null;
+        paint();
+        presentOffer();
+        // A user may have put the progress card away while reading.
+        if(awaitingInstall && !working() && (!card.hidden || canPrompt())){
+          awaitingInstall=false;
+          if(card.hidden)show(null);
+        }
+        if((action==='later' || action==='skip') && !info.ok)toast('未能保存提醒设置，请稍后重试。');
+        if(working() && !document.hidden)timer=setTimeout(refresh,1000);
+      }
+    }
+  }
+  function refresh(){
+    expireOffer();
+    if(document.hidden)return;
+    void request(card.hidden && !working() && canPrompt()?'poll':'status');
+  }
+  for(const button of entries)button.onclick=()=>{
+    if(!card.hidden && owner){dismiss();return;}
+    show(button);
+    void request('status');
+  };
+  check.onclick=()=>{if(check.getAttribute('aria-disabled')!=='true')void request('check');};
+  auto.onclick=e=>{
+    if(auto.getAttribute('aria-disabled')==='true'){e.preventDefault();return;}
+    void request('configure',{enabled:auto.checked});
+  };
+  install.onclick=e=>{
+    if(!e.isTrusted || card.hidden || actions.hidden || install.getAttribute('aria-disabled')==='true' || !info.latest ||
+       !(info.state==='available' || (info.state==='error' && info.canRetry===true)))return;
+    awaitingInstall=true;
+    void request('install',{version:info.latest});
+  };
+  close.onclick=()=>dismiss(true);
+  for(const [button,action] of [[later,'later'],[skip,'skip']]){
+    button.onclick=()=>{if(button.getAttribute('aria-disabled')!=='true')dismiss(true,action);};
+  }
+  document.addEventListener('click',e=>{
+    if(!card.hidden && !card.contains(e.target) && !entries.some(button=>button.contains(e.target)))dismiss();
+  },true);
+  document.addEventListener('keydown',e=>{
+    if(card.hidden || $('drawer').open)return;
+    if(e.key==='Escape' && !e.isComposing){
+      e.preventDefault();
+      e.stopPropagation();
+      dismiss(card.contains(e.target));
+    }else if(card.contains(e.target) && !e.ctrlKey && !e.metaKey && e.key!=='Tab')e.stopPropagation();
+    else if((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==='f')dismiss();
+    else if(e.key==='Tab' && card.contains(e.target)){
+      const buttons=[...card.querySelectorAll('button,input,select,a[href]')].filter(el=>el.getClientRects().length);
+      if(e.target===(e.shiftKey?buttons[0]:buttons.at(-1))){
+        if(owner)e.preventDefault();
+        dismiss(true);
+      }
+    }
+  },true);
+  paint();
+  refresh();
+  setTimeout(refresh,2000);
+  setTimeout(refresh,8000);
+  setInterval(refresh,15000);
+  document.addEventListener('visibilitychange',refresh);
+  card.addEventListener('scroll',presentOffer,{passive:true});
+  window.addEventListener('resize',presentOffer);
+}
+
+
+// Selection never changes the installer channel. Only public identifiers
+// validated below are used to build links. Never render GitHub HTML.
+function communityPanel(){
+  const selector=$('activity-feed'), refresh=$('activity-refresh'), list=$('activity-list');
+  const time=$('activity-time'), link=$('activity-link'), repo='https://github.com/dc0622/ThreadWarp/';
+  const format=(ms,clock=false)=>Number.isFinite(ms) && ms>0 && !isNaN(new Date(ms))
+    ?new Date(ms).toLocaleString('zh-CN',clock?{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}:
+      {year:'numeric',month:'2-digit',day:'2-digit'}):'';
+  let latest={}, previous='', active=null, nextRefresh=0;
+  function row(text,meta){
+    const item=document.createElement('div'), title=document.createElement('strong'), date=document.createElement('small');
+    title.textContent=text;
+    date.textContent=meta;
+    item.append(date,title);
+    list.append(item);
+  }
+  function stable(){
+    const {publication:pub,latest:version,checkedAt}=latest;
+    const key=JSON.stringify([version,pub,checkedAt]);
+    if(previous===key)return;
+    previous=key;
+    list.replaceChildren();
+    link.href=repo+'releases';
+    time.textContent=checkedAt?'上次同步 '+format(checkedAt,true):'';
+    if(!version || !pub){
+      list.textContent='点「检查更新」获取 GitHub 正式版说明。';
+      return;
+    }
+    link.href=repo+'releases/tag/v'+version;
+    row(pub.title || 'ThreadWarp v'+version,'稳定版 v'+version+'  ·  '+format(pub.date));
+    if(Array.isArray(pub.highlights) && pub.highlights.length){
+      const ul=document.createElement('ul');
+      for(const line of pub.highlights.slice(0,3)){
+        const item=document.createElement('li');
+        item.textContent=line;
+        ul.append(item);
+      }
+      list.append(ul);
+    }
+  }
+  async function load(){
+    active?.abort();
+    active=null;
+    previous='';
+    const feed=selector.value, commits=feed==='commits';
+    refresh.hidden=feed==='stable';
+    refresh.disabled=false;
+    if(refresh.hidden)return stable();
+    const task=active=new AbortController();
+    refresh.disabled=true;
+    link.href=repo+(commits?'commits/main/':'releases');
+    time.textContent='仅供浏览';
+    list.textContent='正在读取 GitHub…';
+    const timeout=setTimeout(()=>task.abort(),18000);
+    try{
+      const data=await postTo('update',{action:'activity',feed},task.signal);
+      if(active!==task)return;
+      if(!data?.ok || !Array.isArray(data.items)){
+        list.textContent=data?.error || '无法读取社区动态，请稍后重试。';
+        return;
+      }
+      list.replaceChildren();
+      for(const item of data.items.slice(0,5)){
+        const id=commits?item.id.slice(0,7):(item.preview?'预发布 ':'正式版 ')+item.id;
+        row(item.title,id+'  ·  '+format(item.date));
+      }
+      if(!list.childElementCount)list.textContent='暂无公开记录。';
+      time.textContent='仅供浏览 · '+format(data.checkedAt,true);
+    }catch{
+      if(active===task)list.textContent='未能读取社区动态，请稍后重试。';
+    }finally{
+      clearTimeout(timeout);
+      if(active===task){
+        active=null;
+        nextRefresh=Date.now()+120000;
+        refresh.disabled=false;
+      }
+    }
+  }
+  selector.onchange=refresh.onclick=load;
+  return {
+    sync(info){
+      latest=info;
+      if(selector.value==='stable')stable();
+      else if(info.enabled && !active && !$('update-card').hidden && !document.hidden && Date.now()>=nextRefresh)void load();
+    },
+    reset(){
+      selector.value='stable';
+      void load();
+    }
+  };
+}

@@ -3,7 +3,7 @@
 // .agents/notes lifecycle & 4-section anatomy, relative links, and runtime bundle purity.
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, posix, resolve, relative } from 'node:path';
+import { dirname, posix, resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fs.realpathSync(fileURLToPath(new URL('../', import.meta.url)));
@@ -28,6 +28,10 @@ function countUnits(md) {
 function walkFiles(dir, predicate = () => true, rootDir = ROOT, onFail = () => {}) {
   const out = [];
   if (!fs.existsSync(dir)) return out;
+  if (fs.realpathSync(dir) !== dir) {
+    onFail(`发现符号链接：${relative(rootDir, dir)}`);
+    return out;
+  }
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === '.DS_Store') continue;
     const full = resolve(dir, entry.name);
@@ -61,56 +65,66 @@ function checkRelativeLinks(rootDir, relPath, content, onFail) {
 function validateRepo(rootDir) {
   const errors = [];
   const fail = (msg) => errors.push(msg);
+  const relPath = (file) => relative(rootDir, file).split(sep).join('/');
 
   // 1. Runtime bundle purity: no AGENTS.md or .agents/ inside plugin/ or plugin-files.json.
-  const pluginFiles = JSON.parse(fs.readFileSync(resolve(rootDir, 'scripts/plugin-files.json'), 'utf8'));
+  const readJson = (rel) => {
+    const file = resolve(rootDir, rel);
+    if (fs.realpathSync(file) !== file) throw new Error(`清单路径包含符号链接：${rel}`);
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  };
+  const pluginFiles = readJson('scripts/plugin-files.json');
+  const governanceFile = /(?:^|\/)(?:AGENTS\.md$|\.agents(?:\/|$))/i;
   for (const rel of pluginFiles) {
-    if (/(?:^|\/)AGENTS\.md$/i.test(rel) || /(?:^|\/)\.agents(?:\/|$)/i.test(rel)) {
+    if (governanceFile.test(rel)) {
       fail(`运行时白名单 plugin-files.json 不得包含开发治理文件：${rel}`);
     }
   }
-  for (const file of walkFiles(resolve(rootDir, 'plugin'), () => true, rootDir, fail)) {
-    const rel = relative(rootDir, file).split('\\').join('/');
-    if (/(?:^|\/)AGENTS\.md$/i.test(rel) || /(?:^|\/)\.agents(?:\/|$)/i.test(rel)) {
+  const runtime = walkFiles(resolve(rootDir, 'plugin'), () => true, rootDir, fail);
+  for (const file of runtime) {
+    const rel = relPath(file);
+    if (governanceFile.test(rel)) {
       fail(`运行时目录 plugin/ 不得包含开发治理文件：${rel}`);
     }
   }
 
-  // 2. Unit budgets for AGENTS.md, docs/, and .agents/notes/.
-  const budgetSpec = JSON.parse(fs.readFileSync(resolve(rootDir, 'scripts/doc-budgets.json'), 'utf8'));
-  const checkedBudgets = new Map();
-  for (const [rel, limit] of Object.entries(budgetSpec.files || {})) {
+  // 2. Read each document once. Named budgets are also the public document
+  // inventory used by package-source.py. Defaults still apply to new drafts.
+  const { files, defaults } = readJson('scripts/doc-budgets.json');
+  const rules = ['AGENTS.md', 'scripts/AGENTS.md', 'docs/AGENTS.md', '.agents/notes/AGENTS.md'];
+  for (const rel of rules) {
+    if (!Object.hasOwn(files, rel)) fail(`缺少治理文档预算：${rel}`);
+  }
+  for (const [key, value] of [...Object.entries(files), ...Object.entries(defaults)]) {
+    if (!Number.isSafeInteger(value) || value < 1) fail(`预算值无效：${key}`);
+  }
+  const markdown = (dir) => walkFiles(dir, (p) => p.endsWith('.md'), rootDir, fail).map(relPath);
+  const docsMd = new Set(markdown(resolve(rootDir, 'docs')));
+  for (const rel of Object.keys(files)) {
+    if (!rules.includes(rel) && !docsMd.has(rel)) fail(`预算路径无效或文档缺失：${rel}`);
+  }
+  let budgetedDocs = 0;
+  function readDoc(rel) {
     const full = resolve(rootDir, rel);
-    if (!fs.existsSync(full)) {
-      fail(`缺少预算清单中的治理文档：${rel}`);
-      continue;
+    if (!fs.existsSync(full) || fs.realpathSync(full) !== full || !fs.statSync(full).isFile()) {
+      fail(`缺少治理文档或路径包含链接：${rel}`);
+      return '';
     }
-    const text = fs.readFileSync(full, 'utf8');
-    const units = countUnits(text);
-    checkedBudgets.set(rel, { units, limit });
-    if (units > limit) {
-      fail(`${rel} 超出字数预算（${units} > ${limit}）。请先下沉细节到子文档或精简废话；确需提额请更新 scripts/doc-budgets.json。`);
+    const text = fs.readFileSync(full, 'utf8').replace(/\r\n?/g, '\n');
+    const named = Object.hasOwn(files, rel);
+    const limit = named ? files[rel] : Object.entries(defaults).find(([prefix]) => rel.startsWith(prefix))?.[1];
+    if (limit !== undefined) {
+      const units = countUnits(text);
+      budgetedDocs++;
+      if (units > limit) fail(`${rel} 超出${named ? '' : '默认'}字数预算（${units} > ${limit}）。请精简或拆分。`);
     }
     checkRelativeLinks(rootDir, rel, text, fail);
+    return text;
   }
 
-  // 3. Truth-source docs/ slop/temporal-drift check & default budgets.
-  const docsMd = walkFiles(resolve(rootDir, 'docs'), (p) => p.endsWith('.md'), rootDir, fail);
-  for (const full of docsMd) {
-    const rel = relative(rootDir, full).split('\\').join('/');
-    const text = fs.readFileSync(full, 'utf8');
-    if (!checkedBudgets.has(rel)) {
-      for (const [prefix, limit] of Object.entries(budgetSpec.defaults || {})) {
-        if (rel.startsWith(prefix)) {
-          const units = countUnits(text);
-          checkedBudgets.set(rel, { units, limit });
-          if (units > limit) {
-            fail(`${rel} 超出默认字数预算（${units} > ${limit}）。请精简或拆分。`);
-          }
-        }
-      }
-      checkRelativeLinks(rootDir, rel, text, fail);
-    }
+  // 3. Current architecture and recipes describe present behavior.
+  for (const rel of new Set([...rules, ...docsMd])) {
+    const text = readDoc(rel);
     const isTruthDoc = rel === 'docs/architecture.md' || rel.startsWith('docs/subsystems/') || rel.startsWith('docs/cookbook/');
     if (isTruthDoc) {
       const clean = stripCodeAndComments(text);
@@ -124,7 +138,9 @@ function validateRepo(rootDir) {
   // 4. .agents/notes/ lifecycle, directory discipline, and 4-section anatomy.
   const notesRoot = resolve(rootDir, '.agents/notes');
   let implementedCount = 0;
-  if (!fs.existsSync(notesRoot)) {
+  const publishedNotes = new Set();
+  if (!Object.hasOwn(defaults, '.agents/notes/')) fail('缺少决策笔记默认预算');
+  if (!fs.existsSync(notesRoot) || fs.realpathSync(notesRoot) !== notesRoot) {
     fail('缺少 .agents/notes/ 目录');
   } else {
     const allowedTop = new Set(['AGENTS.md', 'proposed', 'implemented', 'archived']);
@@ -134,9 +150,11 @@ function validateRepo(rootDir) {
         fail(`.agents/notes/ 顶层仅允许 AGENTS.md、proposed/、implemented/、archived/，发现：${entry.name}`);
       }
     }
-    const allNoteFiles = walkFiles(notesRoot, (p) => p.endsWith('.md'), rootDir, fail);
-    for (const full of allNoteFiles) {
-      const rel = relative(rootDir, full).split('\\').join('/');
+    const allNotes = markdown(notesRoot);
+    for (const rel of allNotes) {
+      if (/^\.agents\/notes\/(?:implemented|archived)\//.test(rel)) publishedNotes.add(rel);
+    }
+    for (const rel of allNotes) {
       if (rel === '.agents/notes/AGENTS.md') continue;
       const base = posix.basename(rel);
       if (/^(?:INDEX|README)\.md$/i.test(base)) {
@@ -158,11 +176,7 @@ function validateRepo(rootDir) {
         fail(`未知笔记目录：${rel}`);
         continue;
       }
-      const text = fs.readFileSync(full, 'utf8');
-      const units = countUnits(text);
-      const limit = budgetSpec.defaults?.['.agents/notes/'] || 1500;
-      if (units > limit) fail(`${rel} 超出笔记字数预算（${units} > ${limit}）。`);
-      checkRelativeLinks(rootDir, rel, text, fail);
+      const text = readDoc(rel);
       if (!/^#\s+Agent Note:\s+\S+/m.test(text)) fail(`${rel} 缺少标准标题「# Agent Note: ...」`);
       const statusMatch = /^Status:\s*(proposed|implemented|archived)\s*$/m.exec(text);
       if (!statusMatch || statusMatch[1] !== stage) {
@@ -189,7 +203,7 @@ function validateRepo(rootDir) {
       }
       if (stage === 'archived') {
         const sup = /^Superseded-by:\s*(\S+)\s*$/m.exec(text);
-        if (!sup || !sup[1].startsWith('.agents/notes/') || !fs.existsSync(resolve(rootDir, sup[1]))) {
+        if (!sup || sup[1] === rel || !publishedNotes.has(sup[1])) {
           fail(`${rel} 为已归档笔记，必须用 Superseded-by: 指向现存新笔记`);
         }
       }
@@ -199,14 +213,14 @@ function validateRepo(rootDir) {
 
   // 5. Verify any `// Note: ... .agents/notes/...` code references point to real notes.
   let noteRefs = 0;
-  for (const dir of ['plugin', 'scripts']) {
-    for (const file of walkFiles(resolve(rootDir, dir), (p) => /\.[cm]?js$/.test(p), rootDir, fail)) {
-      const text = fs.readFileSync(file, 'utf8');
-      for (const m of text.matchAll(/\/\/\s*Note:[^\n]*?(\.agents\/notes\/[^\s)'"`]+\.md)/g)) {
-        noteRefs++;
-        if (!fs.existsSync(resolve(rootDir, m[1]))) {
-          fail(`${relative(rootDir, file)} 的 // Note 指向不存在的笔记：${m[1]}`);
-        }
+  const scripts = walkFiles(resolve(rootDir, 'scripts'), () => true, rootDir, fail);
+  for (const file of [...runtime, ...scripts]) {
+    if (!/\.[cm]?js$/.test(file)) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    for (const m of text.matchAll(/\/\/\s*Note:[^\n]*?(\.agents\/notes\/[^\s)'"`]+\.md)/g)) {
+      noteRefs++;
+      if (!publishedNotes.has(m[1])) {
+        fail(`${relative(rootDir, file)} 的 // Note 指向不存在的笔记或未分发的提案：${m[1]}`);
       }
     }
   }
@@ -214,8 +228,8 @@ function validateRepo(rootDir) {
   return {
     ok: errors.length === 0,
     errors,
-    budgetedDocs: checkedBudgets.size,
-    truthDocsChecked: docsMd.length,
+    budgetedDocs,
+    truthDocsChecked: docsMd.size,
     implementedNotes: implementedCount,
     codeNoteRefs: noteRefs,
     runtimeBundlePure: !errors.some((e) => e.includes('运行时')),
@@ -232,14 +246,30 @@ function runSelfTest() {
     };
     put('scripts/plugin-files.json', '["plugin.json","AGENTS.md"]');
     put('plugin/AGENTS.md', '# bad');
-    put('scripts/doc-budgets.json', JSON.stringify({ files: { 'AGENTS.md': 5, 'docs/architecture.md': 500 }, defaults: {} }));
+    put('scripts/doc-budgets.json', JSON.stringify({
+      files: {
+        'AGENTS.md': 5, 'docs/AGENTS.md': 50, 'scripts/AGENTS.md': 50, '.agents/notes/AGENTS.md': 50,
+        'docs/architecture.md': 500, '../external.md': 1, 'docs/invalid.md': 'none',
+      },
+      defaults: { '.agents/notes/': 1500, 'docs/cookbook/': 1 },
+    }));
+    put('docs/invalid.md', '# Invalid budget');
+    put('docs/cookbook/extra.md', '测试默认预算');
+    put('.agents/notes/archived/ui/2026-12-29-old.md', 'Status: archived\nSuperseded-by: .agents/notes/AGENTS.md\n');
+    put('.agents/notes/AGENTS.md', '# Rules');
+    put('docs/AGENTS.md', '# Rules');
+    put('scripts/AGENTS.md', '# Rules');
     put('AGENTS.md', '一二三四五六七八九十');
     put('docs/architecture.md', '这里以前是旧架构，见 [坏链](missing.md)。');
     put('.agents/notes/INDEX.md', '# forbidden');
     put('.agents/notes/implemented/ui/2026-12-29-bad.md', '# Agent Note: Bad\n\nStatus: implemented\n\n## Problem\nx\n\n## Decision\nx\n\n## Alternatives considered\nx\n\n## Consequences\nx\n\n## 计划\n待做\n');
     put('scripts/demo.mjs', '// ' + 'Note: broken -> ' + '.agents/notes/implemented/ui/2026-12-29-missing.md\n');
     const res = validateRepo(tmp);
-    const mustHit = ['不得包含开发治理文件', '超出字数预算', '包含历史变迁表述', '无效本地链接', '全局索引文件', '禁止残留 Proposal/Plan/计划', '指向不存在的笔记'];
+    const mustHit = [
+      '不得包含开发治理文件', '超出字数预算', '包含历史变迁表述', '无效本地链接', '全局索引文件',
+      '禁止残留 Proposal/Plan/计划', '指向不存在的笔记', '预算路径无效', '预算值无效',
+      '超出默认字数预算', '必须用 Superseded-by',
+    ];
     for (const token of mustHit) {
       if (!res.errors.some((e) => e.includes(token))) {
         throw new Error(`自测漏检：未拦截「${token}」，实际报错：${JSON.stringify(res.errors)}`);

@@ -28,5 +28,6 @@
   "sidecars/recap_pane/web/features.js",
   "sidecars/recap_pane/web/index.html",
   "sidecars/recap_pane/web/styles.css",
+  "sidecars/recap_pane/web/updates.js",
   "skills/conversation-recap/SKILL.md"
 ]

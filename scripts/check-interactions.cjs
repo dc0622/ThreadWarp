@@ -421,6 +421,110 @@ async function run() {
         drawer.top===0 && drawer.text===before.text && searches.length===submitted &&
         allTurns(await snapshot()) && !await hasBack(),{quote,located,drawer,requests:searches.slice(start)});
     },378,620);
+    await scenario('精确搜索上下文和命中数',async()=>{
+      await click('#rail [data-panel=search]');
+      await click('[data-match=literal]');
+      await send('Input.insertText',{text:'以前'});
+      await wait("document.querySelector('#turn-1 .mine .search-hit mark')");
+      const hits=await js("Array.from(document.querySelectorAll('.search-hit'),el=>({text:el.innerText,marks:Array.from(el.querySelectorAll('mark'),m=>m.textContent)}))");
+      check('同一侧两个匹配给出计数和前后文，只高亮首处',
+        hits.length===1 && hits[0].marks.length===1 && hits[0].marks[0]==='以前' &&
+        hits[0].text.includes('2处') && hits[0].text.includes('25 日以前是不是一直沿用旧方法'),hits);
+    });
+    await scenario('缺少已读基准',async()=>{
+      const downloadPath=path.join(dir,'without-bookmark');
+      fs.mkdirSync(downloadPath);
+      await chrome.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath});
+      await click('#btn-export');
+      await click('[data-export-scope=delta]');
+      const controls=await js("({download:document.querySelector('#export-download').disabled,copy:document.querySelector('#export-copy').disabled,hint:document.querySelector('#export-hint').textContent})");
+      if (!controls.download) {
+        await click('#export-download');
+        await until(()=>fs.readdirSync(downloadPath).some(name=>name.endsWith('.md')),'未下载 Markdown');
+      }
+      const files=fs.readdirSync(downloadPath).map(name=>fs.readFileSync(path.join(downloadPath,name),'utf8'));
+      const turns=files.map(md=>md.match(/^### 第 .*轮/gm));
+      check('缺少已读基准时禁止导出，避免增量简报包含全部问答',
+        controls.copy && controls.download && controls.hint.includes('已读') && !files.length,{controls,turns});
+    });
+    await scenario('收藏与已读基准',async()=>{
+      await click('#turn-2 [data-pin]');
+      await click('#turn-2 [data-bookmark]');
+      const pending=await js("document.querySelector('[data-since-turn]')?.innerText");
+      await click('[data-cfilter=pinned]');
+      const filtered=await snapshot();
+      await send('Page.reload');
+      await wait("document.querySelectorAll('.turn').length===5 && document.querySelector('#turn-2 [data-pin][aria-pressed=true]')");
+      await frames();
+      const saved=await js("!!document.querySelector('#turn-2 [data-bookmark][aria-pressed=true]')");
+      check('收藏可单独筛选，重新打开保留星标和已读基准',
+        filtered.turns.join()==='2' && pending==='AI 复盘新增 3 轮' && saved,{filtered,pending,saved});
+      const downloadPath=path.join(dir,'exports');
+      fs.mkdirSync(downloadPath);
+      await chrome.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath});
+      await click('#btn-export');
+      const read=async scope=>{
+        const filename=path.join(downloadPath,'threadwarp-'+id.slice(0,8)+'-'+scope+'.md');
+        if(await js("document.querySelector('#tool-panel').hidden"))await click('#btn-export');
+        await click('[data-export-scope='+scope+']');
+        await click('#export-download');
+        await until(()=>fs.existsSync(filename),'未下载 Markdown '+scope);
+        return fs.readFileSync(filename,'utf8');
+      };
+      const full=await read('full'),decisions=await read('decisions'),delta=await read('delta');
+      if(!await js("document.querySelector('#tool-panel').hidden"))await click('#tray-close');
+      const turns=md=>Array.from(md.matchAll(/^### 第 (\d+) 轮/gm),m=>Number(m[1]));
+      check('下载的 Markdown 区分完整、决定和增量范围，保留星标及未验证条件',
+        turns(full).join()==='1,2,3,4,5' && full.includes('第 02 轮 ★') && full.includes('尚未验证') &&
+        decisions.startsWith('# ThreadWarp 决定与待确认清单') && decisions.includes('尚未经用户确认') && !turns(decisions).length &&
+        turns(delta).join()==='3,4,5' && delta.includes('第 2 轮后新增问答（3 轮）') && !delta.includes('联合索引') &&
+        [full,decisions,delta].every(md=>!md.includes(id) && !/undefined|\[object Object\]/.test(md)),
+        {full:turns(full),decisions:turns(decisions),delta:turns(delta)});
+      await click('[data-cfilter=pinned]');
+      await click('#turn-2 [data-pin]');
+      await frames();
+      const all=await snapshot();
+      check('取消最后一个收藏后自动返回全部轮次',
+        all.turns.join()==='1,2,3,4,5' && await js("!document.querySelector('[data-cfilter=pinned]')"),all);
+      hold={match:data=>data.action==='summary'};
+      await click('[data-since-turn="2"]');
+      await until(()=>hold.event,'未捕获离线侧栏增量请求');
+      const req=JSON.parse(hold.event.request.postData);
+      const scoped=await snapshot();
+      await release();
+      await wait("!document.querySelector('#rail-ai').classList.contains('is-busy')");
+      check('按下增量复盘仅请求已读基准之后的轮次，禁用模型时不调用模型',
+        req.sinceTurn===2 && req.turn===0 && req.deferStart===true && req.confirm===true &&
+        scoped.turns.join()==='3,4,5' && !agyStats.requests,{scoped,sinceTurn:req.sinceTurn});
+      await click('[data-action=clear-bookmark]');
+    },900,1200);
+    async function letter(key) {
+      for (const type of ['keyDown','keyUp']) await send('Input.dispatchKeyEvent',{type,key,code:'Key'+key.toUpperCase()});
+    }
+    await scenario('连续切轮收藏',async()=>{
+      await letter('j');
+      await letter('p');
+      const pinned=await js("document.querySelector('[data-pin][aria-pressed=true]')?.dataset.pin");
+      await letter('p');
+      check('窄窗切轮后立即按收藏，滚动途中也选中目标轮次',pinned==='2',{pinned});
+    },280,310);
+    await scenario('快捷键跨轮次',async()=>{
+      await letter('j');
+      await wait("document.querySelector('#turn-2.kbd-focus')");
+      await latest();
+      await wait("document.querySelector('#turn-counter').textContent==='5/5'");
+      await letter('p');
+      const pinned=await js("document.querySelector('[data-pin][aria-pressed=true]')?.dataset.pin");
+      await letter('p');
+      await letter('b');
+      const bookmark=await js("document.querySelector('[data-bookmark][aria-pressed=true]')?.dataset.bookmark");
+      await letter('b');
+      await letter('o');
+      await wait("document.querySelector('#drawer').open && document.querySelector('#drawer-pos').innerText.includes('/5 轮')");
+      const drawer=await js("document.querySelector('#drawer-pos').innerText.split(' · ')[1]");
+      check('键盘切轮后用轮次导航跳到末轮，收藏、已读和原文快捷键跟随当前轮',
+        pinned==='5' && bookmark==='5' && drawer.startsWith('第 5/5 轮'),{pinned,bookmark,drawer});
+    });
     await scenario('已读范围',async()=>{
       await click('#turn-2 [data-bookmark]');
       try {
@@ -1004,7 +1108,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=63;
+  const expected=71;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});

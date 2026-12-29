@@ -53,6 +53,7 @@ function readStaticAsset(asset,nativeUpdates=false) {
     modelKey.toString(),
     readFileSync(join(WEB_DIR,'features.js'),'utf8'),
     readFileSync(join(WEB_DIR,'conversation.js'),'utf8'),
+    readFileSync(join(WEB_DIR,'updates.js'),'utf8'),
     readFileSync(asset.file, 'utf8'),
     "})();",
   ].join('\n');

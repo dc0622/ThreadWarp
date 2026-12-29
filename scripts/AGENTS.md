@@ -1,21 +1,25 @@
-# scripts/ 工程与发版测试规矩
+# 测试与发布脚本
 
-本目录承载测试、治理门禁、版本准备与三端构建。修改前须同时遵守根目录 [AGENTS.md](../AGENTS.md)。
+先读[仓库协作约定](../AGENTS.md)。命令均从仓库根目录执行。
 
-## 不可逾越的卡点
+## 构建约定
 
-- **运行时白名单**：[plugin-files.json](plugin-files.json) 必须按字典序排列、无重复、无符号链接、无 `AGENTS.md` 或开发笔记；增删 `plugin/` 内任何文件后须人工核对再更新。
-- **升级指纹只增不删**：[manage.mjs](manage.mjs) 中 `release_*` 常量与 `independent` 集合必须完整覆盖 `CHANGELOG.md` 中高于 `0.3.9` 的所有旧版；新版本一律通过 [prepare-next.mjs](prepare-next.mjs) 从可信 Git 标签计算指纹，严禁手填或覆盖旧版指纹。
-- **确定性可复现打包**：[build.mjs](build.mjs)、[package-mac.py](package-mac.py) 与 [package-source.py](package-source.py) 固定 ZIP 时间戳 `2026-01-01T00:00:00Z` 与条目权限（`.command` 为 `0755`，其余 `0644`），在任意 `TZ` 下必须逐字节一致。
-- **零隐私门禁**：所有纳入源码包的文件必须通过 `package-source.py` 的 `FORBIDDEN` 正则（禁止本机绝对路径、UUID、邮箱、常见 API 令牌与私钥块）。
-- **隔离测试铁律**：所有检查脚本必须在临时 `HOME` / `TMPDIR` 中执行，禁止真实网络外发、真实模型推理（`modelCalls === 0`）与真实剪贴板写入（`RECAP_DISABLE_OS_CLIPBOARD=1`）。
+- [plugin-files.json](plugin-files.json) 按字典序列出全部运行时文件。增删后人工复核，排除重复项、符号链接、测试、`AGENTS.md` 和开发笔记。
+- [manage.mjs](manage.mjs) 中的 `release_*` 常量与 `independent` 集合须覆盖 [CHANGELOG.md](../CHANGELOG.md) 中高于 `0.3.9` 的所有旧版。用 [prepare-next.mjs](prepare-next.mjs) 从可信标签计算指纹，禁止手填或覆盖。
+- [标准包](build.mjs)、[Mac 包](package-mac.py)和[源码包](package-source.py)固定 ZIP 时间戳为 `2026-01-01T00:00:00Z`。`.command` 权限为 `0755`，其余为 `0644`。不同时区构建的内容须逐字节一致。
+- 源码包按[文档规则](../docs/AGENTS.md)收录公开文档。文本通过 `FORBIDDEN` 检查，排除个人路径、UUID、邮箱、令牌和私钥。图片按[已审核的 SHA-256](doc-images.json)核对。
 
-## 常用单点命令
+## 验证方式
 
-- 治理与字数预算：`node scripts/check-governance.mjs`
-- 文档与图片哈希：`python3 -IB scripts/check-docs.py`
-- 离线七组核心测试：`node scripts/test-public.mjs`
-- 含 macOS 无头浏览器全套：`CHROME_BIN=<chrome-headless-shell> node scripts/test-public.mjs --desktop`
-- 版本工具回归：`node scripts/check-version.mjs`
-- 打包篡改与回退回归：`python3 -IB scripts/check-distribution.py`
-- 真实跨版升级实测：`node scripts/check-update-install.mjs <上一个可信 Mac ZIP 路径>`
+所有检查使用临时 `HOME` 与 `TMPDIR`，设置 `RECAP_DISABLE_OS_CLIPBOARD=1`。测试期间禁止外部请求、模型推理和写入系统剪贴板。
+
+| 范围 | 命令 |
+| --- | --- |
+| 治理规则自测与仓库检查 | `node scripts/check-governance.mjs --self-test && node scripts/check-governance.mjs` |
+| 文档与图片 | `python3 -IB scripts/check-docs.py` |
+| 离线测试 | `node scripts/test-public.mjs` |
+| macOS 桌面与离线测试 | `node scripts/test-public.mjs --desktop` |
+| 版本工具 | `node scripts/check-version.mjs` |
+| 分发与回退 | `python3 -IB scripts/check-distribution.py` |
+
+桌面测试的浏览器要求见[贡献指南](../CONTRIBUTING.md)。跨版升级需要上一版可信 Mac ZIP，按[发布清单](../docs/cookbook/release-checklist.md)验证。

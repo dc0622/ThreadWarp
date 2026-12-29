@@ -9,14 +9,15 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = {'安装 ThreadWarp.command', '检查安装状态.command', '恢复安装前.command', '启动增强模式.command'}
-DOCS = {'AGENTS.md', 'README.md', 'README_EN.md', 'docs/INSTALL_AGENT.md', '安装说明.md', 'LICENSE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'MAINTAINING.md', 'CHANGELOG.md'}
+DOCS = {'README.md', 'README_EN.md', 'docs/INSTALL_AGENT.md', '安装说明.md', 'LICENSE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'MAINTAINING.md', 'CHANGELOG.md'}
 SCRIPTS = {
-    'AGENTS.md', 'build.mjs', 'manage.mjs', 'release.mjs', 'desktop-link.mjs', 'package-mac.py', 'package-source.py', 'test-public.mjs',
+    'build.mjs', 'manage.mjs', 'release.mjs', 'desktop-link.mjs', 'package-mac.py', 'package-source.py', 'test-public.mjs',
     'verify-release.py', 'check-distribution.py', 'check-docs.py', 'check-governance.mjs', 'doc-budgets.json',
     'prepare-next.mjs', 'check-version.mjs', 'doc-images.json', 'test-browser.cjs', 'check-interactions.cjs', 'check-stop.cjs',
     'check-source.mjs', 'check-bridge.mjs', 'check-navigation.cjs', 'check-editorial.mjs', 'check-usage.mjs',
@@ -24,7 +25,7 @@ SCRIPTS = {
     'check-updates.mjs', 'check-update-install.mjs', 'check-update-ui.cjs', 'test-shell.cjs',
 }
 IMAGES = {'docs/images/' + name + '.png' for name in
-          ('recap', 'search', 'dark', 'keyword-menu', 'source-highlight', 'entry-wide', 'entry-compact', 'update-prompt')}
+          ('recap', 'search', 'dark', 'keyword-menu', 'source-highlight', 'entry-wide', 'entry-compact', 'update-prompt', 'workflow')}
 PANE = 'plugin/sidecars/recap_pane/'
 inventory = ROOT / 'scripts/plugin-files.json'
 if inventory.resolve() != inventory or not inventory.is_file():
@@ -36,24 +37,42 @@ if not isinstance(relative, list) or relative != sorted(set(relative)) or not al
 PLUGIN = {'plugin/' + name for name in relative}
 
 
-def collect_markdown(base):
-    found = set()
-    target = ROOT / base
-    if not target.exists():
-        return found
-    if target.resolve() != target or not target.is_dir():
-        raise ValueError('Invalid markdown directory: ' + base)
-    for item in target.rglob('*.md'):
-        if item.is_symlink() or not item.is_file() or item.resolve() != item:
-            raise ValueError('Linked markdown file: ' + str(item))
-        rel = item.relative_to(ROOT).as_posix()
-        if not all(re.fullmatch(r'(?:\.agents|[A-Za-z0-9][A-Za-z0-9_.-]*)', part) for part in rel.split('/')):
-            raise ValueError('Invalid markdown path: ' + rel)
-        found.add(rel)
-    return found
+def public_governance_docs():
+    # Named budgets double as the reviewed inventory. Directory budgets cover
+    # work in progress, but do not authorize publishing it. No Git is needed.
+    budgets = ROOT / 'scripts/doc-budgets.json'
+    if budgets.resolve() != budgets or not budgets.is_file():
+        raise ValueError('Missing or linked documentation budgets')
+    named = json.loads(budgets.read_bytes())['files']
+    rules = {'AGENTS.md', 'scripts/AGENTS.md', 'docs/AGENTS.md', '.agents/notes/AGENTS.md'}
+    if not isinstance(named, dict) or not rules <= named.keys():
+        raise ValueError('Missing governance rules in the documentation inventory')
+    for rel in named.keys() - rules:
+        if not re.fullmatch(r'docs/(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*\.md', rel):
+            raise ValueError('Invalid public document path: ' + rel)
+
+    # Decision notes have no global index. Include only the public lifecycle
+    # stages. check-governance validates categories, names, status and links.
+    docs = set(named)
+    for stage in ('implemented', 'archived'):
+        base = ROOT / '.agents/notes' / stage
+        if base.resolve() != base:
+            raise ValueError('Linked note directory: ' + stage)
+        if not base.exists():
+            continue
+        for category in base.iterdir():
+            if category.name == '.DS_Store' and not category.is_symlink() and category.is_file():
+                continue
+            if category.is_symlink() or not category.is_dir() or not re.fullmatch('[a-z]+', category.name):
+                raise ValueError('Invalid note directory: ' + category.name)
+            for item in category.glob('*.md'):
+                if not re.fullmatch(r'\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*\.md', item.name):
+                    raise ValueError('Invalid note name: ' + item.name)
+                docs.add(item.relative_to(ROOT).as_posix())
+    return docs
 
 
-GOVERNANCE_DOCS = collect_markdown('docs') | collect_markdown('.agents/notes')
+GOVERNANCE_DOCS = public_governance_docs()
 FILES = DOCS | GOVERNANCE_DOCS | COMMANDS | PLUGIN | IMAGES | {'scripts/' + script for script in SCRIPTS}
 FORBIDDEN = re.compile(
     r'/(?:Users|home|private/var/folders)/[\w.@+-][^/\n]*?/|[A-Z]:\\Users\\[^\\\s]+\\'
@@ -179,6 +198,7 @@ def verify(data, folder, inputs, version):
             if rel in COMMANDS and shutil.which('zsh'):
                 run('zsh', '-n', rel)
         run(node, 'scripts/check-governance.mjs')
+        run(sys.executable, '-IB', 'scripts/check-docs.py')
         run(node, 'scripts/test-public.mjs')
         run(node, 'scripts/build.mjs')
         plugin_zip = checkout / 'dist' / ('conversation-recap-sidecar-v' + version + '.zip')

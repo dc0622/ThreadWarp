@@ -61,7 +61,7 @@ h2{font-size:17px;line-height:1.4;letter-spacing:-.025em}
 .primary-btn.run svg{width:14px}
 .primary-btn.is-busy{background:var(--rail);color:var(--ink)}
 .engine-line{margin:9px 0 12px;gap:5px;flex-wrap:wrap}
-.engine-actions{display:inline-flex;align-items:center;gap:6px;flex:none;margin-left:auto}
+.engine-actions{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap;max-width:100%;margin-left:auto}
 .engine-tool{font-size:11.5px;color:var(--soft);padding:2px 6px;border-radius:7px;gap:4px;white-space:nowrap}
 .engine-tool svg{width:13px;height:13px}
 .engine-tool[aria-expanded=true]{background:var(--mint);color:var(--teal);font-weight:600}
@@ -267,15 +267,53 @@ select{width:100%;background:var(--rail);border:1px solid var(--rule);font-size:
 #update-new::before{content:'→';margin-right:9px;color:var(--soft)}
 #update-info{color:var(--sub);font-size:12px}
 #update-card[data-state=error] #update-info{color:var(--danger-ink)}
-#update-actions,#update-settings{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin-top:12px}
+#update-shortcut{position:relative;color:var(--teal);background:var(--mint)}
+#update-shortcut[data-badge]::after{content:'';position:absolute;top:-2px;right:-2px;width:7px;height:7px;background:var(--teal);border-radius:50%}
+#update-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin-top:12px}
 #update-actions button{min-height:32px}
 #update-later{padding-inline:13px;border-radius:99px}
 #update-skip{color:var(--soft)}
-#update-settings{border-top:1px solid var(--rule);padding-top:9px;justify-content:space-between;color:var(--sub);font-size:12px}
+#update-card[data-prompt] :is(.about-title,.about-name,#community),
 #update-card[data-prompt][data-state=available] #update-settings{display:none}
-#update-settings label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;min-height:26px}
-#update-auto{margin:0;width:15px;height:15px;accent-color:var(--teal);cursor:pointer}
-#update-policy{flex-basis:100%;font-size:11.5px;color:var(--soft)}
+#update-card:not([data-prompt]){
+  top:12px;bottom:auto;width:min(520px,calc(100% - var(--tools) - 18px));background:var(--flat);
+  border-color:var(--rule);box-shadow:0 12px 48px #10192829,0 2px 8px #1019280a;
+}
+.about-title,.auto-row,.activity-bar,.activity-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.about-title{font-size:16px;font-weight:650;letter-spacing:-.025em;justify-content:flex-start;margin:0 0 14px}
+.about-title .brand-mark{display:grid;width:23px;height:23px;border-radius:7px}
+.about-title svg{width:18px;height:18px}
+#update-card:not([data-prompt]) [role=status]{display:flex;flex-direction:column;align-items:flex-start;border-top:1px solid var(--rule);padding-top:10px}
+#update-card:not([data-prompt]) .update-versions{order:-1;margin:0 0 4px;gap:4px 7px;padding-right:92px;min-height:28px}
+.about-name{color:var(--ink);font-size:14px;font-weight:600}
+#update-card:not([data-prompt]) #update-current{font-size:11px;font-weight:600;background:var(--rail);border-radius:30px;padding:1px 7px}
+#update-card:not([data-prompt]) #update-heading{font-size:13px;padding-right:0;color:var(--teal);margin:2px 0}
+#update-check{font-size:12px;padding:5px 10px;border-radius:20px;font-weight:550}
+#update-card:not([data-prompt]) #update-check{position:absolute;top:64px;right:16px}
+#update-check::before{content:'↻';font-size:15px;line-height:1}
+#update-settings{margin-top:12px}
+.auto-row,#community{border-top:1px solid var(--rule);padding-top:12px}
+.auto-row{cursor:pointer}
+#update-auto{flex:none;appearance:none;position:relative;margin:0;width:34px;height:20px;border-radius:20px;background:light-dark(#c4c6cd,#53545a);cursor:pointer}
+#update-auto:checked{background:var(--teal)}
+#update-auto::before{content:'';position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002}
+#update-auto:checked::before{left:16px}
+#update-policy,#activity-list small,.activity-foot{font-size:11.5px;color:var(--soft)}
+#update-policy{display:block;margin-top:2px}
+#community{margin-top:12px}
+.activity-bar label{font-weight:600;margin-right:auto;white-space:nowrap}
+#activity-feed{width:auto;font-size:12px;max-width:65%;background:var(--flat);border:1px solid var(--rule);border-radius:9px;padding:5px;white-space:nowrap}
+#activity-refresh{padding:5px;color:var(--teal)}
+#activity-list{background:var(--paper);color:var(--sub);padding:11px 13px;border-radius:12px;margin:10px 0 7px;font-size:12px}
+#activity-list strong,#activity-list small{display:block}
+#activity-list strong{font-size:13px;color:var(--ink);font-weight:550;margin-top:2px}
+#activity-list small{color:var(--teal);font-weight:550}
+#activity-list div+div{border-top:1px solid var(--rule);margin-top:8px;padding-top:8px}
+#activity-list ul{margin:7px 0 0;padding-left:16px}
+#activity-list li+li{margin-top:4px}
+.activity-foot a{display:inline-flex;align-items:center;gap:3px;color:var(--teal);text-decoration:none}
+.activity-foot a:hover{text-decoration:underline}
+.activity-foot svg{width:12px;height:12px}
 #update-card [aria-disabled=true]{cursor:progress;opacity:.68}
 @media (max-width:340px),(max-height:350px) {
   #update-card{padding:12px;bottom:7px;max-height:calc(100dvh - 14px)}
@@ -283,8 +321,24 @@ select{width:100%;background:var(--rail);border:1px solid var(--rule);font-size:
   #update-close{top:4px;right:4px}
   #update-actions,#update-settings{gap:3px 7px;margin-top:8px}
   #update-install,#update-later{font-size:12px;padding:5px 9px;min-height:29px}
-  #update-settings{padding-top:5px}
+  #update-card:not([data-prompt]){top:7px}
+  #update-card:not([data-prompt]) #update-check{top:50px;right:10px;padding:4px 6px;font-size:11px}
+  #update-card:not([data-prompt]) .update-versions{padding-right:74px}
+  #update-card:not([data-prompt]) .about-title{margin-bottom:7px}
+  .activity-bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px}
+  .activity-bar label{grid-column:1/-1}
+  #activity-feed{max-width:100%;width:100%}
+  #update-card:not([data-prompt]) [role=status],.auto-row,#community{padding-top:7px}
   #update-policy{font-size:11px}
+}
+@media(max-width:340px){
+  #update-card:not([data-prompt]) .about-title{font-size:13px;min-height:23px}
+  #update-card:not([data-prompt]) .about-title .brand-mark,#update-card:not([data-prompt]) .about-name{display:none}
+  #update-card:not([data-prompt]) #update-check{right:33px;top:11px}
+  #update-card:not([data-prompt]) #update-check::before{display:none}
+  #update-card:not([data-prompt]) .update-versions{padding-right:0;min-height:20px}
+  #update-card:not([data-prompt]) #update-skip{font-size:11px;padding:2px 0}
+  #update-card:not([data-prompt]) #update-actions{gap:5px}
 }
 .empty{display:flex;flex-direction:column;gap:12px;align-items:center;padding:32px 10px;text-align:center;color:var(--soft)}
 .meta-tag{display:inline-block;padding:4px 7px}

@@ -5,7 +5,7 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
-import {latestRelease,downloadRelease,validVersion,isNewer,validRelease,ReleaseError} from './github-release.mjs';
+import {latestRelease,communityActivity,downloadRelease,validVersion,isNewer,validRelease,ReleaseError} from './github-release.mjs';
 import {isInstallMessage} from './install-update.mjs';
 
 const minute=60_000, interval=2*minute, snooze=24*60*minute;
@@ -99,6 +99,7 @@ function validRequest(data){
     !Object.hasOwn(data,'action'))return false;
   const count=Object.keys(data).length;
   if(['status','poll','check'].includes(data.action))return count===1;
+  if(data.action==='activity')return count===2 && Object.hasOwn(data,'feed') && ['commits','releases'].includes(data.feed);
   if(data.action==='configure')return count===2 && Object.hasOwn(data,'enabled') && typeof data.enabled==='boolean';
   return ['install','skip','later','shown'].includes(data.action) && count===2 &&
     Object.hasOwn(data,'version') && validVersion(data.version);
@@ -148,6 +149,7 @@ function view(s,current,now,prompt=false){
     available?'available':s.release?'current':'idle';
   const result={ok:state!=='error',current,latest:installed?s.completed.version:latest,enabled:s.enabled,
     state,prompt,muted,checkedAt:s.checkedAt||0};
+  if(s.release?.publication && result.latest===s.release.version)result.publication=s.release.publication;
   if(state==='error'){
     result.error=s.issue.message;
     result.canRetry=!!s.issue.install && available;
@@ -155,7 +157,7 @@ function view(s,current,now,prompt=false){
   return result;
 }
 
-export function createUpdates({current,install,installedVersion,readOutcome,home=homedir(),now=Date.now,lookup=latestRelease,download=downloadRelease}){
+export function createUpdates({current,install,installedVersion,readOutcome,home=homedir(),now=Date.now,lookup=latestRelease,download=downloadRelease,activity=communityActivity}){
   if(!validVersion(current) || typeof install!=='function')throw Error('无效的更新配置。');
   let timer,stopped=false;
   const edit=fn=>transaction(home,s=>{
@@ -208,6 +210,7 @@ export function createUpdates({current,install,installedVersion,readOutcome,home
       }else{
         if(!same(s.release,release) || manual || !s.issue?.install)delete s.issue;
         s.release={version:release.version,size:release.size,sha256:release.sha256};
+        if(release.publication)s.release.publication=release.publication;
         s.checkedAt=time;
         s.next=time+interval;
         delete s.failures;
@@ -254,10 +257,29 @@ export function createUpdates({current,install,installedVersion,readOutcome,home
       }catch{if(attempt<2)await delay(80*(attempt+1));}
     }
   }
+  // Only an explicitly selected view uses this in-memory cache. A failed
+  // activity fetch cannot mark an installation failed or suppress a release.
+  const feeds=new Map();
+  function readActivity(feed){
+    const prior=feeds.get(feed);
+    if(prior && (prior.pending || recent(prior.until,now(),60*minute)))return prior.promise;
+    const entry={pending:true};
+    entry.promise=Promise.resolve().then(()=>activity(feed)).then(items=>{
+      entry.until=now()+15_000;
+      return {ok:true,items,checkedAt:now()};
+    }).catch(error=>{
+      const known=error instanceof ReleaseError;
+      entry.until=now()+(known && error.retryAfter || 5000);
+      return {ok:false,error:known?error.message:connection};
+    }).finally(()=>{entry.pending=false;});
+    feeds.set(feed,entry);
+    return entry.promise;
+  }
   async function handle(data){
     if(!validRequest(data))return failure(current,'不支持的更新操作。');
     const {action,version}=data;
     try{
+      if(action==='activity')return stopped?{ok:false,error:unavailable}:readActivity(data.feed);
       if(action==='check')return await check(true);
       if(action==='configure'){
         const state=await edit((s,time)=>{

@@ -175,7 +175,9 @@ def main():
     missing_docs = set(DOCS) - inputs.keys()
     check(not missing_docs, '源码包清单缺少文档 ' + ', '.join(sorted(missing_docs)))
     # Parse Markdown with universal newlines so a CRLF fence cannot hide later links.
-    docs = {name: inputs[name].decode('utf-8').replace('\r\n', '\n').replace('\r', '\n') for name in DOCS}
+    # A local link can work in a checkout but fail for readers of the source ZIP.
+    docs = {name: data.decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
+            for name, data in inputs.items() if name.endswith('.md')}
     intro = HISTORY.split(visible(docs['README.md']), 1)[0]
     en_intro = HISTORY.split(visible(docs['README_EN.md']), 1)[0]
     version, logo = verify_versions(inputs, docs, intro)
@@ -185,6 +187,14 @@ def main():
     for name, text in docs.items():
         for image, target in links(visible(text)):
             url = urlsplit(target.strip())
+            if url.scheme == 'sidecar':
+                plugin_id = json.loads(inputs['plugin/plugin.json'])['name']
+                check(name == 'plugin/skills/conversation-recap/SKILL.md' and not image
+                      and target == f'sidecar://{plugin_id}/recap_pane/'
+                      and 'plugin/sidecars/recap_pane/sidecar.json' in inputs,
+                      name + ' 插件入口与安装标识或侧栏目录不符')
+                count += 1
+                continue
             if url.scheme or url.netloc:
                 check(url.scheme in {'https', 'http', 'mailto'}, name + ' 包含不支持的链接 ' + target)
                 continue

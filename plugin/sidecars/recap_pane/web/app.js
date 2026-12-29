@@ -139,7 +139,6 @@ const state = {
   copySeq: 0,
   lastCacheNote: '',
   pollInFlight: false,
-  kbdTurn: 0,
 };
 
 const storageKey = (convId) => `recap:v1:${convId}:bookmark`;
@@ -370,7 +369,6 @@ function resetForSessionSwitch(nextConvId) {
   state.errorText = '';
   state.sinceBookmark = false;
   state.chatFilter = 'all';
-  state.kbdTurn = 0;
   state.decisionFilter = 'active';
   state.moduleFilter = 'all';
   state.lastCacheNote = '';
@@ -1344,6 +1342,8 @@ document.addEventListener('click', (e) => {
     for (const el of document.querySelectorAll('[data-export-scope]')) {
       el.setAttribute('aria-pressed', String(el.dataset.exportScope === state.exportScope));
     }
+    $('export-status').textContent = '';
+    syncExportControls();
     return;
   }
   if (d.dfilter) {
@@ -1394,13 +1394,25 @@ document.addEventListener('click', (e) => {
 // =========================================================================
 // Structured Markdown Export & Read-Only Environment Compatibility Check
 // =========================================================================
+const localExportHint = $('export-hint').textContent;
+function syncExportControls() {
+  const missing = state.exportScope === 'delta' && !getBookmark();
+  $('export-hint').textContent = missing ? '请先在对话中标记「已读至此」，再导出后续轮次。' : localExportHint;
+  $('export-copy').disabled = $('export-download').disabled = missing || !state.recap;
+}
+
 function buildMarkdownExport(scope = state.exportScope) {
   const recap = state.recap;
   if (!recap) return '';
   const shortId = state.boundConvId ? state.boundConvId.slice(0, 8) : 'session';
   const bm = getBookmark();
+  // Another pane can clear the bookmark after the export panel opens.
+  if (scope === 'delta' && !bm) {
+    syncExportControls();
+    return '';
+  }
   const lines = [];
-  const titleMap = { full: '对话复盘', decisions: '决定与待确认清单', delta: bm > 0 ? `第 ${bm} 轮后增量简报` : '对话复盘' };
+  const titleMap = { full: '对话复盘', decisions: '决定与待确认清单', delta: `第 ${bm} 轮后增量简报` };
   lines.push(`# ThreadWarp ${titleMap[scope] || '对话复盘'} (#${shortId})`, '');
   lines.push(`- 轮次：共 ${recap.analyzedThroughTurn} 轮${bm > 0 ? ` · 已读基准 T${bm}` : ''}`);
   if (smart.entriesModel?.label) lines.push(`- 复盘引擎：${smart.entriesModel.label}（AI 已核对 ${smart.pairs.size} 轮）`);
@@ -1409,7 +1421,7 @@ function buildMarkdownExport(scope = state.exportScope) {
 
   if (scope === 'decisions' || scope === 'delta') {
     const view = recap.effectiveDecisionsView || {};
-    const items = (recap.items || []).filter((it) => scope !== 'delta' || bm === 0 || it.lastUpdatedAtTurn > bm);
+    const items = (recap.items || []).filter((it) => scope !== 'delta' || it.lastUpdatedAtTurn > bm);
     const groups = [
       ['当前生效', new Set(view.activeIds || [])],
       ['待确认', new Set(view.pendingConfirmationIds || [])],
@@ -1427,8 +1439,8 @@ function buildMarkdownExport(scope = state.exportScope) {
     if (scope === 'decisions') return lines.join('\n').trim() + '\n';
   }
 
-  const turns = (recap.turnSummaries || []).filter((ts) => scope !== 'delta' || bm === 0 || ts.turnIndex > bm);
-  lines.push(scope === 'delta' && bm > 0 ? `## 第 ${bm} 轮后新增问答（${turns.length} 轮）` : `## 逐轮问答（${turns.length} 轮）`, '');
+  const turns = (recap.turnSummaries || []).filter((ts) => scope !== 'delta' || ts.turnIndex > bm);
+  lines.push(scope === 'delta' ? `## 第 ${bm} 轮后新增问答（${turns.length} 轮）` : `## 逐轮问答（${turns.length} 轮）`, '');
   for (const ts of turns) {
     const enhanced = entryFor(ts.turnIndex);
     const pairs = enhanced?.pairs?.length ? enhanced.pairs : ts.localPairs?.length ? ts.localPairs : null;
@@ -1538,236 +1550,6 @@ window.addEventListener('message', (ev) => {
   if (ev.data?.type === 'recap-set-conversation') onResumeCheck();
 });
 setInterval(pollIndexChanges, 4000);
-
-// Only the native sidecar has an update service. No conversation fields,
-// links or filenames are needed for any of these requests.
-function installUpdateControls() {
-  const card=$('update-card'), title=$('page-title'), entry=$('update-open');
-  const brand=document.createElement('button');
-  brand.type='button';
-  brand.id='update-brand';
-  brand.textContent=title.textContent;
-  brand.setAttribute('aria-controls',card.id);
-  brand.setAttribute('aria-expanded','false');
-  title.replaceChildren(brand);
-  entry.prepend($('runtime-version'));
-  entry.hidden=false;
-  const close=$('update-close'), auto=$('update-auto'), install=$('update-install'), check=$('update-check');
-  const actions=$('update-actions'), later=$('update-later'), skip=$('update-skip');
-  const labels={
-    idle:'ThreadWarp 更新', checking:'正在检查更新', current:'已是最新版本',
-    available:'ThreadWarp 有新版本', installing:'正在更新 ThreadWarp',
-    installed:'新版已安装', error:'更新遇到问题', unsupported:'当前无法更新',
-  };
-  let info={state:'idle',current:runtimeVersion}, owner=null, offer=null, frame=0, active=null, timer, awaitingInstall=false;
-  const write=(node,text)=>{if(node.textContent!==text)node.textContent=text;};
-  const working=()=>info.state==='checking' || info.state==='installing';
-  const canPrompt=()=>!document.hidden && !smart.panel && !smart.source && !smart.job &&
-    !smart.fastLoading && !smart.jumpBusy && !$('drawer').open && $('toast').hidden &&
-    !document.activeElement?.matches('input,textarea,select,[contenteditable=true]');
-  function paint(){
-    const focused=document.activeElement;
-    const stage=active?.action==='install'?'installing':active?.action==='check'?'checking':info.state;
-    const busy=stage==='installing' || stage==='checking';
-    const ready=stage==='available', retry=stage==='error' && info.canRetry===true && !!info.latest;
-    const offered=ready || retry;
-    const restart=stage==='installed' || (stage==='unsupported' && !!info.latest);
-    const badge=(ready && info.enabled && !info.muted) || restart || retry;
-    const label=restart?'重启后生效':stage==='installing'?'更新中':badge?'有新版本':'版本与更新';
-    brand.toggleAttribute('data-badge',badge);
-    brand.title='ThreadWarp '+runtimeVersion+' · '+label;
-    brand.setAttribute('aria-description',brand.title);
-    write($('update-label'),label);
-    card.dataset.state=stage;
-    card.setAttribute('aria-busy',String(busy));
-    write($('update-heading'),restart && stage==='unsupported'?'重启后生效':labels[stage]);
-    write($('update-current'),'当前 v'+runtimeVersion);
-    const next=$('update-new');
-    next.hidden=!info.latest || info.latest===runtimeVersion || !(offered || stage==='installed' || stage==='installing');
-    write(next,next.hidden?'':'v'+info.latest);
-    const when=new Date(info.checkedAt);
-    const message={
-      idle:'检查是否有可用的新版本。', checking:'正在向 GitHub 查询正式版。',
-      current:info.checkedAt>0 && !isNaN(when)
-        ?'上次检查 '+when.toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'已完成检查。',
-      available:'安装后，请完全退出并重新打开 Antigravity。',
-      installing:'正在下载、校验并安装。请保持 Antigravity 运行。',
-      installed:'请先另存未发送的草稿，等回复结束并保存工作，再用 ⌘Q 完全退出并重新打开 Antigravity。',
-      unsupported:info.error || '请在 Mac 版 Antigravity 中检查更新。',
-      error:info.error || '暂时无法检查更新，请稍后重试。',
-    };
-    write($('update-info'),message[stage]);
-    actions.hidden=!offered && stage!=='installing';
-    later.hidden=skip.hidden=!ready;
-    write(install,retry?'重试更新':stage==='installing'?'正在更新…':'立即更新');
-    $('update-settings').hidden=stage==='installed' || stage==='unsupported';
-    write(check,stage==='checking'?'正在检查…':stage==='error'?'重新检查':'检查更新');
-    if(active?.action!=='configure')auto.checked=info.enabled===true;
-    const locked=busy || !!active && !active.read;
-    for(const button of [install,check,later,skip])button.setAttribute('aria-disabled',String(locked));
-    auto.setAttribute('aria-disabled',String(stage==='installing' || !!active && !active.read || typeof info.enabled!=='boolean'));
-    if(!card.hidden && card.contains(focused) && !focused.getClientRects().length)
-      close.focus({preventScroll:true});
-  }
-  function clearOffer(){
-    offer=null;
-    if(frame)cancelAnimationFrame(frame);
-    frame=0;
-  }
-  function show(button){
-    if(button)clearOffer();
-    owner=button;
-    card.toggleAttribute('data-prompt',!button);
-    card.hidden=false;
-    card.scrollTop=0;
-    for(const item of [entry,brand])item.setAttribute('aria-expanded','true');
-    // A background prompt never grabs focus from the reader.
-    if(button)close.focus({preventScroll:true});
-  }
-  function dismiss(restore=false,action='',silent=false){
-    if(card.hidden)return;
-    // A manual visit may have shown a new release before the next poll.
-    // Closing it should not immediately produce a second, automatic prompt.
-    const defer=action || (info.state==='available' && !info.muted && (!offer || restore)?'later':'');
-    const target=owner;
-    card.hidden=true;
-    clearOffer();
-    owner=null;
-    for(const item of [entry,brand])item.setAttribute('aria-expanded','false');
-    if(restore)target?.focus({preventScroll:true});
-    if(defer && !silent)void request(defer,{version:info.latest});
-  }
-  function expireOffer(){
-    if(!offer)return;
-    // Count from the start of the poll. A suspended or slow window cannot
-    // revive an old 90-second reservation now owned by another window.
-    const age=Date.now()-offer.start;
-    if(age>=0 && age<90000)return;
-    clearOffer();
-    if(!owner && !card.hidden)dismiss(false,'',true);
-  }
-  function presentOffer(){
-    expireOffer();
-    if(!offer || owner || !canPrompt())return;
-    if(card.hidden)show(null);
-    if(frame)return;
-    const ticket=offer;
-    // Allow a paint before checking that the prompt actually reached the
-    // visible pane. A hidden window or covered button is not an impression.
-    frame=requestAnimationFrame(()=>{
-      frame=requestAnimationFrame(()=>{
-        frame=0;
-        expireOffer();
-        if(offer!==ticket || owner || !canPrompt() || card.hidden || !card.isConnected ||
-           card.dataset.state!=='available' || info.latest!==ticket.version ||
-           !card.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return;
-        const r=install.getBoundingClientRect();
-        if(!r.width || !r.height || !install.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)))return;
-        clearOffer();
-        // This receipt cannot lock the controls or redraw over a later click.
-        void postTo('update',{action:'shown',version:ticket.version},AbortSignal.timeout(5000)).catch(()=>{});
-      });
-    });
-  }
-  async function request(action,params={}){
-    const read=action==='status' || action==='poll';
-    if(active && (read || !active.read))return;
-    active?.controller.abort();
-    clearTimeout(timer);
-    const task=active={action,read,start:Date.now(),controller:new AbortController()};
-    if(!read)paint();
-    let timeout;
-    try{
-      const result=await Promise.race([
-        postTo('update',{action,...params},task.controller.signal),
-        new Promise((_,reject)=>{timeout=setTimeout(()=>{task.controller.abort();reject(Error());},action==='install'?90000:20000);}),
-      ]);
-      if(active!==task)return;
-      if(!result || !Object.hasOwn(labels,result.state) || result.current!==runtimeVersion ||
-        (result.latest && (typeof result.latest!=='string' || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(result.latest))) ||
-        (result.state==='available' && (!result.latest || result.ok!==true)))throw Error();
-      // Other windows share these preferences. Retire a muted or superseded
-      // offer without writing a new snooze over the other window's choice.
-      if(action==='status' && !card.hidden && !owner && info.state==='available' && result.state!=='unsupported'){
-        if(result.muted || !result.enabled || result.state==='current' || result.state==='idle' ||
-           (result.state==='available' && result.latest!==info.latest))dismiss(false,'',true);
-        else if(result.state==='checking' || result.state==='error' && !result.canRetry)return;
-      }
-      info=result;
-      if(action==='poll' && result.prompt===true && card.hidden)offer={version:result.latest,start:task.start};
-      if(info.state!=='available' || info.latest!==offer?.version || info.muted || !info.enabled)clearOffer();
-    }catch{
-      if(active!==task)return;
-      info={...info,ok:false,state:'error',canRetry:false,error:'未能连接更新服务。请稍后重新检查。'};
-      clearOffer();
-    }finally{
-      clearTimeout(timeout);
-      if(active===task){
-        active=null;
-        paint();
-        presentOffer();
-        // A user may have put the progress card away while reading.
-        if(awaitingInstall && !working() && (!card.hidden || canPrompt())){
-          awaitingInstall=false;
-          if(card.hidden)show(null);
-        }
-        if((action==='later' || action==='skip') && !info.ok)toast('未能保存提醒设置，请稍后重试。');
-        if(working() && !document.hidden)timer=setTimeout(refresh,1000);
-      }
-    }
-  }
-  function refresh(){
-    expireOffer();
-    if(document.hidden)return;
-    void request(card.hidden && !working() && canPrompt()?'poll':'status');
-  }
-  for(const button of [entry,brand])button.onclick=()=>{
-    if(!card.hidden && owner){dismiss();return;}
-    show(button);
-    void request('status');
-  };
-  check.onclick=()=>{if(check.getAttribute('aria-disabled')!=='true')void request('check');};
-  auto.onclick=e=>{
-    if(auto.getAttribute('aria-disabled')==='true'){e.preventDefault();return;}
-    void request('configure',{enabled:auto.checked});
-  };
-  install.onclick=e=>{
-    if(!e.isTrusted || card.hidden || actions.hidden || install.getAttribute('aria-disabled')==='true' || !info.latest ||
-       !(info.state==='available' || (info.state==='error' && info.canRetry===true)))return;
-    awaitingInstall=true;
-    void request('install',{version:info.latest});
-  };
-  close.onclick=()=>dismiss(true);
-  for(const [button,action] of [[later,'later'],[skip,'skip']]){
-    button.onclick=()=>{if(button.getAttribute('aria-disabled')!=='true')dismiss(true,action);};
-  }
-  document.addEventListener('click',e=>{
-    if(!card.hidden && !card.contains(e.target) && !entry.contains(e.target) && !brand.contains(e.target))dismiss();
-  },true);
-  document.addEventListener('keydown',e=>{
-    if(card.hidden || $('drawer').open)return;
-    if(e.key==='Escape' && !e.isComposing){
-      e.preventDefault();
-      e.stopPropagation();
-      dismiss(card.contains(e.target));
-    }else if((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==='f')dismiss();
-    else if(e.key==='Tab' && card.contains(e.target)){
-      const buttons=[...card.querySelectorAll('button,input')].filter(el=>el.getClientRects().length);
-      if(e.target===(e.shiftKey?buttons[0]:buttons.at(-1))){
-        if(owner)e.preventDefault();
-        dismiss(true);
-      }
-    }
-  },true);
-  paint();
-  refresh();
-  setTimeout(refresh,2000);
-  setTimeout(refresh,8000);
-  setInterval(refresh,15000);
-  document.addEventListener('visibilitychange',refresh);
-  card.addEventListener('scroll',presentOffer,{passive:true});
-  window.addEventListener('resize',presentOffer);
-}
 
 // Initial boot
 if(typeof runtimeVersion==='string' && $('runtime-version')){

@@ -1,52 +1,66 @@
-# 实操手册：ThreadWarp 正式版发布验收清单
+# ThreadWarp 正式版发布清单
 
-发版前在干净的完整 Git 仓库（含上一版可信标签）顺序执行以下步骤。不要在同一 `dist/` 目录并行构建或混放旧版 ZIP。
+从完整 Git 仓库根目录执行。构建环境和人工验收范围见[维护手册](../../MAINTAINING.md)。任一步失败先停止发布，修复后用同一份源码重跑受影响的检查。
 
-## 步骤 1：准备版本号与变更记录
+## 1. 准备版本
 
-1. 先预览版本变更，核对上一版标签与插件指纹后再写入：
+在开发分支将 `NEXT_VERSION` 设为目标版本号，使用三段数字且不带 `v`。先预览，核对上版可信标签、提交与插件指纹。
 
 ```sh
-node scripts/prepare-next.mjs <新版本号>
-node scripts/prepare-next.mjs <新版本号> --write
+node scripts/prepare-next.mjs "${NEXT_VERSION:?请设置目标版本号}"
 ```
 
-2. 在 `CHANGELOG.md` 首个二级标题写入 `## <新版本号>`，并同步更新 `README.md` 与 `README_EN.md` 的更新日志节。
-3. 将上一版可信 Mac ZIP 归档到 `.work/` 目录外备测，清空旧 `dist/` 目录。
-
-## 步骤 2：运行全量离线、桌面与治理验收
+核对无误后写入并审阅变更。
 
 ```sh
-node scripts/check-governance.mjs
-CHROME_BIN=<chrome-headless-shell> node scripts/test-public.mjs --desktop
-node scripts/check-version.mjs
-python3 -IB scripts/check-docs.py
+node scripts/prepare-next.mjs "${NEXT_VERSION:?请设置目标版本号}" --write &&
+git diff --check &&
+git diff
+```
+
+仅在 [CHANGELOG.md](../../CHANGELOG.md) 首个二级标题下记录新版本变化。核对中英文首页的版本、下载链接和截图。保留旧包与恢复备份，选用没有历史产物的 `dist/` 目录。
+
+## 2. 运行隔离检查
+
+在 macOS 按[贡献指南](../../CONTRIBUTING.md)设置并导出 `CHROME_BIN`。核对离线和桌面检查结果，确认无外部请求和模型调用。
+
+```sh
+node scripts/check-governance.mjs --self-test &&
+node scripts/check-governance.mjs &&
+node scripts/test-public.mjs --desktop &&
+node scripts/check-version.mjs &&
+python3 -IB scripts/check-docs.py &&
 python3 -IB scripts/check-distribution.py
 ```
 
-全部命令必须以退出码 `0` 通过，且确认无模型调用、无外部请求。
+## 3. 顺序构建并验证升级与恢复
 
-## 步骤 3：顺序构建三端产物并实测跨版升级
+将 `PREVIOUS_MAC_ZIP` 设为已核对 SHA-256 的上一版 Mac ZIP 绝对路径，保留下载时的原始文件名。禁止在同一输出目录并行构建。
 
 ```sh
-node scripts/build.mjs
-python3 -IB scripts/package-mac.py
-node scripts/check-update-install.mjs <上版可信 Mac ZIP 路径>
-python3 -IB scripts/package-source.py
-python3 -IB scripts/verify-release.py --write-checksums
-python3 -IB scripts/verify-release.py
+test -f "${PREVIOUS_MAC_ZIP:?请设置上版 Mac ZIP 路径}" &&
+node scripts/build.mjs &&
+python3 -IB scripts/package-mac.py &&
+node scripts/check-update-install.mjs "$PREVIOUS_MAC_ZIP" &&
+python3 -IB scripts/package-source.py &&
+python3 -IB scripts/verify-release.py --write-checksums &&
+python3 -IB scripts/verify-release.py &&
 (cd dist && shasum -a 256 -c SHA256SUMS)
 ```
 
-## 步骤 4：提交、打标签与草稿发布核验
+## 4. 核对提交与发布附件
 
-1. 核对 `git status` 与 `git diff --check`，确认无本机路径、备份目录或构建产物混入提交。
-2. 合并到 `main` 后打带注释标签 `v<新版本号>` 并推送：
+审阅文件清单与提交，合入 `main`。确认提交与验收源码一致后在干净工作树创建带注释标签。
 
 ```sh
-git tag -a v<新版本号> -m "Release ThreadWarp <新版本号>"
-git push origin main v<新版本号>
+test "$(git branch --show-current)" = main &&
+test -z "$(git status --porcelain)" &&
+version=$(node -p 'require("./plugin/plugin.json").version') &&
+test "$version" = "${NEXT_VERSION:?请核对目标版本号}" &&
+git tag -a "v$version" -m "Release ThreadWarp $version" &&
+git push origin main "v$version"
 ```
 
-3. 使用 `gh release create --draft` 上传 `dist/` 下三个 ZIP 与 `SHA256SUMS`，逐项核对远端字节数与 `sha256:` 摘要与本地完全一致后再公开为 Latest Release。
-4. 通过公开匿名 URL 下载全部 4 个附件至临时目录，执行 `shasum -a 256 -c SHA256SUMS` 并与本地 `dist/` 逐字节 `cmp`，同时确认 GitHub Actions `Verify ThreadWarp` 运行全绿。
+1. 确认该提交的 **Verify ThreadWarp** 全部通过。用已推送的标签创建 GitHub Release 草稿。
+2. 上传三个 ZIP 和 `SHA256SUMS`，核对四个文件的名称、字节数与 SHA-256，再发布为 Latest。
+3. 从公开地址匿名下载四个文件，复验校验清单并逐个与本机文件比对。在新目录检出标签重跑离线测试，验证上版更新器能识别本次正式版。

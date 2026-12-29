@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Real headless Chrome, the standalone page and its bundled JS. Only the native
 // flag and the release scenarios use an isolated UI contract fixture. The
-// final preference check uses the real controller and a disposable home.
+// preference and activity checks use the real controller and disposable homes.
 // No GitHub access, downloads, real installations, model calls or user data.
 'use strict';
 const assert=require('node:assert/strict');
@@ -20,6 +20,7 @@ async function run(){
   process.env.RECAP_DISABLE_OS_CLIPBOARD='1';
   const {startStandaloneServer}=await import('../plugin/sidecars/recap_pane/main.mjs');
   const {createUpdates}=await import('../plugin/sidecars/recap_pane/lib/updates.mjs');
+  const {latestRelease,communityActivity}=await import('../plugin/sidecars/recap_pane/lib/github-release.mjs');
   const {agyStats}=await import('../plugin/sidecars/recap_pane/lib/agy.mjs');
   const {testRows}=await import('./recap-cases.mjs');
   const work=path.join(root,'.work');
@@ -86,10 +87,14 @@ async function run(){
     let mode='standalone', stage='available', enabled=true, muted=false, prompt=true;
     let retry=false, holdPoll, holdShown, failNext=false, receiptSaved=false;
     const deny=()=>{errors.push('本地开关测试触发了联网或安装');throw Error();};
-    const controller=installedVersion=>createUpdates({current,installedVersion,home:fs.realpathSync(dir),lookup:deny,download:deny,install:deny});
+    const controller=installedVersion=>createUpdates({current,installedVersion,home:fs.realpathSync(dir),lookup:deny,activity:deny,download:deny,install:deny});
     let local=controller();
     const allowed=new Set(['status','poll','check','configure','install','skip','later','shown']);
-    async function intercept({requestId,request:r}){
+    let delayed;
+    chrome.on(sid+':Network.loadingFailed',e=>{
+      if(delayed?.networkId===e.requestId && e.canceled && e.errorText==='net::ERR_ABORTED')delayed.cancelled=true;
+    });
+    async function intercept({requestId,networkId,request:r}){
       const fulfill=(text,type='application/json',responseCode=200)=>send('Fetch.fulfillRequest',{
         requestId,responseCode,body:Buffer.from(text).toString('base64'),
         responseHeaders:[{name:'Content-Type',value:type+'; charset=utf-8'},{name:'Cache-Control',value:'no-store'}]
@@ -100,13 +105,20 @@ async function run(){
       assert.notEqual(mode,'standalone','隔离网页不应请求更新');
       assert.equal(r.method,'POST');
       const data=JSON.parse(r.postData),{action}=data;
-      assert(allowed.has(action));
-      const expected=['install','skip','later','shown'].includes(action)?{action,version:latest}:
+      const feed=mode==='community' && action==='activity' && ['releases','commits'].includes(data.feed);
+      assert(allowed.has(action) || feed);
+      const expected=feed?{action,feed:data.feed}:['install','skip','later','shown'].includes(action)?{action,version:latest}:
         action==='configure'?{action,enabled:!enabled}:{action};
       assert.deepEqual(data,expected,'只能携带动作、目标版本或开关');
       requests.push(data);
-      if(['preferences','restore','receipt'].includes(mode)){
+      if(['preferences','restore','receipt','community'].includes(mode)){
         const result=await local.handle(data);
+        if(mode==='community' && action==='configure')enabled=result.enabled;
+        if(feed && delayed?.feed===data.feed && !delayed.networkId){
+          delayed.networkId=networkId;
+          await delayed.gate;
+          if(delayed.cancelled)return;
+        }
         if(action==='shown' && result.ok)receiptSaved=true;
         return fulfill(JSON.stringify(result));
       }
@@ -143,6 +155,7 @@ async function run(){
     await open('standalone');
     await delay(2200);
     await check('独立网页保留原版号且不检查更新','document.querySelector("#update-open").hidden && !document.querySelector("#update-brand") && document.querySelector("#runtime-version").innerText==="v'+current+'"');
+    await check('独立网页隐藏顶部更新与社区入口','document.querySelector("#update-shortcut").hidden && document.querySelector("#update-card").hidden');
     assert.equal(requests.length,0);
     await open('automatic');
     await wait(shown+' && '+state('available'));
@@ -165,8 +178,8 @@ async function run(){
     await js('document.getElementById("update-open").scrollIntoView({block:"center"})');
     await click('#update-open');
     await wait(shown+' && '+at('update-close'));
-    await check('280 像素宽手动检查与开关可操作','[...document.querySelectorAll("#update-settings button,#update-settings input")].every(b=>{const r=b.getBoundingClientRect();return r.width>0 && r.height>0 && b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})');
     await capture('manual');
+    await check('280 像素宽手动检查与开关可操作','[...document.querySelectorAll("#update-settings button,#update-settings input")].every(b=>{const r=b.getBoundingClientRect();return r.width>0 && r.height>0 && b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})');
     await press('Tab',true);
     await check('键盘退出回到页脚入口',at('update-open')+' && document.querySelector("#update-card").hidden');
     await press('Enter');
@@ -355,7 +368,7 @@ async function run(){
     const offer={version:latest,size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
     let now=Date.now();
     const home=fs.realpathSync(fs.mkdtempSync(path.join(dir,'receipt-')));
-    const deps={current,home,lookup:()=>offer,now:()=>now,download:deny,install:deny};
+    const deps={current,home,lookup:()=>offer,now:()=>now,download:deny,install:deny,activity:deny};
     local=createUpdates(deps);
     assert.equal((await local.handle({action:'check'})).state,'available');
     await open('receipt');
@@ -372,6 +385,115 @@ async function run(){
     checks.push('浏览器确认已写入真实控制器，超过 90 秒后另一窗口仍不重复提醒');
     local.dispose();
     other.dispose();
+
+    // Feed GitHub-shaped metadata through the real parser, controller and UI.
+    // The only transport here is an in-memory response, never a network fetch.
+    const repo='https://github.com/dc0622/ThreadWarp/', api='https://api.github.com/repos/dc0622/ThreadWarp/';
+    const archive='conversation-recap-mac-v'+current+'.zip', beta='v'+latest+'-beta.1';
+    const stable={tag_name:'v'+current,html_url:repo+'releases/tag/v'+current,draft:false,prerelease:false,
+      published_at:'2026-01-01T00:00:00Z',name:'ThreadWarp <em>稳定版</em>',body:'- **原文定位**\n- [更新说明]('+repo+')',
+      assets:[{name:archive,state:'uploaded',size:offer.size,digest:'sha256:'+offer.sha256,
+        browser_download_url:repo+'releases/download/v'+current+'/'+archive}]};
+    const preview={...stable,tag_name:beta,html_url:repo+'releases/tag/'+beta,prerelease:true,name:'预览 <b>Beta</b>'};
+    const sha=createHash('sha1').update(bytes).digest('hex');
+    const commits=[{sha,commit:{committer:{date:stable.published_at},message:'调整 <code>导航</code>\n详细说明'}}];
+    let unavailable=false;
+    const visited=[];
+    async function metadata(url,options){
+      assert.equal(options.credentials,'omit');
+      assert.equal(options.referrerPolicy,'no-referrer');
+      assert.equal(options.method,'GET');
+      assert(!options.body);
+      assert.deepEqual(Object.keys(options.headers).sort(),['Accept','User-Agent']);
+      visited.push(url);
+      if(url===api+'releases/latest')return Response.json(stable);
+      if(url===api+'releases?per_page=5')return Response.json([preview,stable,{...stable,draft:true}]);
+      assert.equal(url,api+'commits?sha=main&per_page=5');
+      return Response.json(unavailable?{}:commits);
+    }
+    local=createUpdates({...deps,home:fs.realpathSync(fs.mkdtempSync(path.join(dir,'activity-'))),
+      lookup:()=>latestRelease(metadata),activity:feed=>communityActivity(feed,metadata)});
+    const start=requests.length;
+    await size(780,650);
+    await open('community');
+    await check('原生顶部更新入口可见且标明目标面板',
+      'document.querySelector("#update-shortcut[aria-controls=update-card][aria-expanded=false]").getClientRects().length===1');
+    await click('#update-shortcut');
+    await wait(shown+' && '+at('update-close')+' && '+state('idle'));
+    await click('#update-check');
+    await wait(state('current')+' && document.querySelector("#activity-list li")');
+    const list='document.getElementById("activity-list")',selector='document.getElementById("activity-feed")';
+    const link='document.getElementById("activity-link")', refresh='document.getElementById("activity-refresh")';
+    await check('稳定版复用检查结果，发布标题按纯文本展示，说明仅保留链接文字',
+      selector+'.value==="stable" && '+refresh+'.hidden && '+list+'.innerText.includes("<em>稳定版</em>") && '+
+      '!'+list+'.querySelector("em,a") && Array.from('+list+'.querySelectorAll("li"),e=>e.innerText).join()==="原文定位,更新说明" && '+
+      link+'.href==='+JSON.stringify(stable.html_url)+' && '+link+'.referrerPolicy==="no-referrer"');
+    assert.deepEqual(visited,[api+'releases/latest']);
+    await capture('community-stable');
+    await click('#update-auto');
+    await wait('!document.getElementById("update-auto").checked && document.getElementById("update-auto").getAttribute("aria-disabled")==="false"');
+    assert.equal((await local.handle({action:'status'})).enabled,false);
+    await press('Tab');
+    await check('关闭自动检查后，Tab 可进入社区来源选择器',at('activity-feed'));
+    const select=async(feed,initial)=>{
+      await focus('activity-feed');
+      await send('Input.dispatchKeyEvent',{type:'char',text:initial});
+      await wait(selector+'.value==='+JSON.stringify(feed));
+    };
+    await select('releases','发');
+    await wait(list+'.querySelectorAll("strong").length===2');
+    await check('发布记录显示正式版和预发布，过滤草稿并按文本显示标题',
+      list+'.innerText.includes("预发布 '+beta+'") && '+list+'.innerText.includes("正式版 v'+current+'") && '+
+      list+'.innerText.includes("<b>Beta</b>") && !'+list+'.querySelector("b,em") && '+link+'.href==="'+repo+'releases"');
+    for(const [w,h,dark] of [[780,650,false],[378,320,true],[280,310,false]]){
+      await size(w,h,dark);
+      await js(selector+'.scrollIntoView({block:"center"})');
+      await frames();
+      await capture('community-'+w+'x'+h);
+      await check('社区动态可切换、刷新且未遮住工具栏 '+w+'×'+h,
+        '(()=>{const c=document.getElementById("update-card"),r=c.getBoundingClientRect();'+
+        'const a='+selector+'.getBoundingClientRect(),b='+refresh+'.getBoundingClientRect();'+
+        'return a.right<=b.left && a.bottom>b.top && b.bottom>a.top && c.scrollWidth<=c.clientWidth && r.left>=0 && r.top>=0 && r.bottom<=innerHeight && '+
+        'r.right<=document.getElementById("rail").getBoundingClientRect().left && ['+selector+','+refresh+'].every(b=>{'+
+        'const x=b.getBoundingClientRect();return x.width && x.height && !b.disabled && b.contains(document.elementFromPoint(x.left+x.width/2,x.top+x.height/2))})})()');
+    }
+    // Hold an already parsed release list and switch to commits before it arrives.
+    now+=16000;
+    delayed={feed:'releases',gate:new Promise(r=>{release=r;})};
+    await click('#activity-refresh');
+    for(let i=0;i<100 && !delayed.networkId;i++)await delay(20);
+    assert(delayed.networkId);
+    await select('commits','主');
+    await wait(list+'.innerText.includes("'+sha.slice(0,7)+'")');
+    for(let i=0;i<100 && !delayed.cancelled;i++)await delay(20);
+    assert(delayed.cancelled,'切换社区来源时未取消旧请求');
+    release();
+    await frames();
+    await check('切换到主线提交取消迟到的发布请求，标题只显示首行且无 HTML',
+      list+'.innerText.includes("调整 <code>导航</code>") && !'+list+'.querySelector("code") && '+
+      '!/详细说明|预发布/.test('+list+'.innerText) && '+link+'.href==="'+repo+'commits/main/" && '+at('activity-feed'));
+    await size(780,650);
+    now+=16000;
+    unavailable=true;
+    await click('#activity-refresh');
+    await wait(list+'.innerText.includes("无法读懂")');
+    await check('社区动态错误不影响稳定版状态或自动检查开关',
+      state('current')+' && !'+refresh+'.disabled && !document.getElementById("update-auto").checked && document.getElementById("update-actions").hidden');
+    now+=6000;
+    unavailable=false;
+    await click('#activity-refresh');
+    await wait(list+'.innerText.includes("'+sha.slice(0,7)+'")');
+    await select('stable','最');
+    await check('手动刷新可恢复，切回稳定版时复用发布说明',
+      refresh+'.hidden && '+link+'.href==='+JSON.stringify(stable.html_url)+' && '+list+'.querySelectorAll("li").length===2');
+    await press('Escape');
+    await check('关闭社区面板后焦点返回顶部入口',at('update-shortcut')+' && document.getElementById("update-card").hidden');
+    assert(requests.slice(start).every(r=>['status','poll','check','configure','activity'].includes(r.action)));
+    assert.equal(visited.filter(url=>url===api+'releases/latest').length,1);
+    assert.equal(visited.filter(url=>url===api+'releases?per_page=5').length,2);
+    assert.equal(visited.filter(url=>url===api+'commits?sha=main&per_page=5').length,3);
+    checks.push('浏览社区动态只读取匿名元数据，未安装、跳过或推迟任何版本');
+    local.dispose();
     assert.deepEqual(errors,[]);
     assert.equal(agyStats.requests,0);
     console.log(JSON.stringify({version:current,mode:'isolated UI contract',checks,passed:checks.length,

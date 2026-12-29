@@ -4,11 +4,11 @@ Status: implemented
 
 ## Problem
 
-在扩展 `/api/compat` 诊断与抑制 AI 流式输出期 60FPS 布局重算时，遇到两类隐性契约约束：既有测试与消费者要求 `desktop.status()` 严格返回 `{ available, connected }` 两字段；同时输入框从临时卸载恢复时，备用浮动按钮必须在下一动画帧立即撤除，不得滞留。
+在扩展 `/api/compat` 诊断与抑制 AI 流式输出期 60FPS 布局重算时，遇到两类隐性契约约束：既有测试与消费者要求正常运行时 `desktop.status()` 返回 `{ available, connected }` 两字段；同时输入框从临时卸载恢复时，备用浮动按钮必须在下一动画帧立即撤除，不得滞留。
 
 ## Decision
 
-1. 保持 `plugin/bridge/host.mjs` 中 `desktop.status(id)` 仅返回 `{ available, connected }`；所有桥接诊断码（`no_devtools_port`、`pane_not_open`、`attaching`、`retired` 等）通过独立方法 `desktop.reason(id)` 暴露给 `/api/compat`。
+1. 保持 `plugin/bridge/host.mjs` 中 `desktop.status(id)` 正常运行时返回 `{ available, connected }`，旧服务换版退出时另带 `retiredVersion`。所有桥接诊断码（`no_devtools_port`、`pane_not_open`、`attaching`、`retired` 等）通过独立方法 `desktop.reason(id)` 暴露给 `/api/compat`。
 2. 保持 `plugin/bridge/desktop.mjs` 的 `schedule()` 使用 `requestAnimationFrame` 实现单帧即时响应；流式输出期的性能抖动改为在 `MutationObserver` 回调入口直接过滤消息步骤内部的流式文本变动。
 
 ## Alternatives considered

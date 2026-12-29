@@ -1,5 +1,5 @@
 {
-  "description": "Hard unit budgets (CJK characters + ASCII word tokens) for AI governance and truth-source docs.",
+  "description": "Count CJK characters and ASCII words. Named files ship in the source ZIP. Directory defaults limit drafts without publishing them. Implemented and archived notes ship by convention.",
   "files": {
     "AGENTS.md": 1600,
     "scripts/AGENTS.md": 750,

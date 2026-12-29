@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createUpdates} from '../plugin/sidecars/recap_pane/lib/updates.mjs';
-import {latestRelease,downloadRelease,validVersion,isNewer,releaseInfo,ReleaseError} from '../plugin/sidecars/recap_pane/lib/github-release.mjs';
+import {latestRelease,communityActivity,downloadRelease,validVersion,isNewer,releaseInfo,ReleaseError} from '../plugin/sidecars/recap_pane/lib/github-release.mjs';
 import {inspectUpdateKit} from '../plugin/sidecars/recap_pane/lib/install-update.mjs';
 import {startStandaloneServer} from '../plugin/sidecars/recap_pane/main.mjs';
 
@@ -160,6 +160,65 @@ try{
   await run('check');
   assert((await other('poll')).prompt);
   pass('稍后延迟一天，跳过仅作用于当版，新版本继续提醒');
+  // The activity selector reads public data; it is never an installer input.
+  const feedHome=fs.mkdtempSync(join(home,'activity-'));
+  const routes=[],tag='v0.6.0-beta.1',betaRecord={...original,tag_name:tag,html_url:origin+'tag/'+tag,prerelease:true};
+  const fetchFeed=async(url,options)=>{
+    routes.push(url);
+    assert.equal(options.credentials,'omit');
+    assert.equal(options.redirect,'manual');
+    if(url.endsWith('/commits?sha=main&per_page=5'))return Response.json([null,{sha:'bad'},
+      {sha:sha256.slice(0,40),commit:{message:'主线说明\n其他内容',committer:{date:original.published_at}}}]);
+    assert.equal(url,endpoint.replace('/latest','?per_page=5'));
+    return Response.json([betaRecord,{...betaRecord,draft:true},{...betaRecord,html_url:signed},original,null]);
+  };
+  await assert.rejects(communityActivity('unknown',fetchFeed),ReleaseError);
+  const releases=await communityActivity('releases',fetchFeed);
+  assert.deepEqual(releases.map(x=>[x.id,x.preview]),[[tag,true],['v0.4.0',false]]);
+  assert.equal(routes.length,1);
+  const notes=await latestRelease(async()=>Response.json({...original,name:'**版本**'+String.fromCodePoint(0x202e),
+    body:'- [变更说明]('+signed+')\n- '+'新'.repeat(150)+'\n- 三\n- 四'}));
+  assert.equal(notes.publication.title,'版本');
+  assert.deepEqual(notes.publication.highlights,['变更说明','新'.repeat(89)+'…','三']);
+  const client=createUpdates({...deps,home:feedHome,lookup:async()=>notes,activity:feed=>communityActivity(feed,fetchFeed)});
+  const update=data=>client.handle(data);
+  await update({action:'configure',enabled:false});
+  const priorStatus=await update({action:'check'});
+  assert.deepEqual(priorStatus.publication,notes.publication);
+  for(const data of [{feed:'commits',url:signed},{feed:'commits',conversationId:'reject'},{feed:'latest'},{feed:null}]){
+    assert.equal((await update({action:'activity',...data})).ok,false);
+  }
+  const fetchCommits=()=>update({action:'activity',feed:'commits'});
+  const [first,second]=await Promise.all([fetchCommits(),fetchCommits()]);
+  assert.deepEqual(first,second);
+  assert.equal(first.items[0].title,'主线说明');
+  assert.equal(routes.length,2);
+  assert.equal((await update({action:'activity',feed:'releases'})).items[0].preview,true);
+  assert.equal((await update({action:'install',version:tag})).ok,false);
+  assert.deepEqual(await update({action:'status'}),priorStatus);
+  assert.equal(downloads+installs,0);
+  client.dispose();
+  assert.equal((await fetchCommits()).ok,false);
+  pass('社区动态仅访问固定地址，合并并发请求，预发布不影响正式版或触发安装');
+  let tries=0;
+  const limitedFeed=createUpdates({...deps,home:feedHome,activity:async()=>{
+    if(++tries===1)throw new ReleaseError('限流',60000);
+    if(tries===2)throw Error('private path');
+    return [];
+  }});
+  const activity=()=>limitedFeed.handle({action:'activity',feed:'commits'});
+  assert.equal((await activity()).error,'限流');
+  t+=59000;
+  assert.equal((await activity()).error,'限流');
+  t+=1001;
+  const networkError=await activity();
+  assert(!networkError.ok && !networkError.error.includes('private'));
+  t+=6000;
+  assert.deepEqual((await activity()).items,[]);
+  assert.equal(tries,3);
+  assert.equal((await limitedFeed.handle({action:'status'})).latest,priorStatus.latest);
+  limitedFeed.dispose();
+  pass('动态限流、断线恢复、空列表和错误脱敏与安装状态隔离');
   const before=lookups;
   fail='limit';
   const limited=await run('check');

@@ -1,67 +1,49 @@
-# ThreadWarp Agent 安装指南 / Agent Installation Guide
+# ThreadWarp 安装指南 · Agent installation
 
-> 当前版本 0.5.0 · Current version 0.5.0 · 适用于 macOS 上的 Antigravity 桌面端，供 Antigravity 或其他可执行本地命令的 Agent 按步骤安全安装。
+当前版本 0.6.0 · Current version 0.6.0 · [正式版发布页](https://github.com/dc0622/ThreadWarp/releases/tag/v0.6.0)
 
-## 硬性边界（执行前必读）
+用户已授权在 Mac 上安装 ThreadWarp 时，在本机终端执行以下步骤。安装包由 ThreadWarp 社区发布，安装器通过官方 `agy` 操作插件。
 
-1. **绝不强制退出客户端**：不要执行 `killall`、`pkill` 或强制关闭正在运行的 Antigravity；安装完成后提醒用户保存草稿并手动按 `⌘Q` 重启。
-2. **只走官方发布包与校验**：只从 [v0.5.0 发布页](https://github.com/dc0622/ThreadWarp/releases/tag/v0.5.0) 下载 `conversation-recap-mac-v0.5.0.zip` 与 `SHA256SUMS`，安装前必须用 `shasum -a 256` 逐字比对校验值，不匹配立即停止。
-3. **不触碰其他插件与用户数据**：不要修改 `~/.gemini/config/plugins/` 下其他插件目录、账号配置或历史会话日志，一律通过包内自带的 `scripts/manage.mjs` 安装（保留原启停状态并自动建立恢复备份）。
-4. **保留恢复目录**：解压目录要放在长期可保留的位置（例如 `~/Library/Application Support/ThreadWarp/Manual/` 或用户指定目录），不要放在会被清空的 `/tmp` 中。
+- 不要强制退出 Antigravity、改动其他插件、账号配置或聊天记录。无需 `sudo` 或 `npm install`。
+- 需要 Antigravity 桌面端、Node.js 22.4 以上和官方 CLI。安装器从 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` 查找 `agy`。缺少工具时停止，报告缺少的项目。
+- 只使用上述仓库的 Mac 包和同版 `SHA256SUMS`。每次解压到新目录，保留原有备份。校验失败或安装器报告未知本地改动时停止。
 
-## 执行步骤
+## 下载、校验、安装和检查
 
-### 1. 检查本地前提
-
-确认以下工具可用（无需 `npm install`，也无需 `sudo`）：
+下面的命令在子 Shell 中顺序执行。任一步失败都会阻止后续安装操作。
 
 ```sh
-node -v        # 需要 >= 22.4，推荐 24 LTS
-which agy      # 或检查 ~/.local/bin/agy、/opt/homebrew/bin/agy、/usr/local/bin/agy
+(
+  set -eu
+  test "$(uname -s)" = Darwin
+  node -e 'const [m,n] = process.versions.node.split(".").map(Number); if (m < 22 || (m === 22 && n < 4)) process.exit(1)'
+  test -x "$HOME/.local/bin/agy" || test -x /opt/homebrew/bin/agy || test -x /usr/local/bin/agy || exit 1
+  base="$HOME/Library/Application Support/ThreadWarp/Manual"
+  mkdir -p "$base"
+  dest=$(mktemp -d "$base/install-XXXXXXXX")
+  cd "$dest"
+  zip=conversation-recap-mac-v0.6.0.zip
+  url=https://github.com/dc0622/ThreadWarp/releases/download/v0.6.0
+  curl --proto '=https' --proto-redir '=https' -fsSL "$url/$zip" -o "$zip"
+  curl --proto '=https' --proto-redir '=https' -fsSL "$url/SHA256SUMS" -o SHA256SUMS
+  awk -v file="$zip" '$2 == file && NF == 2 {print $1 "  " file; n++} END {exit n != 1}' SHA256SUMS > mac.sha256
+  shasum -a 256 -c mac.sha256
+  ditto -x -k "$zip" "$dest"
+  cd "ThreadWarp 0.6.0"
+  pwd
+  node scripts/manage.mjs install --human
+  node scripts/manage.mjs status --human
+)
 ```
 
-如果 `node` 版本低于 22.4 或未找到 `agy`，如实告知用户缺少的前置条件并停止，不要擅自改写用户全局 shell 环境。
+## 汇报与恢复
 
-### 2. 下载并校验 Mac 安装包
+报告校验结果、版本、启用状态和安装记录是否匹配。只有本次安装记录匹配时，才将输出的目录作为本次恢复目录。相同版本重复安装不会转移恢复记录。需要回退时参阅[安装与恢复](../安装说明.md)。
 
-```sh
-DEST="$HOME/Library/Application Support/ThreadWarp/Manual"
-mkdir -p "$DEST"
-curl -fL "https://github.com/dc0622/ThreadWarp/releases/download/v0.5.0/conversation-recap-mac-v0.5.0.zip" -o "$DEST/conversation-recap-mac-v0.5.0.zip"
-curl -fL "https://github.com/dc0622/ThreadWarp/releases/download/v0.5.0/SHA256SUMS" -o "$DEST/SHA256SUMS"
+请用户先另存未发送的草稿，等回复结束并保存工作，再按 `⌘Q` 完全退出并重开客户端。只有用户明确需要增强模式并理解[本机调试接口风险](../SECURITY.md)时，才使用「启动增强模式.command」。
 
-# 核对 Mac 包的 SHA-256，必须严格匹配
-(cd "$DEST" && grep "conversation-recap-mac-v0.5.0.zip" SHA256SUMS | shasum -a 256 -c -)
-```
+## English
 
-### 3. 解压并运行官方安装脚本
+Run the block above only with permission to install the Mac plugin. It checks Node.js and the official CLI, downloads the Mac kit and checksums from this repository, verifies the exact file, then installs into the current account. Stop on failure. Never force-quit Antigravity, change unrelated plugins or touch account settings or chat logs.
 
-使用 macOS 自带 `ditto` 解压以完整保留中文文件名和脚本权限：
-
-```sh
-ditto -x -k "$DEST/conversation-recap-mac-v0.5.0.zip" "$DEST"
-cd "$DEST/ThreadWarp 0.5.0"
-node scripts/manage.mjs install --human
-node scripts/manage.mjs status --human
-```
-
-- 升级已有版本时，`manage.mjs` 会先校验当前安装的指纹并把旧版备份到 `.local-backups/versions/`，遇到未知手动改动会自动停下，切勿强行覆盖。
-- 不要在安装过程中删除解压后的 `ThreadWarp 0.5.0` 目录。
-
-### 4. 向用户汇报结果
-
-汇报以下四项即可：
-
-1. 已安装版本与 SHA-256 校验是否通过。
-2. `manage.mjs status --human` 的输出（已安装版本与启用状态）。
-3. 恢复目录所在路径（便于日后执行 `恢复安装前.command` 回退）。
-4. 提醒用户：**如需立刻生效或启用 macOS 增强模式，请先保存输入框草稿并等回复结束，用 `⌘Q` 完全退出 Antigravity，再正常打开或双击目录里的 `启动增强模式.command`。**
-
----
-
-## English Quick Reference (for Agents)
-
-- **Hard limits**: Never force-quit Antigravity (`killall` / `pkill`), never modify unrelated plugins, account settings, or chat logs, and never skip SHA-256 verification.
-- **Prerequisites**: macOS, Node.js `>= 22.4` (24 LTS recommended), and official `agy` CLI. No `npm install` or `sudo`.
-- **Install**: Download `conversation-recap-mac-v0.5.0.zip` and `SHA256SUMS` from the [Release page](https://github.com/dc0622/ThreadWarp/releases/tag/v0.5.0) into a permanent folder (e.g. `~/Library/Application Support/ThreadWarp/Manual`), verify with `shasum -a 256`, extract using `ditto -x -k`, enter `ThreadWarp 0.5.0`, and run `node scripts/manage.mjs install --human` followed by `node scripts/manage.mjs status --human`.
-- **Report**: Confirm installed version, checksum verification, status check output, rollback folder path, and remind the user to save unsent drafts before quitting with `⌘Q` and reopening Antigravity (or running `启动增强模式.command` for Enhanced Mode).
+Report the checksum, installed version, enabled state and whether the installation record matches. Keep the entire matching folder for rollback. Ask the user to save drafts and let replies finish before quitting with `⌘Q` and reopening normally. Enhanced mode opens a local debugging endpoint and requires a trusted machine.

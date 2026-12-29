@@ -1,32 +1,35 @@
-# 子系统契约：应用内更新、安装器与三端构建
+# 更新、安装和发布包
 
-对应源码：`plugin/sidecars/recap_pane/lib/{github-release,updates,install-update}.mjs`、`scripts/{manage,release,build,prepare-next}.mjs`、`scripts/{package-mac,package-source,verify-release}.py`。
+[侧栏服务](../../plugin/sidecars/recap_pane/main.mjs)只在本机 macOS 原生侧栏具备宿主界面令牌且未通过 SSH 运行时注册 `/api/update`。独立预览没有更新服务。
 
-## 1. 应用内更新状态机（`github-release.mjs` / `updates.mjs` / `install-update.mjs`）
+## 哪些操作会访问 GitHub
 
-- **匿名只读查询**：Mac 原生侧栏服务定时匿名请求 `api.github.com/repos/dc0622/ThreadWarp/releases/latest`，仅接受 `v主版本.次版本.修订号`、非草稿、非预发布且含唯一同名 Mac ZIP 与完整 `sha256:` 摘要的正式版。
-- **跨窗口协调与锁安全**：提醒状态与偏好保存在 `~/Library/Application Support/ThreadWarp/`，`readState` 强制 `O_NOFOLLOW`；陈旧锁通过原子 `renameSync` 与 `dev:ino` 核对回收；`recent()` 容忍 60 秒以内时钟回拨；检测到手动升级后自动清理过期的失败状态。
-- **安装隔离与回执**：下载仅允许可信 GitHub 域并限制跳转次数和体积上限；`ReleaseError.retryable` 显式区分可重试网络/下载错误与不可重试校验错误；实际安装移交下载包内自带的 `scripts/manage.mjs`，并在独立进程中写入私有回执，调用者退出后安装与回滚仍可独立收口；超过 7 天的临时回执文件自动清理。
+[更新卡片](../../plugin/sidecars/recap_pane/web/updates.js)通过[更新服务](../../plugin/sidecars/recap_pane/lib/updates.mjs)查询 [GitHub 公开接口](../../plugin/sidecars/recap_pane/lib/github-release.mjs)。请求目标固定为 `dc0622/ThreadWarp`，无需 GitHub 登录，不发送会话内容或标识。
 
-## 2. 安全安装器与回退链（`scripts/manage.mjs` / `release.mjs`）
+| 入口 | 请求与展示 | 对安装的影响 |
+| --- | --- | --- |
+| 最新稳定版 | 默认约每两分钟检查一次 `releases/latest`，也能手动检查。显示标题、发布日期和最多三条发布要点 | 唯一的候选版本来源 |
+| 发布（含 Beta） | 用户选中后查询 `releases`，最多显示五条公开发布记录，标明预发布版本 | 仅供浏览 |
+| 主线提交 | 用户选中后查询 `commits` 的 `main` 分支，最多显示五条提交 | 仅供浏览 |
 
-- **身份与指纹校验**：安装前校验目标 `plugin/` 全部文件指纹，仅允许从 `manage.mjs` 已登记的官方历史版本原位升级；遇到未知本地改动立即停手并保留原文件。
-- **双回退保护**：升级成功时将旧版备份至安装目录的 `.local-backups/versions/` 并写入带 `stableTxHash` 的回执；回滚后恢复正确回执状态，防止连续操作造成锁死。
-- **无侵入与可控超时**：所有子进程调用（含 `agy`）均设超时与 2 MiB 缓冲上限；安装器永不强制关闭 Antigravity，也保留用户原有的插件启停状态。
+开启自动检查且页面和卡片保持可见时，选中的发布记录或主线提交约每两分钟刷新一次。关掉卡片会重置为稳定版。额外列表只在进程内短暂缓存，读取失败不改变安装状态。界面按纯文本显示公开内容。
 
-## 3. 三端确定性构建与校验门禁
+多个窗口通过 `~/Library/Application Support/ThreadWarp/` 共享正式版信息、检查时间和提醒偏好。状态文件禁止跟随符号链接。过期锁先改名再清理，正常释放锁时核对设备号与文件编号。GitHub 限流时延后请求，「稍后」推迟 24 小时，「跳过此版」只针对所选版本。
 
-| 产物 | 构建脚本 | 文件清单来源 | 校验器 |
-| --- | --- | --- | --- |
-| `conversation-recap-sidecar-v<ver>.zip` | `scripts/build.mjs` | `scripts/plugin-files.json` | `verify-release.py` |
-| `conversation-recap-mac-v<ver>.zip` | `scripts/package-mac.py` | 标准包 + 启动脚本 + 安装说明 + 安装器 | `verify-release.py` + `check-update-install.mjs` |
-| `conversation-recap-source-v<ver>.zip` | `scripts/package-source.py` | 源码、脚本、公开文档、截图、治理与决策笔记 | `verify-release.py` + `check-distribution.py` |
+## 点击「立即更新」后
 
-- 所有压缩包固定 ZIP 时间戳与 Unix 权限位，并在独立临时目录解压复测，保证跨时区逐字节可复现。
-- `scripts/prepare-next.mjs` 从已发布 Git 标签计算上一版精确插件指纹并同步更新全部 8 份版本文档及 `manage.mjs` 升级表。
+1. 再次查询最新正式版，核对三段数字版本、发布地址、唯一同名 Mac ZIP、字节数和 SHA-256。拒绝草稿、预发布、降级、同版替换或超过 8 MiB 的包。下载只允许指定的 GitHub 主机和有限次数的跳转。
+2. [独立安装进程](../../plugin/sidecars/recap_pane/lib/install-update.mjs)检查 ZIP 条目、版本及内外层插件的一致性。安装完成后写入可供其他窗口核对的结果。版本清单变化本身不能证明安装成功。
+3. 包内 [manage.mjs](../../scripts/manage.mjs) 核对既有安装的指纹，遇到未知改动停止覆盖。变更前备份至本次安装目录中的 `.local-backups/versions/`，经官方 `agy` 安装并保留启停状态。应用内升级的安装目录位于 `Updates/` 下。恢复时需核对安装目录、实例和回执，见[恢复说明](../../安装说明.md)。
 
-## 对应验收脚本
+## 三种发布包
 
-- 更新逻辑与 UI：`node scripts/check-updates.mjs`、`CHROME_BIN=<shell> node scripts/check-update-ui.cjs`
-- 版本与分发门禁：`node scripts/check-version.mjs && python3 -IB scripts/check-distribution.py`
-- 真实跨版升级：`node scripts/check-update-install.mjs <上版可信 Mac ZIP>`
+| 产物 | 构建依据 |
+| --- | --- |
+| [标准插件](../../scripts/build.mjs) | 只包含[运行时清单](../../scripts/plugin-files.json)中的文件 |
+| [Mac 安装包](../../scripts/package-mac.py) | 插件目录、标准 ZIP、校验清单、安装工具和说明 |
+| [源码包](../../scripts/package-source.py) | 源码、测试、公开文档、审核过的截图及[指定范围的决策笔记](../AGENTS.md) |
+
+[版本准备工具](../../scripts/prepare-next.mjs)从可信的本地 Git 标签计算上版插件指纹。完整仓库涉及八个文件，包含两份版本配置、五份说明和 `scripts/manage.mjs`。维护者另写[变更记录](../../CHANGELOG.md)。三个包固定条目时间与权限，按[发布清单](../cookbook/release-checklist.md)验证构建、升级、恢复和正式附件。
+
+[更新逻辑测试](../../scripts/check-updates.mjs) · [更新界面测试](../../scripts/check-update-ui.cjs) · [跨版本安装测试](../../scripts/check-update-install.mjs)

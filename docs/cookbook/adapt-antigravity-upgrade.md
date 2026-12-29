@@ -1,57 +1,55 @@
-# 实操手册：适配 Antigravity 新版本升级
+# 适配 Antigravity 新版本
 
-当 Antigravity 发布新版本导致增强模式入口消失、模型跟随失效、主聊天跳转不准确或日志解析异常时，按以下编号步骤排查和适配。
+## 1. 从侧栏自检定位问题
 
-## 步骤 1：先用内置自检区分故障层
+在非敏感会话中打开 **导出 → 环境与客户端兼容自检 → 运行自检**。自检只读取本机状态，不查询模型目录、不执行推理，也不验证日志能否完整解析。
 
-1. 在 Antigravity 打开任意非敏感会话，展开 ThreadWarp 侧栏，点击顶部「导出 → 环境与客户端兼容自检 → 运行自检」。
-2. 根据状态码定位归属层：
-   - **会话目录异常 / 无法解析日志** → 进入步骤 2（检查 `paths.mjs` 与 `transcript.mjs`）。
-   - **`agy` CLI 不可用或模型列表为空** → 进入步骤 3（检查 `agy.mjs`）。
-   - **主对话桥接显示 `no_devtools_port` / `pane_not_open` / `attaching`** → 进入步骤 4（检查 `host.mjs`、`desktop.mjs`、`turns.mjs`）。
+| 界面提示或现象 | 下一步 |
+| --- | --- |
+| 插件版本与磁盘版本不同，或出现「已换版，请重启客户端」 | 保存工作和草稿，等回复结束后完全退出并重开 |
+| 会话目录「未检测到 brain/」，或显示「只读就绪」但缺少轮次 | 检查会话目录和转录格式，见第 2 节 |
+| 官方 CLI (agy)「未找到（仅本地模式）」 | 检查可执行文件，见第 3 节 |
+| 主对话桥接「标准侧栏（未开增强端口）」 | 普通启动时符合预期。已开启增强模式时见第 4 节 |
+| 「端口就绪，侧栏待同步」或「正在连接主窗口」 | 在同一聊天重新展开侧栏，持续未连接时见第 4 节 |
 
-## 步骤 2：适配会话目录或日志格式变化
+## 2. 复核会话目录和转录格式
 
-1. 核对 `plugin/sidecars/recap_pane/lib/paths.mjs` 中宿主目录环境变量与会话 ID 校验规则，确保不破坏 `symlink_escape_blocked` 与 `O_NOFOLLOW` 约束。
-2. 若日志行结构或工具结果字段新增变体，在 `plugin/sidecars/recap_pane/lib/transcript.mjs` 中新增兼容分支，保持旧日志可读且不引入双重别名污染核心摘要器。
-3. 在 `scripts/check-source.mjs` 补充最小合成用例并运行：
+以下 `lib/` 指 `plugin/sidecars/recap_pane/lib/`。检查 `lib/paths.mjs` 的数据目录与会话 ID 识别，保留符号链接、硬链接和文件类型检查。用[公开样例](../../scripts/recap-cases.mjs)在 `scripts/check-source.mjs` 复现格式差异，再修改 `lib/transcript.mjs`。同时检查旧格式和工具结果的轮次归属。
 
 ```sh
 node scripts/check-source.mjs && node scripts/check-privacy.mjs
 ```
 
-## 步骤 3：适配 `agy` CLI 路径或输出变更
+## 3. 区分 CLI 路径与模型列表
 
-1. 检查 `plugin/sidecars/recap_pane/lib/agy.mjs` 的 `findAgyBinary` 候选路径与 `parseModels` 解析器。
-2. 在 `scripts/check-source.mjs` 为新输出格式补一条离线单测，运行：
+自检中「可用」仅表示 `findAgyBinary()` 找到可执行文件。若「模型」面板的列表为空，单独检查 `lib/agy.mjs` 中 `readModelDirectory()` 的重试条件和 `parseModels()` 的格式识别。用公开的输出格式补充离线用例。
 
 ```sh
 node scripts/check-source.mjs
 ```
 
-## 步骤 4：适配主窗口桥接、控件文案或 DOM 结构
+## 4. 复核增强模式
 
-1. 用只读方式检查端口探测结果（绝不重启客户端）：
+以下命令只读检查端口与本机会话窗口，不启动或切换客户端。
 
 ```sh
 ./启动增强模式.command --check
 ```
 
-2. 若为新渠道包名或端口文件路径变化，更新 `plugin/bridge/host.mjs` 与 `启动增强模式.command`。
-3. 若为主窗口控件文案、模型选择器、折叠按钮或气泡层级变化，在 `plugin/bridge/desktop.mjs` 与 `plugin/bridge/turns.mjs` 中优先补充多语言匹配或 React Fiber 探测，严禁依赖易碎哈希类名，且不得把 `schedule()` 改为固定毫秒节流。
-4. 在 `scripts/check-navigation.cjs` 用最小合成 DOM 复现新结构并验证：
+端口不可用时检查 `plugin/bridge/host.mjs` 和启动脚本的路径。已连接但入口、模型或高亮异常时，检查 `desktop.mjs` 与 `turns.mjs` 的控件文案、折叠结构和组件状态。保留 `schedule()` 按动画帧调度，避免依赖打包生成的类名。
+
+在 `scripts/check-navigation.cjs` 用合成页面复现，按[贡献指南](../../CONTRIBUTING.md)设置 `CHROME_BIN` 后执行。
 
 ```sh
-node scripts/check-bridge.mjs && \
-node scripts/check-selection.mjs && \
-CHROME_BIN=<chrome-headless-shell> node scripts/check-host.mjs && \
-CHROME_BIN=<chrome-headless-shell> node scripts/check-navigation.cjs
+node scripts/check-bridge.mjs &&
+node scripts/check-selection.mjs &&
+node scripts/check-host.mjs &&
+node scripts/check-navigation.cjs
 ```
 
-## 步骤 5：落盘决策笔记与终检
+## 5. 检查回归
 
-1. 若改动触及跨文件契约、兼容边界或协议演进，在 `.agents/notes/implemented/bridge/` 或对应分类新增笔记（保留旧笔记结论不变）。
-2. 执行治理与离线检查确认无回归：
+协议或兼容边界有变时补充[决策笔记](../../.agents/notes/AGENTS.md)。分别确认普通启动的本地功能和增强启动的首尾轮定位。仅通过模拟页面检查时，注明真实客户端尚未验证。
 
 ```sh
 node scripts/check-governance.mjs && node scripts/test-public.mjs

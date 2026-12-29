@@ -1,35 +1,28 @@
-# 子系统契约：侧栏服务、离线引擎与前端 UI
+# 侧栏、日志与原文核对
 
-对应源码：`plugin/sidecars/recap_pane/`。本页记录该子系统当前的接口契约、安全红线与 UI 布局不变量。
+[main.mjs](../../plugin/sidecars/recap_pane/main.mjs) 在 Antigravity 内通过 `sidecar_sdk` 提供页面和接口。服务把本地脚本组合为 `/recap.js`，其中 [updates.js](../../plugin/sidecars/recap_pane/web/updates.js) 单独管理更新卡片和社区动态。独立预览通过本机 HTTP 提供，数据请求要求同源 JSON POST，不提供安装更新接口。
 
-## 1. 服务端接口与安全边界（`main.mjs` / `lib/paths.mjs`）
+## 怎样读取当前会话
 
-- **核心端点**：`/api/health`、`/api/index`、`/api/recap`、`/api/original`、`/api/assist`、`/api/copy`、`/api/update`、`/api/compat`。
-- **路径与文件读取红线**：
-  - `resolveTranscriptFiles` 使用 `lstatSync` 检查会话目录，遇到符号链接立即返回 `symlink_escape_blocked`。
-  - `readSafeFileUtf8` 使用 `O_RDONLY | O_NOFOLLOW | O_NONBLOCK` 打开日志，校验普通文件、单硬链接（`nlink === 1`）与 96 MiB 体积上限。
-  - 会话 ID 校验兼容标准 UUID 及 `v2–v9` 分层限定标识，拒绝 `..` 与控制字符。
-- **只读自检契约（`/api/compat`）**：仅返回插件版本对齐状态、Node.js 版本合规性、Antigravity 版本号、`agy` CLI 可用性、`brain/` 就绪状态与桥接原因码；严禁泄露任何本机绝对路径、用户名或完整会话 ID。
-- **剪贴板与独立预览隔离**：macOS `pbcopy` / `pbpaste` 使用剥离多余环境变量的 UTF-8 环境，Linux `xclip` 关闭无用流；独立 HTTP 预览强制下发 `frame-ancestors 'none'` 与 `X-Frame-Options: DENY`，不暴露 `/api/update` 写操作。
+1. [paths.mjs](../../plugin/sidecars/recap_pane/lib/paths.mjs) 按顺序检查 `ANTIGRAVITY_SIDECAR_APP_DATA_DIR`、`ANTIGRAVITY_EXECUTABLE_DATA_DIR`、`ANTIGRAVITY_APP_DATA_DIR` 与默认数据目录中的 `brain/`。宿主固定会话后，其他会话的读取请求会被拒绝。
+2. 会话 ID 可以是 UUID、十六进制标识，或符合格式约束的 `v1` 至 `v9` 分层路径。会话目录必须匹配规范化路径。只读取 `.system_generated/logs/` 下的 `transcript_full.jsonl` 或备用的 `transcript.jsonl`。打开文件时拒绝跟随符号链接，复核文件身份、所有者和链接数。只接受链接数为 1、大小不超过 96 MiB 的普通文件。
+3. [transcript.mjs](../../plugin/sidecars/recap_pane/lib/transcript.mjs) 只在同一批调用内配对工具结果。带 ID 的结果留给唯一对应的调用。无 ID 时，数量一致、已知 ID 未错位且内容匹配才按位置配对。其余结果要求双方都只有一个候选，不能据此推断 `ask_question` 的用户回答。
+4. 轮询与完整读取共用按数据目录、会话划分的解析缓存。轮询还要比对文件身份、时间、大小与客户端指纹。[analyzer.mjs](../../plugin/sidecars/recap_pane/lib/analyzer.mjs) 区分日志来源变化、轮次新增和截断，修订处之后的摘要需要重新核对。
 
-## 2. 离线解析、缓存与脱敏（`lib/{transcript,analyzer,evidence}.mjs`）
+## 哪些内容会交给模型
 
-- **工具结果配对**：优先按工具调用 ID 匹配，其次按位置与兼容条件配对，防止多步并发工具记录错位。
-- **缓存一致性**：`parseCache` 按 `${appDataDir}|${conversationId}` 隔离；`RecapCache.analyze` 对日志源升级使用 `metadata_refresh`、对会话截断使用 `truncated_rollback`，保证 `divergedAtTurn` 永不越界。
-- **脱敏平衡**：`withoutMetadata` 与 `redact` 在提交模型前剔除数据库连接串、PGP 私钥块、主流 API 令牌、密钥变量与本机路径，同时保留合法技术表述（如泛型 `Array<Analysis>`、`a < system` 与 `token 是 4096`），且所有匹配模式保持线性时间复杂度，禁止回溯爆炸。
+[模型任务](../../plugin/sidecars/recap_pane/lib/intelligence.mjs)只在用户发起 AI 操作时提交。全量复盘选取有最终答复的可见问答，单轮复盘只取指定轮次，增量复盘只取已读基准之后符合条件的轮次。语义搜索提交搜索词，并分批检索全会话的可见问答及进度。
 
-## 3. 受控 AI 流水线（`lib/{agy,intelligence}.mjs`）
+[本地过滤](../../plugin/sidecars/recap_pane/lib/evidence.mjs)会移除元数据和可识别的敏感字段，无法保证清除全部机密。[agy.mjs](../../plugin/sidecars/recap_pane/lib/agy.mjs) 在临时目录启动 CLI，核对初始化结果后才发送文本。引用需要在相应轮次的原文块中验证。复制原句或跳转前还要核对消息版本与字符位置。
 
-- **CLI 解析与容错**：`findAgyBinary` 按 `ANTIGRAVITY_CLI_BIN` → 常见用户与 Homebrew 路径 → `Antigravity.app` 内置 CLI 顺序查找；`parseModels` 兼容 TSV、空格对齐表与 JSON 格式；`runModel` 设 35 秒握手超时并在 `stop()` 时立即销毁子进程流。
-- **锚点核验与增量复盘**：AI 输出的句号与轮次 ID 同时兼容数字和字符串，每条证据必须回查原文块；`sinceTurn` 支持仅打包已读基准之后的新增轮次；单轮重做不清空其他轮次已核对的缓存。
+侧栏依次查找 `ANTIGRAVITY_CLI_BIN`、常用安装目录和正式版客户端内置的 `agy`。Mac [安装工具](../../scripts/release.mjs)只查找 `~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`。排查安装问题时需要单独确认这三个位置。
 
-## 4. 前端 UI 硬不变量（`web/{index.html,styles.css,app.js,conversation.js,features.js}`）
+## 界面与状态
 
-- **右侧工具栏 12 键锁定**：`#rail` 严格维持 12 个按钮，确保在 `378×320` 矮窗下 `scrollHeight <= clientHeight` 且全部按钮零滚动可点。新增辅助工具（如「导出」面板入口 `#btn-export`）放在 `.engine-line` 状态行中。
-- **精确搜索单 `<mark>` 契约**：`/api/original?search` 返回 `contextBefore`、`contextAfter` 与 `hitCount`，前端以 `esc(contextBefore) + '<mark>' + esc(exactQuote) + '</mark>' + esc(contextAfter)` 渲染，确保每侧命中恰好生成一个 `<mark>` 且包含目标精确词；高亮正则必须完整转义 `{}` 等全部元字符。
-- **无障碍与状态隔离**：面板和关键词菜单按 `Esc` 逐层退出并归还焦点；切书签仅本地重算增量，不中止在途 AI 任务；`localStorage` 中的书签与星标收藏按 64 会话 LRU 淘汰；切换会话立即递增代际计数并作废所有晚到异步响应。
+- **查原文**　精确搜索按发言侧展示前后文和命中次数。每项只高亮一个目标词，避免把相邻的同名词当成定位目标。
+- **读到哪里**　收藏、已读和打开原文的快捷键跟随当前阅读轮次。已读与星标在本机最多保留 64 个会话。改动已读位置只重算本地范围，日志分叉时回退到能核实的已读位置。
+- **导出**　[app.js](../../plugin/sidecars/recap_pane/web/app.js) 区分完整问答、决定清单和增量简报。增量只含基准后的问答和在此之后更新的决定。未设置基准时禁用增量复制与下载。
+- **自检**　「导出 → 环境与客户端兼容自检」检查版本、CLI 文件、会话根目录和桥接状态，不读取模型目录或发送会话。目录存在不代表当前日志完整可用。
+- **小窗口**　右侧工具栏保留 12 键，更新与导出位于顶部状态行。切换会话后丢弃旧会话的迟到响应。
 
-## 对应验收脚本
-
-- 离线核心：`node scripts/check-source.mjs && node scripts/check-privacy.mjs && node scripts/check-paragraphs.mjs && node scripts/check-headline.mjs && node scripts/check-editorial.mjs && node scripts/check-usage.mjs`
-- 侧栏前端：`CHROME_BIN=<shell> RECAP_DISABLE_OS_CLIPBOARD=1 node scripts/check-interactions.cjs && CHROME_BIN=<shell> node scripts/check-stop.cjs`
+[解析回归](../../scripts/check-source.mjs) · [隐私用例](../../scripts/check-privacy.mjs) · [界面回归](../../scripts/check-interactions.cjs) · [测试环境](../../CONTRIBUTING.md)

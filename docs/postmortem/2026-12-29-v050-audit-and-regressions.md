@@ -1,39 +1,39 @@
-# 复盘：v0.5.0 安全审计与架构改造期间的六次真实回归
+# v0.5.0 开发期间的六个回归案例
 
-本目录是全仓唯一记录真实踩坑经过与故障演进的位置。以下六起问题均在 `v0.5.0` 本地开发与集成测试中被真实拦截，现留档以防后续维护重踩。
+以下记录说明各项检查要防止的用户可见问题。复测使用仓库内的公开样例和合成页面，环境要求见[贡献指南](../../CONTRIBUTING.md)。
 
-## 1. 符号链接检查改用 `lstatSync` 后错误码漂移
+## 1. 符号链接触发了错误的目录提示
 
-- **现象**：将 `paths.mjs` 的 `statSync` 收紧为 `lstatSync` 防符号链接逃逸后，`check-source.mjs` 断言失败——返回了 `conversation_not_directory` 而非约定的 `symlink_escape_blocked`。
-- **根因**：`lstatSync` 返回符号链接自身元数据，`isDirectory()` 为 `false`，提前落入了非目录分支。
-- **防复发**：先显式判断 `if (st.isSymbolicLink()) return { ok: false, reason: 'symlink_escape_blocked', dir: null };`，并由 `check-source.mjs` 永久断言具体原因码。
+会话目录是符号链接时，`lstatSync` 返回链接自身的信息。若先判断 `isDirectory()`，服务会返回 `conversation_not_directory`，丢失拒绝符号链接的原因。
 
-## 2. 隐私脱敏正则回溯放行与中文后闭标签误跳
+[路径解析](../../plugin/sidecars/recap_pane/lib/paths.mjs)先判断链接类型。[回归用例](../../scripts/check-source.mjs)把另一个会话目录指向本机样例，要求返回 `symlink_escape_blocked`，同时确认日志文件的符号链接和多重硬链接都无法读取。
 
-- **现象**：扩充 `evidence.mjs` 脱敏规则后，`check-privacy.mjs` 暴露两处缺陷：一是前瞻断言前写 `\s*` 发生单空格回溯，导致 `token 是 4096` 被误杀；二是通用后行断言跳过了紧跟汉字后的 `</thinking>` 闭标签。
-- **根因**：`\s*(?!...)` 允许回退吃掉一个空格让负向先行在空格处成立；Unicode 字母类误把汉字当成代码标识符前缀。
-- **防复发**：改为 `[ \t]*(?!\s*[\d.,]+...)\S` 并仅对未入栈且前驱为 ASCII 标识符字符的开标签豁免，405 项脱敏用例全部锁定回归。
+## 2. 脱敏误删正常数字，漏掉中文后的闭标签
 
-## 3. 给 `desktop.status()` 追加 `reason` 字段破坏接口契约
+空白匹配可以回退一个字符，使排除数字的判断落在空格上，导致 `token 是 4096` 被当作机密。另一条规则把汉字当成标识符前缀，跳过了紧随中文的 `</thinking>`。
 
-- **现象**：为给 `/api/compat` 提供桥接诊断原因，直接向 `host.mjs` 的 `desktop.status()` 返回对象追加 `reason` 字段，导致 `check-host.mjs` 的 `deepStrictEqual` 失败。
-- **根因**：既有消费者与测试依赖 `desktop.status()` 严格保持 `{ available, connected }` 两字段最小契约。
-- **防复发**：保持 `status()` 结构不变，诊断原因改由独立方法 `desktop.reason(id)` 暴露（对应决策见 `.agents/notes/implemented/bridge/2026-12-29-minimal-status-and-raf-scheduling.md`）。
+[过滤器](../../plugin/sidecars/recap_pane/lib/evidence.mjs)检查数字前的空白，并将标识符豁免限制在标签栈为空时的开标签。[隐私测试](../../scripts/check-privacy.mjs)同时核对敏感内容是否移除、正常计数与代码泛型是否保留，以及标签后的可见内容是否完整。
 
-## 4. `desktop.mjs` 引入 85ms 节流导致备用按钮滞留
+## 3. 诊断原因改变了连接状态对象
 
-- **现象**：为抑制流式回复期 DOM 抖动，将 `schedule()` 从 `requestAnimationFrame` 改为 85ms 定时节流，导致 `check-navigation.cjs` 在输入框恢复后的下一帧仍检测到备用浮动按钮残留。
-- **根因**：输入框重建后需要下一帧即时撤除备用按钮，固定毫秒节流拉长了恢复窗口。
-- **防复发**：恢复 `schedule()` 为 `requestAnimationFrame`，改为在 `MutationObserver` 源头直接过滤消息步骤内部的流式文本变动，既消除抖动又保住单帧即时撤除。
+给 `desktop.status()` 直接加入 `reason`，导致[连接测试](../../scripts/check-host.mjs)对普通状态的对象比较失败。普通状态只有 `available` 和 `connected`。确认换版的旧进程还需返回 `retiredVersion`，以便提醒保存并重启。
 
-## 5. 右侧工具栏新增第 13 个按钮导致 320px 矮窗溢出
+[桥接实现](../../plugin/bridge/host.mjs)通过 `desktop.reason(id)` 单独提供诊断原因。复测要覆盖普通连接、换版确认以及安装失败回退。
 
-- **现象**：将新增的「导出」入口放入 `#rail` 后，`check-interactions.cjs` 在 `378×570` 和 `378×320` 均失败——按钮数变为 13 且 320px 高度出现 13px 垂直滚动溢出，`btn-top` 不可达。
-- **根因**：右侧固定工具栏按 12 键精确计算紧凑高度，任何额外纵向按钮都会打破矮窗免滚契约。
-- **防复发**：将「导出」入口迁至 `.engine-line` 状态行右侧，永久锁定 `#rail` 12 键上限（对应决策见 `.agents/notes/implemented/ui/2026-12-29-rail-12-control-cap-and-single-mark-search.md`）。
+## 4. 输入框已恢复，备用按钮仍在
 
-## 6. 精确搜索上下文片段触发双 `<mark>` 破坏命中计数
+将界面调度改为固定 85 毫秒节流后，输入框恢复的下一帧仍能看到备用浮动按钮。延迟整个更新过程会同时延迟必要的按钮清理。
 
-- **现象**：后端返回一整段 `contextSnippet` 并由前端 `marked()` 全局替换后，在长回复中同一词短距离重复出现两次，导致每个 `.search-hit` 渲染出 2 个 `<mark>`，`check-interactions.cjs` 八轮长答用例等待 `mark.length === 16` 超时（实际 24）。
-- **根因**：对拼接后的完整上下文再次执行全局高亮正则，误高亮了命中词之后的相邻重复词。
-- **防复发**：改为后端精准拆分 `contextBefore` / `contextAfter`，前端只给目标 `exactQuote` 包裹唯一 `<mark>`，并用 `(N处)` 徽标提示该侧总命中次数。
+[主聊天适配](../../plugin/bridge/desktop.mjs)保留 `requestAnimationFrame` 调度，在 DOM 观察器中过滤消息正文的流式变化。[导航测试](../../scripts/check-navigation.cjs)检查输入框卸载、恢复与按钮切换。
+
+## 5. 右侧第 13 个按钮挤出了底部操作
+
+把导出加入固定工具栏后，320 像素高的窗口需要额外滚动才能到达底部按钮。导出入口移入顶部状态行，让右侧保留 12 个操作。
+
+[布局测试](../../scripts/check-interactions.cjs)在 `378×570` 和 `378×320` 两个尺寸下检查按钮数量、实际可点击区域、轮次计数以及工具栏是否溢出。
+
+## 6. 搜索结果高亮了相邻的同名词
+
+对整段上下文做全局替换时，目标词在短距离内重复出现会生成多个 `<mark>`。八轮长答用例中，预期的 16 个目标变成了 24 个高亮，定位与计数产生分歧。
+
+[侧栏服务](../../plugin/sidecars/recap_pane/main.mjs)分别提供前文、命中原句、后文和总次数。[搜索视图](../../plugin/sidecars/recap_pane/web/conversation.js)只标记目标原句，另行显示命中次数。[交互测试](../../scripts/check-interactions.cjs)核对目标数量与上下文。

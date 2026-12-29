@@ -1,34 +1,31 @@
-# 子系统契约：macOS 增强模式桥接
+# macOS 桌面桥接
 
-对应源码：`plugin/bridge/`（`host.mjs`、`desktop.mjs`、`turns.mjs`、`receiver.mjs`、`navigation.mjs`）。本页定义增强模式的进程通信契约、DOM 适配原则与降级红线。
+增强模式提供输入框旁的开关、主聊天模型跟随和原句跳转。标准侧栏读取日志、显示原文和手动选择模型不依赖这条连接。
 
-## 1. 宿主连接与多渠道发现（`host.mjs` / `receiver.mjs`）
+## 连接哪个窗口
 
-- **异步端口探测**：本机调试端口通过异步方式读取（支持 `ANTIGRAVITY_CDP_PORT_FILE` 与 `ANTIGRAVITY_USER_DATA_DIR` 覆盖），禁止在事件循环中使用同步外部进程探测导致心跳断链。
-- **多渠道应用包识别**：自动匹配标准 `Antigravity.app` 以及 `Beta`、`Canary`、`Next`、`Insiders` 应用包和内置 `Electron` 进程。
-- **状态接口最小契约**：
-  - `desktop.status(id)` 严格只返回 `{ available, connected }`，保持向后兼容与断言精确匹配。
-  - 详细诊断原因码（如 `ok`、`no_devtools_port`、`pane_not_open`、`attaching`、`retired`、`unsupported_platform`）通过独立的 `desktop.reason(id)` 暴露给 `/api/compat`。
-- **并发与生命周期清理**：控制类指令拥有独立队列配额，避免轮询阻塞；每个窗口绑定 `AbortController`，握手关闭时强制清理；`receiver.mjs` 按目录复用 `fs.watch` 并定时清理失效 Unix Socket。
+[启动脚本](../../启动增强模式.command)在系统或个人的应用程序目录查找正式版、Beta 或 Canary。冷启动时指定本机回环地址与随机调试端口。`--check` 只检查连接。其他同机程序也可能访问调试接口，使用条件见[安全说明](../../SECURITY.md)。
 
-## 2. 主聊天页面注入与适配（`desktop.mjs` / `turns.mjs`）
+[host.mjs](../../plugin/bridge/host.mjs) 从 `DevToolsActivePort` 读取端口。可用 `ANTIGRAVITY_USER_DATA_DIR` 指定用户数据目录，或用 `ANTIGRAVITY_CDP_PORT_FILE` 直接指定端口文件。连接前检查目录和文件权限，异步执行 `lsof`、`ps` 核对监听地址、进程和应用路径。进程识别也接受 Next、Insiders 的路径，这两种渠道不在启动脚本的查找范围内。
 
-- **多语言与动态节点识别**：输入框按钮、模型选择器与推理档位解析同时支持简体中文、繁体中文、英文、日文与韩文；组件状态通过动态扫描 React Fiber 节点发现，不绑定易失效的静态类名或固定属性名。
-- **帧调度与流式抗抖动**：UI 挂载调度采用 `requestAnimationFrame`（确保输入框恢复后下一帧即时撤除备用按钮，不得引入固定毫秒节流造成残留）；`MutationObserver` 主动忽略 AI 流式输出期间的消息内部文本变动，消除高频重排。
-- **跳转抢占与精确定位**：
-  - `op: 'model'` 与 `op: 'jump'` 互相独立，连续跳转支持抢占取消旧定位。
-  - 折叠长消息只点击归属同一消息的原生展开控件，不误触正文链接、子代理子树或工具按钮；多行引文按真实可见矩形校验，被滚动条遮挡时等待重核，无法确认目标时停止并明确回报层级（`quote` / `fragment` / `message` / `turn`）。
-  - 文本索引与聚焦按 Unicode 码点切片，不拆断代理对（Emoji）。
-- **换版退位与更新卡片**：检测到磁盘插件版本变更时，`updateChannel` 返回 `unsupported` 且旧窗口主动释放输入框入口，避免阻塞新进程；更新卡片键盘触发需支持 `event.button <= 0`。
+桥接通过本机 Chrome DevTools Protocol（CDP）连接候选页面。窗口必须属于本机，且目标会话只能由一个可确认的侧栏接收。多个窗口同时打开同一会话时，拒绝有歧义的模型读取和跳转。
 
-## 3. 优雅降级边界
+## 请求与回执
 
-当 Antigravity 客户端升级导致端口不可达、DOM 结构大幅变更或分屏归属存在歧义时：
+[导航请求](../../plugin/bridge/navigation.mjs)使用一次性的 Unix 套接字传递目标、会话和请求标识。[接收端](../../plugin/bridge/receiver.mjs)按目录共享监听器，并定期扫描遗漏的请求。窗口脱离时取消等待，回执必须对应原请求。
 
-- 桥接层停止猜测点击，记录明确状态码供 `/api/compat` 展示；
-- 标准侧栏继续运行离线摘要、精确搜索、原文抽屉、验后复制、星标收藏、Markdown 导出及手动指定模型的 AI 复盘。
+[主聊天适配](../../plugin/bridge/desktop.mjs)结合控件属性、多语言标签与[页面组件状态](../../plugin/bridge/turns.mjs)识别入口、模型和消息。输入框变化通过 `requestAnimationFrame` 调度，消息正文的流式变更由观察器提前过滤。模型读取独立于跳转，连续跳转以最新请求为准。
 
-## 对应验收脚本
+| 回执 | 可向用户确认的定位程度 |
+| --- | --- |
+| `quote`、`fragment` | 原句或片段已高亮，并通过可见区域检查 |
+| `message`、`turn` | 只能确认对应消息或轮次，保留侧栏原文入口 |
+| `ambiguous`、`changed`、`missing` | 窗口不唯一、会话已切换或目标未显示，停止定位 |
 
-- 桥接与选择：`node scripts/check-bridge.mjs && node scripts/check-selection.mjs`
-- 宿主与导航：`CHROME_BIN=<shell> node scripts/check-host.mjs && CHROME_BIN=<shell> node scripts/check-navigation.cjs`
+折叠消息只能操作归属明确的展开控件或正文容器。遇到正文链接、交互控件、子代理消息或遮挡时，先核对可操作范围与高亮位置。无法确认精确高亮时只能报告实际达到的定位程度。
+
+## 如何判断连接状态
+
+`desktop.status(id)` 通常返回 `available` 和 `connected`。确认磁盘换版并释放入口后，旧进程还返回 `retiredVersion`。诊断原因通过 `desktop.reason(id)` 单独提供给 `/api/compat`。端口可用只表示已找到调试接口，当前会话是否接入要看 `connected`。
+
+[连接与换版测试](../../scripts/check-host.mjs) · [导航测试](../../scripts/check-navigation.cjs) · [客户端升级排查](../cookbook/adapt-antigravity-upgrade.md)

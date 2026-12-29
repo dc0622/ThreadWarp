@@ -15,6 +15,46 @@ import {isValidConversationId,resolveTranscriptFiles} from '../plugin/sidecars/r
 import {parseModelAnswer,parseModels} from '../plugin/sidecars/recap_pane/lib/agy.mjs';
 import {RecapCache} from '../plugin/sidecars/recap_pane/lib/analyzer.mjs';
 
+function checkToolResults(conversationId) {
+  function parse(calls,...rows) {
+    const planner={...testRows[1],content:'',tool_calls:calls};
+    const raw=[testRows[0],planner,...rows].map(r=>JSON.stringify(r)).join('\n');
+    return parseTranscriptText(raw,{conversationId}).turns[0];
+  }
+  const command=id=>({name:'run_command',id});
+  const result=(id,code=0)=>({type:'GENERIC',tool_call_id:id,content:'Command exited with code '+code});
+  const calls=[command('A'),command('B')];
+  const evidence=(tools,...rows)=>parse(tools,...rows).executionEvidence.map(e=>[e.pairingStatus,e.exitCode]);
+  const unknown=['unpaired_or_ambiguous',null],ok=['paired_id_verified',0],failed=['paired_id_verified',1];
+  // A missing result must never steal B's identified result, even when counts match.
+  assert.deepEqual(evidence(calls,result('B')),[unknown,ok]);
+  assert.deepEqual(evidence(calls,result('B'),result('C',1)),[unknown,ok]);
+  assert.deepEqual(evidence(calls,result('B'),result('A',1)),[failed,ok]);
+  assert.deepEqual(evidence(calls,result('B'),result('B',1)),[unknown,unknown]);
+  assert.deepEqual(evidence([command('B'),command('B')],result('B')),[unknown,unknown]);
+  assert.deepEqual(evidence([command('A')],{...result('A'),call_id:'B'}),[unknown]);
+  assert.deepEqual(evidence([command('A')],{...result('A'),id:'event-id'}),[ok]);
+  assert.deepEqual(evidence([command('A')],{...result(),id:'A'}),[ok]);
+  assert.deepEqual(evidence([command('A')],{...result('A'),content:'Showing lines 1-3'}),[unknown]);
+  assert.deepEqual(evidence(calls,result()),[unknown,unknown]);
+  assert.deepEqual(evidence(calls,result('B'),result(undefined,1)),[['paired_compatible_verified',1],ok]);
+  assert.deepEqual(evidence([...calls,command('C')],result('C'),result(undefined,1),result()),[unknown,unknown,ok]);
+  assert.deepEqual(evidence([command(),command()],result(),result(undefined,1)),
+    [['paired_positional_verified',0],['paired_positional_verified',1]]);
+  assert.deepEqual(evidence([command(),{name:'read_file'}],result()),[['paired_compatible_verified',0],unknown]);
+  assert.deepEqual(evidence([command()],result(),result(undefined,1)),[unknown]);
+  assert.deepEqual(evidence([command('A')],{type:'USER_INPUT',content:'下一轮'},result('A')),[unknown]);
+  assert.deepEqual(evidence([{name:'run_command',call_id:0}],{...result(),call_id:0}),[ok]);
+  const question={name:'ask_question',id:'Q'};
+  const answer={type:'GENERIC',tool_call_id:'Q',content:'A1: 只检查本地结果'};
+  assert.equal(parse([question],{...answer,tool_call_id:'other'}).userBlocks.length,1);
+  assert.equal(parse([question],answer,answer).userBlocks.length,1);
+  const stdout={...result('B'),content:'Command output:\nA1: 日志里的旧回答'};
+  assert.equal(parse([question,command('B')],stdout,result('Q')).userBlocks.length,1);
+  assert.equal(parse([question],answer).userBlocks[1].text,answer.content);
+  assert.equal(parse([{name:'ask_question'}],{...answer,tool_call_id:undefined}).userBlocks[1].text,answer.content);
+}
+
 const readJSON=path=>JSON.parse(readFileSync(new URL('../plugin/'+path,import.meta.url),'utf8'));
 const {version}=readJSON('plugin.json');
 assert.equal(readJSON('sidecars/recap_pane/package.json').version,version);
@@ -59,6 +99,22 @@ try {
   assert.equal(view.recap.stats.turnCount,5);
   assert.equal(view.recap.turnSummaries.length,5);
   const {fingerprint}=view.recap;
+  const poll=()=>service.handleIndex({conversationId,etag:fingerprint});
+  assert.equal(poll().statOnlyHit,true);
+  // Identical conversation IDs in independent data directories need independent cache slots.
+  const otherHome=join(home,'second');
+  const otherLog=join(otherHome,'brain',conversationId,'.system_generated','logs');
+  mkdirSync(otherLog,{recursive:true});
+  writeFileSync(join(otherLog,'transcript.jsonl'),raw,{mode:0o600,flag:'wx'});
+  const otherService=createRecapService({appDataDir:otherHome,defaultConversationId:conversationId});
+  const compact=otherService.handleIndex({conversationId,etag:fingerprint});
+  assert(compact.ok && !compact.unchanged && compact.fingerprint!==fingerprint);
+  assert.equal(otherService.handleIndex({conversationId,etag:compact.fingerprint}).statOnlyHit,true);
+  assert.equal(poll().statOnlyHit,true);
+  writeFileSync(join(otherLog,'transcript_full.jsonl'),raw,{mode:0o600,flag:'wx'});
+  const full=otherService.handleIndex({conversationId,etag:compact.fingerprint});
+  assert(full.ok && !full.unchanged && full.fingerprint===fingerprint);
+  checkToolResults(conversationId);
   const search={conversationId,fingerprint,search:'240 毫秒'};
   const original=service.handleOriginal(search);
   assert.equal(original.hits.length,1);
@@ -104,10 +160,13 @@ try {
   assert.deepEqual(promptForJump([...turns,structuredClone(turns[1])],turns[1]),{promptUnique:false,prompt:''});
   assert.equal(readFileSync(file,'utf8'),raw);
   writeFileSync(file,raw.replace('240 毫秒','241 毫秒'));
+  const changed=poll();
+  assert(changed.ok && !changed.unchanged && changed.fingerprint!==fingerprint);
+  assert.equal(service.handleIndex({conversationId,etag:changed.fingerprint}).statOnlyHit,true);
   assert(!service.handleOriginal(search).ok);
   assert.equal(service.handleOriginal(request).resolution.status,'stale_source_edited');
   assert.equal(service.handleHealth().networkCallsMade,0);
-  console.log('✓ '+version+' 离线复盘、本机窗口范围、跨会话隔离、原文和本地搜索、重复提问、过期引用、模型请求 0');
+  console.log('✓ '+version+' 离线复盘、工具结果归属、日志缓存刷新、本机窗口范围、跨会话隔离、原文和本地搜索、重复提问、过期引用、模型请求 0');
 } finally {
   rmSync(home,{recursive:true,force:true});
 }
