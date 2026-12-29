@@ -3,12 +3,10 @@
 import argparse
 import io
 import json
-import os
 from pathlib import Path
 import runpy
 import stat
 import struct
-import tempfile
 import zipfile
 import zlib
 
@@ -106,34 +104,17 @@ def assemble(inputs, version, data, *, embedded):
     return folder, kit, payload
 
 
+def prepare(inputs, version, runtime):
+    folder, files, payload = assemble(inputs, version, runtime, embedded=False)
+    return folder, files, payload, json.loads(inputs[LOCK])['version']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('node_zip', type=Path, help='Pinned official Windows x64 Node.js ZIP')
     args = parser.parse_args()
-    inputs = SOURCE['sources']()
-    version, directory, standard, plugin, manifest = WINDOWS['check_standard'](inputs, VERIFY)
-    upstream = args.node_zip.absolute()
-    data = VERIFY['read_file'](upstream, limit=48 * 1024 * 1024)
-    folder, kit, payload = assemble(inputs, version, data, embedded=False)
-    output = directory / VERIFY['portable_name'](version)
-    VERIFY['check_zip'](output.name, payload, folder + '/', kit, set())
 
-    def current():
-        return VERIFY['read_file'](output, limit=MAX_PORTABLE) if output.exists() or output.is_symlink() else None
-
-    prior = current()
-    with tempfile.TemporaryDirectory(dir=directory, prefix='.reader-') as tmp:
-        stage = Path(tmp) / output.name
-        stage.write_bytes(payload)
-        stage.chmod(0o644)
-        require(VERIFY['read_file'](stage, limit=MAX_PORTABLE) == payload and inputs == SOURCE['sources']() and
-                VERIFY['read_file'](upstream, limit=48 * 1024 * 1024) == data and
-                VERIFY['read_file'](directory / standard) == plugin and
-                VERIFY['read_file'](directory / VERIFY['MANIFEST']) == manifest and
-                current() == prior, 'Inputs or output changed during build')
-        os.replace(stage, output)
-    print(json.dumps({'package': output.name, 'files': len(kit), 'bytes': len(payload), 'sha256': sha(payload),
-                      'node': json.loads(inputs[LOCK])['version'], 'standardSha256': sha(plugin)}))
+    WINDOWS['build'](SOURCE, VERIFY, node_zip=args.node_zip.absolute(), reader=prepare)
 
 
 if __name__ == '__main__':

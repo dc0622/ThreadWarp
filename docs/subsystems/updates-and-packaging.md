@@ -38,6 +38,8 @@
 | [Windows x64 便携版](../../scripts/package-portable.py) | 两个阅读入口、页面和服务、官方 Node.js 运行时与许可。不含安装器或插件注册文件 |
 | [源码包](../../scripts/package-source.py) | 源码、测试、公开文档、审核过的截图及[指定范围的决策笔记](../AGENTS.md) |
 
+两种 Windows ZIP 共用[写入流程](../../scripts/package-windows.py)。先核对标准包，临时文件写好后，再核对源码、标准包、清单和原有输出。便携版还要复查 Node.js 归档。全部一致才替换目标文件。
+
 [Windows 安装器](../../scripts/windows/manage-windows.mjs)通过用户目录中的官方 CLI 注册插件。替换前核对版本、启用状态和文件指纹，在解压目录的 `.local-backups` 中保留恢复记录和原版。恢复要求目录、注册实例和启用状态相符。中断后先查状态，按 [Windows 指南](../cookbook/windows-preview.md)恢复。[原生检查](../../scripts/windows/check-native.mjs)为每个已登记的升级基线分别创建临时用户，比较安装和回退的检查结果。
 
 [版本准备工具](../../scripts/prepare-next.mjs)从可信的本地 Git 标签计算上版插件指纹。完整仓库涉及八个文件，包含两份版本配置、五份说明和 `scripts/manage.mjs`。维护者另写[变更记录](../../CHANGELOG.md)。五个包固定条目时间与权限，按[发布清单](../cookbook/release-checklist.md)验证构建、升级、恢复和正式附件。

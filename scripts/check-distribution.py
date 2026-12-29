@@ -317,6 +317,22 @@ def check(base, node_zip=None):
         assert snapshot(dist) == good
         jobs['portable'][-1] = str(node_zip)
         rejected.append('portable/runtime-digest')
+    # Simulate another edit between staging and the final source recheck.
+    # The previous ZIP (including inode and timestamp) and dist must survive.
+    verify = runpy.run_path(str(root/'scripts/verify-release.py'))
+    variants = {'windows': {}}
+    if node_zip:
+        variants['portable'] = {'node_zip': node_zip, 'reader': reader['prepare']}
+    for key, options in variants.items():
+        snapshots = iter([inputs, {**inputs, 'README.md': inputs['README.md'] + b'\n'}])
+        try:
+            win_recipe['build']({**recipe, 'sources': lambda: next(snapshots)}, verify, **options)
+        except ValueError as error:
+            assert 'changed during' in str(error), str(error)
+        else:
+            raise AssertionError(key + ' published despite a late source change')
+        assert snapshot(dist) == good, 'A late edit changed a previous release'
+        rejected.append(key + '/late-source')
     for name, reasons in [
         ('plugin/local-notes.txt', {key: 'Plugin file list changed' for key in jobs}),
         ('plugin/README.md', {'standard': 'Hygiene gate failed (email)', 'mac': 'Plugin contents do not match',

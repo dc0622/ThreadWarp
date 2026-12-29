@@ -8,6 +8,7 @@ import runpy
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+MAX_NODE_ZIP = 48 * 1024 * 1024
 ACTIONS = ('Preview', 'Read', 'Install', 'Status', 'Restore')
 
 
@@ -58,29 +59,49 @@ def check_standard(inputs, verify):
     return version, dist, standard, data, manifest
 
 
-def main():
-    source = runpy.run_path(str(ROOT / 'scripts/package-source.py'))
-    verify = runpy.run_path(str(ROOT / 'scripts/verify-release.py'))
+def build(source, verify, *, node_zip=None, reader=None):
+    """Build one Windows ZIP, validating both recipes at the same rename boundary."""
+    require((reader is None) == (node_zip is None), 'Provide the reader and its runtime together')
     inputs = source['sources']()
     version, dist, standard, data, manifest = check_standard(inputs, verify)
-    read = verify['read_file']
-    files = windows_files(inputs, manifest)
-    folder = 'ThreadWarp-Windows-' + version
-    output = dist / f'conversation-recap-windows-v{version}.zip'
-    payload = source['archive'](files, folder)
+    read, sha = verify['read_file'], verify['sha']
+    if node_zip is None:
+        files = windows_files(inputs, manifest)
+        folder = 'ThreadWarp-Windows-' + version
+        output = dist / f'conversation-recap-windows-v{version}.zip'
+        payload = source['archive'](files, folder)
+        limit, prefix, extra = verify['MAX_FILE'], '.windows-', {}
+        changed = 'Inputs changed during Windows build'
+    else:
+        runtime = read(node_zip, limit=MAX_NODE_ZIP)
+        folder, files, payload, node = reader(inputs, version, runtime)
+        output = dist / verify['portable_name'](version)
+        limit, prefix, extra = verify['MAX_PORTABLE'], '.reader-', {'node': node}
+        changed = 'Inputs or output changed during build'
     verify['check_zip'](output.name, payload, folder + '/', files, set())
-    prior = read(output) if output.exists() or output.is_symlink() else None
-    with tempfile.TemporaryDirectory(dir=dist, prefix='.windows-') as tmp:
+
+    def current():
+        return read(output, limit=limit) if output.exists() or output.is_symlink() else None
+
+    # Recheck all inputs and preserve any prior output until the final rename.
+    prior = current()
+    with tempfile.TemporaryDirectory(dir=dist, prefix=prefix) as tmp:
         stage = Path(tmp) / output.name
         stage.write_bytes(payload)
         stage.chmod(0o644)
-        require(read(stage) == payload and inputs == source['sources']() and
+        require(read(stage, limit=limit) == payload and inputs == source['sources']() and
+                (node_zip is None or read(node_zip, limit=MAX_NODE_ZIP) == runtime) and
                 read(dist / standard) == data and read(dist / verify['MANIFEST']) == manifest and
-                (read(output) if output.exists() or output.is_symlink() else None) == prior,
-                'Inputs changed during Windows build')
+                current() == prior, changed)
         os.replace(stage, output)
     print(json.dumps({'package': output.name, 'files': len(files), 'bytes': len(payload),
-                      'sha256': verify['sha'](payload), 'standardSha256': verify['sha'](data)}))
+                      'sha256': sha(payload), **extra, 'standardSha256': sha(data)}))
+
+
+def main():
+    source = runpy.run_path(str(ROOT / 'scripts/package-source.py'))
+    verify = runpy.run_path(str(ROOT / 'scripts/verify-release.py'))
+    build(source, verify)
 
 
 if __name__ == '__main__':
