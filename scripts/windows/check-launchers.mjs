@@ -385,8 +385,18 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   await wait("document.activeElement.id==='btn-export'");
   assert(await js("document.querySelector('#file-alerts:disabled:not(:checked)') && !document.querySelector('#btn-top[data-alert]')"));
   assert.equal(checks(),3);
+
+  // The second tab still owns an enabled Refresh. Disabling it before
+  // redirecting focus leaves the keyboard on BODY as the service ends.
+  await switchTab(next);
+  await js("document.querySelector('#refresh-file').focus();true");
+  assert.equal(await js('document.activeElement.id'),'refresh-file');
+  const beforeExpiry=routes.length;
+  await js("Date.now=()=>window.sidecar.readerExpiresAt+1;document.dispatchEvent(new Event('visibilitychange'));true");
+  assert(await js("document.querySelector('#refresh-file').disabled && document.activeElement.id==='btn-export'"));
+  assert.equal(routes.length,beforeExpiry);
   fs.writeFileSync(file,appended);
-  console.log(JSON.stringify({metadataChecks:checks(),readerAlert:true,otherPageAlert:true,heldCard:8,alertShortcutTarget:7,alertHelpFocus:true,expiredHelpFocus:true,repeatedEnterIgnored:true,expiredAlertCleared:true}));
+  console.log(JSON.stringify({metadataChecks:checks(),readerAlert:true,otherPageAlert:true,heldCard:8,alertShortcutTarget:7,alertHelpFocus:true,expiredHelpFocus:true,expiredRefreshFocus:true,repeatedEnterIgnored:true,expiredAlertCleared:true}));
   console.log(JSON.stringify({firstReplyClearedInvalidMark:true,undoBeforeChange:true,undoExpiredAfterChange:true,
     sameWrite:'answer + new question',recoveredAt:6,total:8,keyboardRefresh:true}));
 

@@ -172,13 +172,11 @@ function bindProgress() {
   }
   function expire() {
     const focused=document.activeElement;
-    const shortcutFocus=el=>el===shortcut || el?.id==='reader-marks';
-    if (shortcutFocus(smart.panelOwner)) smart.panelOwner=$('btn-export');
+    retireReaderFocus(shortcut,$('reader-marks'));
     if (busy) reset();
     sync();
     $('snapshot-help').textContent='本页仍可导出。重新读取请用 Read.cmd。';
     $('btn-export').title='导出 Markdown · ?';
-    if (shortcutFocus(focused)) $('btn-export').focus({preventScroll:true});
     if (focused===pick || focused===save) $('progress-toggle').focus({preventScroll:true});
   }
   function onRefresh() {

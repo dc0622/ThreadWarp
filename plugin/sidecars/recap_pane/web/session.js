@@ -167,7 +167,9 @@ function refreshPending(pending) {
   $('export-refresh').setAttribute('aria-disabled',String(pending || readerExpired()));
   if (!smart.canRefresh) return;
   const button=$('refresh-file');
-  button.disabled=readerExpired() || state.phase!=='ready' || !state.recap;
+  const expired=readerExpired();
+  if (expired) retireReaderFocus(button);
+  button.disabled=expired || state.phase!=='ready' || !state.recap;
   // Keep focus on the button during a manual reload.
   button.setAttribute('aria-busy',String(pending));
   button.setAttribute('aria-disabled',String(pending || button.disabled));

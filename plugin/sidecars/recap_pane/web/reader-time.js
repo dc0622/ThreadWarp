@@ -13,6 +13,12 @@ function readerRestart() {
 function requireReader() {
   if (readerExpired()) throw Error('本机服务已结束。'+readerRestart());
 }
+// Run before hiding or disabling a control. Esc may still need to return
+// from the keyboard guide even when focus is currently inside the tray.
+function retireReaderFocus(...controls) {
+  if (smart.panelOwner && controls.includes(smart.panelOwner)) smart.panelOwner=$('btn-export');
+  if (controls.includes(document.activeElement)) $('btn-export').focus({preventScroll:true});
+}
 function installReaderLifetime() {
   const end=readerExpiresAt;
   if (!end) return;
