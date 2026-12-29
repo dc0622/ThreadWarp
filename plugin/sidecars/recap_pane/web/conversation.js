@@ -268,11 +268,14 @@ function renderHeadline(rows) {
   const chosen=options.sort((a,b)=>b.rank-a.rank)[0];
   if(!chosen)return toggle?'<div class="query-line">'+toggle+'</div>':'';
   const latest=chosen.turn!==newest.turnIndex?'<button class="text-link" data-jump-turn="'+newest.turnIndex+'">最近答复 · '+smallLabel(newest.turnIndex)+icon('ic-arrow')+'</button>':'';
-  return '<section class="headline"><div class="lead">'+chosen.caption+
-    '<button type="button" class="text-link" data-jump-turn="'+chosen.turn+'">'+smallLabel(chosen.turn)+icon('ic-arrow')+'</button></div>'+
+  // Keep the result and its source turn together. A separate latest answer
+  // and its filters stay below the result in the same DOM and Tab order.
+  return '<section class="headline"><div class="lead"><span>'+chosen.caption+
+    '<button type="button" class="text-link" data-jump-turn="'+chosen.turn+'">'+smallLabel(chosen.turn)+icon('ic-arrow')+'</button></span>'+
+    (latest?'':toggle)+'</div>'+
     '<h2>'+inlineSources(chosen.text,chosen.links)+'</h2>'+
     (chosen.limit?'<p class="evidence-note">'+inlineSources(chosen.limit.answer,chosen.limit.ai.links)+'</p>':'')+
-    '<div class="headline-meta">'+latest+toggle+'</div></section>';
+    (latest?'<div class="headline-meta">'+latest+toggle+'</div>':'')+'</section>';
 }
 function resultCard(hit,index) {
   const a=hit.anchor;

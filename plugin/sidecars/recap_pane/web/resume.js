@@ -40,8 +40,9 @@ function resumeOutline(facts) {
     const excerpt=answer||local;
     const reply=excerpt?'<small><b>'+(answer?summaryLabel(checked):'本地摘录')+'</b> '+esc(shortText(excerpt,160))+'</small>':'';
     return '<li><button type="button" data-jump-turn="'+n+'" title="跳至第 '+n+' 轮">'+
-      '<span class="resume-index">'+String(n).padStart(2,'0')+'</span><span>'+primary+reply+notes+'</span>'+
-      (label?'<span class="resume-state">'+label+'</span>':icon('ic-arrow'))+'</button></li>';
+      '<span class="resume-index">'+String(n).padStart(2,'0')+'</span><span>'+
+      (label?'<span class="resume-state'+(issue==='答复不完整'?' incomplete':'')+'">'+label+'</span>':'')+
+      primary+reply+notes+'</span></button></li>';
   }).join('');
 }
 
@@ -62,13 +63,15 @@ function renderResume(bm) {
   const count=facts.turns.length;
   const expanded=state.resumeExpanded && count>0;
   const undo=state.readUndo?.fingerprint===state.recap.fingerprint && state.readUndo.after===bm;
-  const progress='<div class="resume-progress" role="progressbar" aria-label="已读轮次" aria-valuenow="'+bm+'" aria-valuemin="0" aria-valuemax="'+total+'">'+
+  const progress='<div class="resume-progress" role="progressbar" aria-label="已读 '+bm+' 轮，共 '+total+' 轮"'+
+    ' aria-valuenow="'+bm+'" aria-valuemin="0" aria-valuemax="'+total+'">'+
     '<span style="width:'+(100*bm/total).toFixed(2)+'%"></span></div>';
-  const action=(id,label,cls='')=>'<button type="button" data-action="'+id+'" class="'+cls+'">'+label+'</button>';
+  const action=(id,label)=>'<button type="button" data-action="'+id+'">'+label+'</button>';
   const position='<button type="button" class="resume-position" data-jump-turn="'+bm+'" title="返回已读标记">'+icon('ic-save')+
     '已读至第 '+bm+' 轮</button>';
-  const head='<div class="resume-head">'+position+'<strong>'+(count?count+' 轮未读':'已读到最新')+'</strong></div>';
-  const next=action('continue-reading',count?'继续第 '+(bm+1)+' 轮'+icon('ic-arrow'):'回到第 '+bm+' 轮','resume-primary');
+  const unread='<strong>'+(count?count+' 轮未读':'已读到最新')+'</strong>';
+  const next='<button type="button" class="resume-primary" data-action="continue-reading" aria-keyshortcuts="r" title="从已读位置继续 · 快捷键 r">'+
+    (count?'继续第 '+(bm+1)+' 轮'+icon('ic-arrow'):'回到第 '+bm+' 轮')+'</button>';
   const filter='<button type="button" data-action="toggle-since" aria-pressed="'+state.sinceBookmark+'">'+
     (state.sinceBookmark?'显示全部':'只看新增')+'</button>';
   const follow=facts.follow?'<button type="button" data-action="resume-follow" aria-label="根据未读的 '+facts.follow+' 轮待跟进问题生成追问草稿" title="只为未读的 '+facts.follow+' 轮生成追问草稿，不会自动发送">'+
@@ -78,16 +81,18 @@ function renderResume(bm) {
   const ai=count&&!smart.offline?'<button type="button" data-assist="summary" data-since-turn="'+bm+'" data-eligible="'+facts.eligible.length+
     '" aria-describedby="resume-plan">'+icon('ic-spark')+'AI 复盘新增 '+count+' 轮</button>':'';
   const estimate=facts.batches===null?'批数按内容长度计算':'预计 '+facts.batches+' 批';
-  const plan=!facts.eligible.length?'新增轮次还没有可复盘的最终答复。':
-    '仅 '+facts.eligible.length+' 轮可复盘 · '+estimate+' · 使用账号额度'+(facts.verified?' · AI 已核对 '+facts.verified+' 轮':'');
+  const plan=!facts.eligible.length?['新增轮次还没有可复盘的最终答复。']:
+    ['仅 '+facts.eligible.length+' 轮可复盘',estimate,'使用账号额度'];
+  if (facts.verified) plan.push('AI 已核对 '+facts.verified+' 轮');
   const range='第 '+(bm+1)+' 至 '+total+' 轮，仅发送有最终答复的可见问答。按未使用缓存估计，实际调用可能更少。';
   const foot='<div class="resume-footer">'+(count?action('resume-export',icon('ic-export')+'增量简报'):'')+
     (undo?action('undo-read','撤销已读'):count?action('read-latest','标到最新'):'')+
     action('clear-bookmark','清除已读')+'</div>';
-  const html=head+progress+summary+
-    '<ol id="resume-outline" aria-label="新增轮次和决定变化"'+(expanded?'':' hidden')+'>'+(expanded?resumeOutline(facts):'')+'</ol>'+
-    '<div class="resume-actions">'+next+(count?filter:'')+ai+'</div>'+
-    (ai?'<p id="resume-plan" title="'+range+'">'+esc(plan)+'</p>':'')+foot;
+  const html='<div class="resume-start">'+position+next+'</div>'+
+    '<div class="resume-head">'+progress+unread+(count?filter:'')+'</div>'+
+    (ai?'<div class="resume-actions">'+ai+'<p id="resume-plan" title="'+range+'">'+
+      plan.map(part=>'<span>'+esc(part)+'</span>').join(' ')+'</p></div>':'')+foot+summary+
+    '<ol id="resume-outline" aria-label="新增轮次和决定变化"'+(expanded?'':' hidden')+'>'+(expanded?resumeOutline(facts):'')+'</ol>';
   panel.hidden=false;
   if (html===resumeMarkup) return;
   resumeMarkup=html;

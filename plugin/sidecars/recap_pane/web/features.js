@@ -1047,14 +1047,14 @@ function installFeatures() {
       else if (e.key === ']' && !$('drawer-next')?.disabled) { e.preventDefault(); $('drawer-next').click(); }
     } else if (!$('drawer').open && !smart.panel && !smart.source && (!$('enhanced-card') || $('enhanced-card').hidden) &&
                (!$('update-card') || $('update-card').hidden) && !e.metaKey && !e.ctrlKey && !e.altKey &&
-               !e.target?.matches('input,textarea,select') && !e.target?.isContentEditable) {
+               !e.target?.matches('input:not(#file-alerts),textarea,select') && !e.target?.isContentEditable) {
       if (k==='r' && getBookmark() && state.phase==='ready') {
         e.preventDefault();
         continueReading();
       } else if (k === '?') {
         e.preventDefault();
         // Esc should return to the caller unless scrolling left it offscreen.
-        const owner=e.target?.closest?.('button,summary,[tabindex]') || $('btn-export');
+        const owner=e.target?.closest?.('button,summary,[tabindex],#file-alerts') || $('btn-export');
         const box=owner.getBoundingClientRect();
         setPanel('export',box.bottom>0 && box.top<innerHeight?owner:$('turn-counter').closest('button'));
         const help=$('shortcuts-help');

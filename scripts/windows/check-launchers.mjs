@@ -353,6 +353,13 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   await toggle();
   await wait("performance.getEntriesByType('resource').some(e=>e.name.endsWith('/api/file-state'))");
   assert.equal(checks(),2);
+  await key('?','Slash',191,8);
+  await wait("document.querySelector('#shortcuts-help').open && document.activeElement.matches('#shortcuts-help summary')");
+  await key('Escape','Escape',27);
+  assert.equal(await js('document.activeElement.id'),'file-alerts');
+  await key('r','KeyR',82);
+  await wait("document.activeElement.id==='turn-7'");
+  assert(await js("document.querySelector('#file-alerts').checked"));
   await js("window.beforeAlert=document.querySelector('#turn-8');window.alertFocus=beforeAlert.querySelector('[data-pin]');alertFocus.focus();true");
   await wait("document.activeElement===window.alertFocus");
   fs.appendFileSync(file,' ');
@@ -370,11 +377,16 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   await size(390);
   await layout('alerts');
   assert(await js("document.querySelector('#btn-top[data-alert]')!==null"));
+  await js("document.querySelector('#file-alerts').focus();true");
+  await key('?','Slash',191,8);
+  await wait("document.querySelector('#shortcuts-help').open && document.activeElement.matches('#shortcuts-help summary')");
   await js("Date.now=()=>window.sidecar.readerExpiresAt+1;document.dispatchEvent(new Event('visibilitychange'));true");
+  await key('Escape','Escape',27);
+  await wait("document.activeElement.id==='btn-export'");
   assert(await js("document.querySelector('#file-alerts:disabled:not(:checked)') && !document.querySelector('#btn-top[data-alert]')"));
   assert.equal(checks(),3);
   fs.writeFileSync(file,appended);
-  console.log(JSON.stringify({metadataChecks:checks(),readerAlert:true,otherPageAlert:true,heldCard:8,repeatedEnterIgnored:true,expiredAlertCleared:true}));
+  console.log(JSON.stringify({metadataChecks:checks(),readerAlert:true,otherPageAlert:true,heldCard:8,alertShortcutTarget:7,alertHelpFocus:true,expiredHelpFocus:true,repeatedEnterIgnored:true,expiredAlertCleared:true}));
   console.log(JSON.stringify({firstReplyClearedInvalidMark:true,undoBeforeChange:true,undoExpiredAfterChange:true,
     sameWrite:'answer + new question',recoveredAt:6,total:8,keyboardRefresh:true}));
 

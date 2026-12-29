@@ -65,6 +65,7 @@ function bindReaderAlerts() {
   }
   function sync(pending) {
     if (readerExpired()) {
+      if (smart.panelOwner===toggle) smart.panelOwner=$('btn-export');
       if (document.activeElement===toggle) $('btn-export').focus({preventScroll:true});
       toggle.disabled=true;
       return stop();

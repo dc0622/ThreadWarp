@@ -196,25 +196,23 @@ body:has(#tool-panel:not([hidden]),#drawer[open]) #reader-lifetime{visibility:hi
 #rail .tier button[aria-pressed=true]{background:var(--flat);box-shadow:0 1px 4px #0001}
 #rail .rail-end{margin-top:auto;padding-top:7px;border:0}
 .headline,.match,.turn,.tray,.choice,.card{background:var(--flat);box-shadow:var(--shadow);border-radius:19px}
-.headline{padding:clamp(15px,2.45vw,22px);background:radial-gradient(ellipse 57% 150% at 110% 4%,light-dark(#e5e7ff,#323050),transparent),
-  linear-gradient(110deg,light-dark(#e4f2ff,#162c46),var(--flat) 78%);margin-bottom:17px}
-.headline h2{font-size:clamp(18px,3.1vw,22px);font-weight:630;line-height:1.42;letter-spacing:-.022em;max-width:34em}
+.headline{padding:clamp(11px,2vw,19px) clamp(14px,2.45vw,22px);margin-bottom:12px}
+.headline h2{font-size:clamp(17px,3.1vw,21px);font-weight:630;line-height:1.42;letter-spacing:-.022em;max-width:34em}
 .lead,.query-line{color:var(--soft);font-size:12px;font-weight:550;margin:0 0 9px}
-.headline .lead{color:var(--teal)}
+.headline .lead{flex-wrap:wrap;gap:3px 10px;margin-bottom:5px}
+.headline .lead>span{display:inline-flex;align-items:center;gap:7px;color:var(--sub)}
+.headline .pending-link{color:var(--amber);font-weight:550}
+.headline :is(.text-link,.pending-link){min-height:24px}
 .headline .keyword{color:inherit;text-decoration-color:color-mix(in srgb,var(--teal) 53%,transparent);font-weight:inherit}
 .headline .keyword:hover,.headline .keyword:focus-visible{color:var(--teal);text-decoration-color:currentColor}
-.headline h2 .keyword:last-of-type,.headline .evidence-note .keyword{color:var(--teal)}
-.headline .evidence-note{font-size:13px;line-height:1.6}
-.headline .headline-meta{margin-top:9px}
-.headline .headline-meta:empty{display:none}
+.headline h2 .keyword:last-of-type{color:var(--teal)}
+.headline .evidence-note{font-size:13px;line-height:1.6;color:var(--amber);border-left:2px solid currentColor;padding-left:8px}
+.headline .evidence-note .keyword{color:inherit;text-decoration-color:currentColor}
 .text-link,.pending-link,.single-ai,.bookmark-btn,.pin-btn,.face .read-source{padding:3px 0;background:none;color:var(--teal);font-size:12px}
 .text-link:hover,.pending-link:hover,.single-ai:hover,.bookmark-btn:hover,.pin-btn:hover,.face .read-source:hover{background:none;text-decoration:underline;color:var(--teal)}
 .text-link svg,.pending-link svg,.read-source svg,.single-ai svg,.source-tag svg,.bookmark-btn svg,.pin-btn svg{width:13px;height:13px}
 .pending-link{margin-top:0;color:var(--sub)}
-.headline-meta{display:flex;align-items:center;gap:5px 14px;flex-wrap:wrap;margin-top:13px}
-.headline-meta:empty{display:none}
-.headline-meta button{font-size:12px}
-.headline .lead .text-link{font-size:12px}
+.headline-meta{display:flex;align-items:center;gap:5px 14px;flex-wrap:wrap;margin-top:9px}
 .missing-note{font-size:12px;color:var(--amber);line-height:1.5}
 .pending-view{color:var(--amber)}
 .user-number{font-weight:650;font-size:11px;color:var(--soft);margin-left:2px}
@@ -891,7 +889,10 @@ dialog::backdrop { background: rgb(14 27 25 / 0.38); }
   .drawer-copy-row{gap:4px}
   .drawer-copy-row button{font-size:11px;padding:5px 6px}
   .drawer-nav .icon-btn{padding:4px 6px}
-  .headline{padding:13px}
+  .headline{padding:10px 12px}
+  .headline .lead{font-size:11px;gap:4px}
+  .headline .lead>span{gap:4px}
+  .headline .lead button{font-size:11px}
   .headline h2{font-size:16px}
   .single-ai,.fold summary{font-size:10.5px}
   .single-ai svg{display:none}
@@ -938,40 +939,45 @@ dialog::backdrop { background: rgb(14 27 25 / 0.38); }
 
 /* A single explicit reading boundary, independent of where the pane scrolls. */
 #resume-panel{padding:14px 16px;margin:0 0 12px;border:1px solid var(--edge);border-radius:17px;background:var(--flat);box-shadow:var(--shadow);font-size:12px;line-height:1.5;color:var(--sub)}
-.resume-head,.resume-actions,.resume-footer,#resume-panel [data-action=resume-outline]{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.resume-head,.resume-changes{justify-content:space-between}
-.resume-changes{display:flex;align-items:center;flex-wrap:wrap;gap:2px 10px}
+.resume-start,.resume-head,.resume-actions,.resume-footer,#resume-panel [data-action=resume-outline]{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.resume-start,.resume-changes{justify-content:space-between}
+.resume-head{gap:10px;margin-top:4px}
+.resume-head button{min-height:25px;background:var(--rail);padding:4px 7px;color:var(--teal)}
+.resume-head button[aria-pressed=true]{background:var(--mint)}
+.resume-changes{margin-top:4px;padding-top:4px;border-top:1px solid var(--rule);display:flex;align-items:center;flex-wrap:wrap;gap:2px 10px}
 #resume-panel [data-action=resume-follow]{color:var(--amber);padding:5px 0;gap:4px}
 #resume-panel [data-action=resume-follow] svg{width:13px;height:13px}
 #export-draft{margin-top:6px;font-size:12px}
 #export-hint{text-wrap:pretty}
 #export-draft[aria-pressed=true]{font-weight:550}
-.resume-position{padding:1px 0;font-size:14px;font-weight:650;color:var(--teal)}
+.resume-position{min-height:26px;padding:1px 0;font-size:14px;font-weight:650;color:var(--teal)}
 .resume-position svg,.at-bookmark .bookmark-btn svg{fill:currentColor}
 .resume-head strong{font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
-.resume-progress{width:100%;height:4px;margin:9px 0 6px;border-radius:8px;background:var(--rail);overflow:hidden}
+.resume-progress{flex:1 1 38px;height:4px;border-radius:8px;background:var(--rail);overflow:hidden}
 .resume-progress span{display:block;height:100%;background:var(--teal);border-radius:8px}
 #resume-panel [data-action=resume-outline]{text-align:left;flex-wrap:nowrap;padding:5px 0;color:var(--sub)}
 #resume-panel [data-action=resume-outline] b{color:var(--teal);font-weight:550}
 #resume-panel [data-action=resume-outline] svg{width:14px;height:14px;transform:rotate(90deg)}
 #resume-panel [data-action=resume-outline][aria-expanded=true] svg{transform:rotate(-90deg)}
-#resume-outline{margin:5px 0 10px;padding:3px 9px;list-style:none;overflow:auto;max-height:min(43dvh,340px);scrollbar-width:thin;background:var(--paper);border-radius:11px}
+#resume-outline{margin:5px 0 0;padding:5px 7px;scroll-padding-block:5px;list-style:none;overflow:auto;max-height:min(43dvh,340px);scrollbar-width:thin;background:var(--paper);border-radius:11px}
+#resume-outline button:focus-visible{outline-offset:-2px}
 #resume-outline li+li{border-top:1px solid var(--rule)}
-#resume-outline button{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:9px;align-items:start;text-align:left;padding:9px 2px;line-height:1.55}
+#resume-outline button{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:start;text-align:left;padding:9px 2px;line-height:1.55}
 #resume-outline small{display:block;margin-top:3px;font-size:11.5px;color:var(--sub)}
 #resume-outline small b{color:var(--teal);font-weight:560}
 .resume-index{font-variant-numeric:tabular-nums;color:var(--teal);font-weight:580}
 .resume-subject{font-weight:550;color:var(--ink)}
-.resume-state{color:var(--amber);font-size:11px}
-.resume-actions{margin-top:7px}
-.resume-actions button{min-height:30px;font-size:12px;font-weight:550;padding:6px 10px;background:var(--rail);border-radius:9px}
-.resume-actions .resume-primary{background:#076ccf;color:white}
-.resume-actions .resume-primary:hover{background:#005eb9;color:white}
-.resume-actions [data-assist],.resume-actions [aria-pressed=true]{background:var(--mint);color:var(--teal)}
+.resume-state{display:inline-block;color:var(--amber);background:var(--honey);padding:0 5px;font-size:11px;font-weight:550;border-radius:5px;margin-right:5px}
+.resume-state.incomplete{background:var(--lilac);color:var(--violet)}
+.resume-actions{gap:4px 10px;margin-top:5px}
+.resume-primary,.resume-actions button{min-height:30px;font-size:12px;font-weight:550;padding:6px 10px;background:var(--rail);border-radius:9px}
+.resume-primary{background:#076ccf;color:white}
+.resume-primary:hover{background:#005eb9;color:white}
+.resume-actions [data-assist]{background:var(--mint);color:var(--teal)}
 .resume-actions [data-assist] svg,.resume-footer svg{height:13px;width:13px}
-#resume-plan{font-size:11.5px;color:var(--soft);margin:7px 0 2px}
+#resume-plan{display:flex;flex-wrap:wrap;column-gap:9px;font-size:11.5px;color:var(--soft);flex:1 0 min(130px,100%)}
 .resume-footer{margin-top:5px;gap:6px 14px}
-.resume-footer button{font-size:11.5px;padding:3px 0;color:var(--soft)}
+.resume-footer button{min-height:24px;font-size:11.5px;padding:3px 0;color:var(--soft)}
 .resume-footer button:hover,.resume-footer [data-action=resume-export],.resume-footer [data-action=undo-read]{color:var(--teal)}
 .resume-footer [data-action=clear-bookmark]{margin-left:auto}
 .rail-bookmark{color:var(--teal)!important;font-size:10.5px}
@@ -984,11 +990,11 @@ dialog::backdrop { background: rgb(14 27 25 / 0.38); }
 .unread-line{display:flex;align-items:center;justify-content:center;gap:12px;font-size:11.5px;color:var(--teal);margin:15px 0;font-weight:600}
 .unread-line::before,.unread-line::after{content:"";height:1px;flex:1;background:var(--edge)}
 @media(max-width:479px){
-  #resume-panel{padding:11px 12px}
+  #resume-panel{padding:10px 12px 7px}
   .resume-position{font-size:13px}
-  .resume-actions button{padding:6px 8px}
+  .resume-primary,.resume-actions button{padding:6px 8px}
   .resume-actions [data-assist]{flex:auto}
-  .resume-footer{column-gap:10px}
+  .resume-footer{column-gap:10px;margin-top:3px}
   .resume-footer button{font-size:11px}
 }
 @media(max-width:383px){
@@ -998,9 +1004,10 @@ dialog::backdrop { background: rgb(14 27 25 / 0.38); }
   .turn .pin-btn{margin-left:0}
   .turn .num{white-space:nowrap}
   #resume-panel .resume-footer{gap:2px 8px}
-  #resume-outline button{column-gap:5px;grid-template-columns:auto minmax(0,1fr)}
-  #resume-outline button svg{display:none}
-  .resume-state{grid-column:2}
+  .resume-start{gap:4px}
+  .resume-primary{padding-inline:6px;gap:3px}
+  .resume-primary svg{width:13px}
+  #resume-outline button{column-gap:5px}
   #resume-panel [data-action=resume-outline]{font-size:11px;line-height:1.6;text-wrap:balance}
   .rail-bookmark{font-size:10px}
   #export-size{font-size:10px}

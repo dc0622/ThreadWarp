@@ -1702,6 +1702,37 @@ async function run() {
       check('R 从当前精确查找返回首轮未读，清除旧词但保留基准',
         matched.turns.join()==='2' && viaKey && !after.input && after.turns.join()==='1,2,3,4,5',{matched,after});
     });
+    await resumeCase('展开变化不挤走续读和额度提示',async()=>{
+      await js("window.scrollTo({top:0,behavior:'instant'});document.querySelector('[data-action=resume-outline]').focus()");
+      await frames();
+      const positions=()=>js(`(()=>{
+        const q=s=>document.querySelector(s);
+        const controls=[...q('#resume-panel').querySelectorAll('button:not(#resume-outline button),#resume-plan')];
+        const ready=controls.includes(q('#resume-plan')) && controls.every(el=>{
+          const r=el.getBoundingClientRect();
+          return r.top>=0 && r.bottom<=innerHeight && r.right<=q('#rail').getBoundingClientRect().left &&
+            (el.id==='resume-plan'?el.innerText.includes('使用账号额度'):r.height>=24 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)));
+        });
+        const current=document.activeElement;
+        return {ready,y:controls.map(el=>el.getBoundingClientRect().top),focus:current.dataset.action,
+          expanded:current.getAttribute('aria-expanded'),shortcut:q('.resume-primary').getAttribute('aria-keyshortcuts')};
+      })()`);
+      const closed=await positions();
+      await click('[data-action=resume-outline]');
+      await frames();
+      const opened=await positions();
+      const {root:doc}=await send('DOM.getDocument',{depth:0});
+      const {nodeId}=await send('DOM.querySelector',{nodeId:doc.nodeId,selector:'#resume-panel [role=progressbar]'});
+      const {nodes:[bar]}=await send('Accessibility.getPartialAXTree',{nodeId,fetchRelatives:false});
+      check('320px 下展开目录不移动原操作，焦点保留，继续阅读、额度及导出均可见',
+        !bar.ignored && bar.name.value==='已读 2 轮，共 5 轮' && bar.value.value===2 &&
+        closed.ready && opened.ready && opened.y.join()===closed.y.join() && opened.shortcut==='r' &&
+        closed.focus==='resume-outline' && opened.focus===closed.focus && closed.expanded==='false' && opened.expanded==='true',
+        {closed,opened,progress:bar.name.value});
+      await click('[data-action=continue-reading]');
+      check('展开时直接继续定位到首轮未读，收起目录且不推进已读位置',
+        await landed(3) && await js("document.activeElement.id==='turn-3' && document.querySelector('#resume-outline').hidden"));
+    },{width:320,height:568});
     await resumeCase('续读目录',async()=>{
       await resumeAction('resume-outline');
       const outline=await js("Array.from(document.querySelectorAll('#resume-outline [data-jump-turn]'),el=>el.checkVisibility()?Number(el.dataset.jumpTurn):0)");
@@ -2387,7 +2418,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=141;
+  const expected=143;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});
