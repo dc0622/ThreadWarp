@@ -724,11 +724,13 @@ export class RecapIntelligence {
       });
   }
   view(job) {
+    // A cached catalog can resolve and append turns before the caller
+    // serializes this revision. Keep both lists with their original model.
     return {...progress(job),awaitingStart:job.awaitingStart,previews:job.state==='running'?[...job.previews.values()]:[],
       ...(job.selectedTurns && job.awaitingStart?{selectedTurns:job.selectedTurns}:{}),
       state:job.state,jobId:job.id,revision:job.revision,action:job.action,model:job.model,done:job.done,planned:job.planned,
       reviewTurns:[...new Set(job.reviewTurns)].sort((a,b)=>a-b),
-      entries:job.entries,hits:job.hits,reused:job.reused,issues:[...new Set(job.issues)]};
+      entries:job.entries.slice(),hits:job.hits.slice(),reused:job.reused,issues:[...new Set(job.issues)]};
   }
   cacheKey(cid,model,t) { return [cid,model,t.turnId,t.turnFingerprint].join('|'); }
   cacheSummaries(parsed,model,focus,sequence,completed) {

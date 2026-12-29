@@ -152,6 +152,22 @@ try {
   const input=summaryBatches(parsed.turns,engine.jobs.get(chosen.jobId)).map(summaryInput);
   assert.deepEqual(input.flat().map(row=>row.turn),[4,2]);
   assert(!JSON.stringify(input).includes('4.6.1') && !JSON.stringify(input).includes('侧边栏'));
+  // Between view() and HTTP serialization a cached model catalog can resolve
+  // and append a reused turn. Exercise the same boundary without starting a job.
+  const running={...engine.jobs.get(chosen.jobId),awaitingStart:false,entries:[]};
+  const firstStatus=engine.view(running);
+  running.model={id:'fixture'};
+  running.revision++;
+  running.reused++;
+  running.entries.push({turn:2});
+  const laterStatus=engine.view(running);
+  running.entries.push({turn:4});
+  const search={...running,action:'search',entries:[],hits:[{score:85}]};
+  engine.view(search).hits.length=0;
+  check('状态回执只包含当次复盘结果，取出的检索列表不改写缓存',
+    firstStatus.model===null && !firstStatus.reused && !firstStatus.entries.length &&
+    laterStatus.model.id==='fixture' && laterStatus.reused===1 && laterStatus.entries.length===1 &&
+    laterStatus.entries[0].turn===2 && running.entries.length===2 && search.hits.length===1);
   for (const {jobId} of [chosen,replacement,normal]) assert.equal((await engine.handle(parsed,{action:'cancel',jobId})).state,'cancelled');
   for (let mask=0;mask<32;mask++) {
     const selectedTurns=[1,2,3,4,5].filter(n=>mask & (1<<(n-1)));
