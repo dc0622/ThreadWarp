@@ -171,9 +171,11 @@ Other programs on the computer may access client pages through the local debuggi
 <details>
 <summary><strong>Community activity</strong>　Stable releases, betas and main-branch commits</summary>
 
-Click 更新 in the Mac pane and select a feed under 社区动态. Open any of the five most recent releases or commits. Refresh on demand or enable automatic checks to refresh the visible feed roughly every two minutes, subject to GitHub rate limits. The last list stays available offline. New entries are counted. Installation requires confirmation and a verified stable release.
+In the Mac pane, choose **更新 → 社区动态** and select releases (including betas) or main-branch commits. A blue dot and 新增 mark entries among the latest five that weren’t in the last successful check. Click a title to open it on GitHub.
 
-<p align="center"><img src="docs/images/update-prompt.png" width="454" alt="The main branch timeline links each dated commit to GitHub" /></p>
+Refresh manually or enable automatic checks for the visible feed roughly every two minutes. If a check fails, the pane keeps each feed’s last successful list and sync time until the page reloads. If GitHub limits requests, the pane shows when to retry. Installation requires confirmation and a verified stable release.
+
+<p align="center"><img src="docs/images/update-prompt.png" width="454" alt="The release timeline shows one new release with a blue dot, a 新增 label and a link to the GitHub notes" /></p>
 
 </details>
 

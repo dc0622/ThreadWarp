@@ -171,9 +171,11 @@ node scripts/preview.mjs
 <details>
 <summary><strong>GitHub 社区动态</strong>　查看最新稳定版、Beta 和主线提交</summary>
 
-Mac 侧栏点「更新」，在「社区动态」切换来源。最近五条发布或主线提交可逐条打开。手动刷新可立即重查。开启自动检查后，可见列表约每两分钟刷新一次，遇到限流会延后。断网保留上次结果，新增记录会提示数量。只有核验通过的正式版可在确认后安装。
+在 Mac 侧栏点 **更新 → 社区动态**，选「发布（含 Beta）」或「主线提交」。最近五条里，蓝点和「新增」标出和上次同步相比新出现的记录。点标题在 GitHub 打开原文。
 
-<p align="center"><img src="docs/images/update-prompt.png" width="454" alt="主线提交时间线，显示提交编号、日期和逐条访问 GitHub 的入口" /></p>
+点刷新立即重查。开启自动检查后，可见列表约每两分钟刷新一次。断网时，同一侧栏页面保留各来源的上次结果和同步时间。遇到限流会提示何时再试。只有核验通过的正式版可在确认后安装。
+
+<p align="center"><img src="docs/images/update-prompt.png" width="454" alt="发布列表顶部显示新增 1 条。新版本旁有蓝点和「新增」，可点标题查看 GitHub 说明" /></p>
 
 </details>
 

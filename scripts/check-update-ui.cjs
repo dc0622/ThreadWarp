@@ -399,7 +399,7 @@ async function run(){
     const releases=[preview,stable,{...stable,draft:true}];
     const sha=createHash('sha1').update(bytes).digest('hex');
     const commits=[{sha,commit:{committer:{date:stable.published_at},message:'调整 <code>导航</code>\n详细说明'}}];
-    let unavailable=false;
+    let unavailable=false, rateLimited=false;
     const visited=[];
     async function metadata(url,options){
       assert.equal(options.credentials,'omit');
@@ -411,6 +411,7 @@ async function run(){
       if(url===api+'releases/latest')return Response.json(stable);
       if(url===api+'releases?per_page=5')return Response.json(releases);
       assert.equal(url,api+'commits?sha=main&per_page=5');
+      if(rateLimited)return new Response(null,{status:429,headers:{'retry-after':'60'}});
       return Response.json(unavailable?{}:commits);
     }
     local=createUpdates({...deps,home:fs.realpathSync(fs.mkdtempSync(path.join(dir,'activity-'))),
@@ -426,6 +427,7 @@ async function run(){
     await wait(state('current')+' && document.querySelector("#activity-list li")');
     const list='document.getElementById("activity-list")',selector='document.getElementById("activity-feed")';
     const link='document.getElementById("activity-link")', refresh='document.getElementById("activity-refresh")';
+    const settled='!'+list+'.hasAttribute("aria-busy") && '+refresh+'.getAttribute("aria-disabled")!=="true"';
     // Verify the real keyboard activation path, cancelling browser navigation
     // at the final anchor so no request ever leaves the isolated page.
     await js('window.destinations=[];document.getElementById("community").addEventListener("click",e=>{'+
@@ -464,7 +466,8 @@ async function run(){
       list+'.innerText.includes("<b>Beta</b>") && !'+list+'.querySelector("b,em") && '+link+'.href==="'+repo+'releases"');
     assert.deepEqual(await js('Array.from('+list+'.querySelectorAll("strong a"),a=>a.href)'),[preview.html_url,stable.html_url]);
     await check('发布标题逐条链接到对应标签，日期可读，预发布和正式版分别标识',
-      '[...'+list+'.querySelectorAll("a")].every('+safeLink+') && '+list+'.querySelectorAll("time[datetime]").length===2 && '+
+      '[...'+list+'.querySelectorAll("a")].every('+safeLink+') && '+list+'.querySelectorAll(".activity-row time[datetime]").length===2 && '+
+      list+'.querySelector("#activity-synced[datetime]") && '+
       list+'.querySelector("[data-kind=preview] .activity-badge").innerText.includes("预发布") && '+
       list+'.querySelector("[data-kind=release] .activity-badge").innerText.includes("正式版")');
     await press('Tab');
@@ -503,16 +506,23 @@ async function run(){
       '('+safeLink+')('+list+'.querySelector("strong a")) && '+list+'.querySelector("strong a").href==="'+repo+'commit/'+sha+'" && '+
       list+'.querySelector(".activity-badge").textContent==="'+sha.slice(0,7)+'"');
     await size(780,650);
+    const lastSync='document.getElementById("activity-synced").dateTime';
+    await js('window.latestLink='+list+'.querySelector("a");window.latestTime='+lastSync);
     now+=16000;
     unavailable=true;
     await refreshFeed();
     await wait(list+'.innerText.includes("无法读懂")');
+    await check('手动刷新失败保留同一条原链接和上次成功的时间，并告知失败原因',
+      settled+' && '+list+'.querySelector("a")===latestLink && '+lastSync+'===latestTime && '+
+      list+'.innerText.includes("刷新失败") && '+list+'.innerText.includes("上次同步")');
     await check('社区动态错误不影响稳定版状态或自动检查开关',
       state('current')+' && !'+refresh+'.disabled && !document.getElementById("update-auto").checked && document.getElementById("update-actions").hidden');
     now+=6000;
     unavailable=false;
     await refreshFeed();
-    await wait(list+'.innerText.includes("'+sha.slice(0,7)+'")');
+    await wait(settled+' && '+list+'.innerText.includes("'+sha.slice(0,7)+'")');
+    await check('结果不变时手动重试复用原链接，更新时间并清除错误',
+      list+'.querySelector("a")===latestLink && '+lastSync+'!==latestTime && !'+list+'.innerText.includes("刷新失败")');
     await select('stable','最');
     await check('手动刷新可恢复，切回稳定版时复用发布说明',
       refresh+'.hidden && '+link+'.href==='+JSON.stringify(stable.html_url)+' && '+list+'.querySelectorAll("li").length===2');
@@ -540,7 +550,7 @@ async function run(){
     await click('#update-shortcut');
     await wait(shown+' && '+state('current'));
     await select('commits','主');
-    await wait(list+'.innerText.includes("'+sha.slice(0,7)+'")');
+    await wait(settled+' && '+list+'.innerText.includes("'+sha.slice(0,7)+'")');
     assert.equal(commitCalls(),3,'重开面板应复用刚读过的列表');
     expectedFeedMode='auto';
     await advance(121000);
@@ -554,14 +564,14 @@ async function run(){
     assert.equal(commitCalls(),4);
     unavailable=false;
     await refreshFeed();
-    await wait(list+'.innerText.includes("'+sha.slice(0,7)+'") && !'+refresh+'.disabled');
+    await wait(settled+' && '+list+'.innerText.includes("'+sha.slice(0,7)+'") && !'+refresh+'.disabled');
     assert.equal(commitCalls(),5,'手动刷新应立即绕过刚才的失败缓存');
     await check('恢复联网后可立即手动刷新，清除过时提示',
       '!document.getElementById("activity-time").innerText.includes("刷新失败")');
     expectedFeedMode='auto';
     await advance(-180000);
     await wake();
-    await wait('!'+refresh+'.disabled && '+list+'.innerText.includes("'+sha.slice(0,7)+'")');
+    await wait(settled+' && !'+refresh+'.disabled && '+list+'.innerText.includes("'+sha.slice(0,7)+'")');
     assert.equal(commitCalls(),6,'系统时间回拨后不能长时间停用动态刷新');
     await press('Escape');
     await advance(121000);
@@ -627,10 +637,15 @@ async function run(){
       ['v0.6.1','14:19:53','修复 Mac 客户端内安装失败']
     ].map(([tag_name,clock,name])=>({tag_name,name,published_at:'2026-12-29T'+clock+'+08:00',
       html_url:repo+'releases/tag/'+tag_name,prerelease:false,draft:false}));
+    const originalTitle=tags[0].name;
+    tags[0].name='ThreadWarp '+tags[0].tag_name.slice(1)+' · '+originalTitle;
     releases.splice(0,releases.length,...tags);
     await select('releases','发');
     await wait(list+'.querySelectorAll("a").length===4');
     assert.deepEqual(await js('Array.from('+list+'.querySelectorAll("a"),a=>a.href)'),tags.map(item=>item.html_url));
+    assert.deepEqual(await js('[...'+list+'.querySelectorAll("a")].map(a=>[a.textContent,a.title])'),
+      [[originalTitle,tags[0].name],...tags.slice(1).map(r=>[r.name,''])]);
+    checks.push('仅去掉与发布标记重复的标题前缀，悬停可读原题');
     for(const [w,h,dark] of [[780,730,false],[378,740,true],[280,430,false]]){
       await size(w,h,dark);
       await js(selector+'.scrollIntoView({block:"start"})');
@@ -639,6 +654,77 @@ async function run(){
         card+'.scrollWidth<='+card+'.clientWidth && [...'+list+'.querySelectorAll("a")].every(a=>a.scrollWidth<=a.clientWidth+1)');
       await capture('tags-'+w+'x'+h);
     }
+    // Remember only the last successful page for each source. A delayed
+    // response, a failed manual check and a rate limit must not erase it.
+    await press('Escape');
+    await wait(selector+'.value==="stable" && document.getElementById("update-card").hidden');
+    assert.equal(await js(link+'.href'),stable.html_url);
+    await size(378,430,true);
+    await click('#update-shortcut');
+    await wait(shown+' && '+state('current'));
+    now+=16000;
+    rateLimited=true;
+    delayed={feed:'commits',gate:new Promise(r=>{release=r;})};
+    await select('commits','主');
+    for(let i=0;i<100 && !delayed.networkId;i++)await delay(20);
+    assert(delayed.networkId);
+    const timeline='Array.from('+list+'.querySelectorAll("strong a"),a=>a.href)';
+    assert.deepEqual(await js(timeline),history.map(item=>repo+'commit/'+item.sha));
+    await check('重开面板后切回同一来源，读取期间可读原列表且无其他来源的记录',
+      list+'.innerText.includes("正在刷新") && '+refresh+'.getAttribute("aria-disabled")==="true"');
+    await focus('activity-refresh');
+    await press('Enter');
+    assert.equal(commitCalls(),10);
+    release();
+    await wait(settled+' && '+list+'.innerText.includes("请求受限")');
+    const retryAt=Math.ceil((now+60000)/60000)*60000;
+    await check('限流时可以继续阅读，重试时间向上取整到分钟，焦点停在刷新按钮',
+      at('activity-refresh')+' && '+list+'.innerText.includes(new Date('+retryAt+').toLocaleString("zh-CN",'+
+      '{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})+" 后再试")');
+    await capture('community-limited');
+    now+=59000;
+    rateLimited=false;
+    expectedFeedMode='refresh';
+    await press('Enter');
+    await wait(settled);
+    assert.equal(commitCalls(),10,'限流期间重试不得额外查询');
+    assert.deepEqual(await js(timeline),history.map(item=>repo+'commit/'+item.sha));
+    now+=1001;
+    commits.unshift({sha,commit:{committer:{date:stable.published_at},message:'新的主线提交'}});
+    await press('Enter');
+    await wait(settled+' && '+list+'.innerText.includes("新增 1 条")');
+    assert.equal(commitCalls(),11);
+    await check('重试成功后按标识突出新增记录，并清除限流提示',
+      list+'.querySelectorAll("[data-new]").length===1 && '+list+'.querySelector("[data-new]").dataset.id==="'+sha+'" && '+
+      list+'.querySelector("[data-new] a").getAttribute("aria-description")==="本次新增" && !'+list+'.innerText.includes("请求受限")');
+
+    // A reader who scrolls without clicking a link also needs continuity.
+    await size(280,310);
+    await wait(selector+'.value==="commits" && '+settled+' && '+list+'.querySelectorAll("a").length===5');
+    await js('document.activeElement.blur();window.reference='+list+'.querySelectorAll(".activity-row")[1];'+
+      card+'.scrollTop+=reference.getBoundingClientRect().top-'+card+'.getBoundingClientRect().top-10');
+    await frames();
+    const anchor=await js('reference.querySelector("a").getBoundingClientRect().top');
+    commits.unshift(commits.pop());
+    expectedFeedMode='auto';
+    await refreshTimeline();
+    await check('滚动阅读时插入新记录，原文链接留在原位且不抢焦点',
+      'document.activeElement===document.body && Math.abs('+list+'.querySelectorAll("a")[2].getBoundingClientRect().top-'+anchor+')<=1 && '+
+      list+'.querySelectorAll("a")[2].href===reference.querySelector("a").href');
+    await js(list+'.querySelectorAll("a")[4].focus()');
+    commits.unshift(commits.pop());
+    await refreshTimeline();
+    await check('键盘正在读的记录移出列表后，可见的来源选择器接住焦点',
+      at('activity-feed')+' && '+selector+'.getBoundingClientRect().top>='+card+'.getBoundingClientRect().top && '+
+      selector+'.getBoundingClientRect().bottom<='+card+'.getBoundingClientRect().bottom');
+
+    releases.unshift(preview);
+    await select('releases','发');
+    await wait(settled+' && '+list+'.innerText.includes("新增 1 条")');
+    assert.deepEqual(await js(timeline),[preview.html_url,...tags.map(item=>item.html_url)]);
+    await check('重新选择发布记录只与上次的发布列表比较，预发布仍然不能安装',
+      list+'.querySelector("[data-new]").dataset.id==='+JSON.stringify(beta)+' && document.getElementById("update-actions").hidden');
+
     await press('Escape');
     await wait(selector+'.value==="stable" && document.getElementById("update-card").hidden');
     assert.equal(await js(link+'.href'),stable.html_url);

@@ -285,7 +285,9 @@ export function createUpdates({current,install,installedVersion,readOutcome,home
       entry.limited=known && error.retryAfter>0;
       entry.ttl=entry.limited?error.retryAfter:5000;
       entry.until=now()+entry.ttl;
-      return {ok:false,error:known?error.message:connection};
+      const result={ok:false,error:known?error.message:connection};
+      if(entry.limited)result.retryAt=entry.until;
+      return result;
     }).finally(()=>{entry.pending=false;});
     feeds.set(feed,entry);
     return entry.promise;

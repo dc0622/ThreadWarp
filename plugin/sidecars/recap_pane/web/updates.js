@@ -254,6 +254,11 @@ function communityPanel(){
   const format=(ms,clock=false)=>Number.isFinite(ms) && ms>0 && !isNaN(new Date(ms))
     ?new Date(ms).toLocaleString('zh-CN',clock?{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}:
       {year:'numeric',month:'2-digit',day:'2-digit'}):'';
+  const content=$('activity-content'), footer=$('activity-footer'), result=$('activity-result');
+  const synced=$('activity-synced'), error=$('activity-error');
+  // Two short read-only lists, scoped to this page. Never reuse another
+  // source's records or surface them in the stable installer.
+  const snapshots=new Map();
   let latest={}, previous='', active=null, lastRefresh=0;
   function row(kind,{id,title,date}){
     const item=document.createElement('div'), meta=document.createElement('small'), badge=document.createElement('span');
@@ -265,8 +270,12 @@ function communityPanel(){
     badge.className='activity-badge';
     badge.textContent=label;
     if(kind==='commit')badge.title=id;
-    stamp.textContent=format(date);
-    if(stamp.textContent)stamp.dateTime=new Date(date).toISOString();
+    const published=new Date(date);
+    stamp.textContent=format(date,kind!=='stable' && published.getFullYear()===new Date().getFullYear());
+    if(stamp.textContent){
+      stamp.dateTime=published.toISOString();
+      stamp.title=published.toLocaleString('zh-CN');
+    }
     meta.append(badge,stamp);
     const action=document.createElement(kind==='stable'?'button':'a');
     if(kind==='stable'){
@@ -281,53 +290,95 @@ function communityPanel(){
       action.rel='noopener noreferrer';
       action.referrerPolicy='no-referrer';
     }
+    // Omit only a matching house prefix already shown by the badge.
+    const prefix='ThreadWarp '+id.replace(/^v(?=\d)/,'')+' · ';
+    const subject=kind!=='commit' && title.startsWith(prefix)?title.slice(prefix.length).trim() || title:title;
     action.className='activity-title';
-    action.textContent=title;
-    action.setAttribute('aria-label',title+'，'+label+'，在新窗口打开 GitHub 记录');
+    action.textContent=subject;
+    if(subject!==title)action.title=title;
+    action.setAttribute('aria-label',subject+'，'+label+'，在新窗口打开 GitHub 记录');
     action.append(link.querySelector('svg').cloneNode(true));
     heading.append(action);
     item.append(meta,heading);
     return item;
   }
-  function renderFeed(feed,items){
+  function recordsFor(feed,items){
     const commits=feed==='commits';
-    const records=items.slice(0,5).filter(item=>
+    return items.slice(0,5).filter(item=>
       typeof item?.id==='string' && typeof item.title==='string' && item.title.trim() && format(item.date) &&
       (commits?/^[a-f0-9]{40}$/.test(item.id):
         typeof item.preview==='boolean' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(item.id)));
-    const key=JSON.stringify([feed,records]);
-    // A different check time alone must not replace a keyboard user's link
-    // or announce the whole list again via its live region.
-    if(previous===key)return 0;
-    const old=[...list.querySelectorAll('.activity-row')];
-    const focused=old.find(el=>el.contains(document.activeElement));
-    const before=focused?.getBoundingClientRect().top;
-    const rows=records.map(record=>row(commits?'commit':record.preview?'preview':'release',record));
-    list.replaceChildren(...rows);
-    if(!rows.length)list.textContent='暂无公开记录。';
-    if(focused){
-      const next=rows.find(el=>el.dataset.id===focused.dataset.id);
-      (next?.querySelector('a') || selector).focus({preventScroll:true});
-      if(next)$('update-card').scrollTop+=next.getBoundingClientRect().top-before;
+  }
+  function feedStatus(snapshot,state,detail,count){
+    let label='已同步 '+(snapshot?.records.length || 0)+' 条', prefix='';
+    if(count){label='新增 '+count+' 条';prefix='同步于 ';}
+    else if(state==='loading'){label=snapshot?'正在刷新…':'正在读取 GitHub…';prefix='上次同步 ';}
+    else if(state==='failed'){label=snapshot?'刷新失败':'读取失败';prefix='上次同步 ';}
+    time.dataset.state=count?'new':state;
+    if(result.textContent!==label)result.textContent=label;
+    if(error.textContent!==detail)error.textContent=detail;
+    const stamp=format(snapshot?.checkedAt,true);
+    synced.textContent=stamp && prefix+stamp;
+    if(stamp)synced.dateTime=new Date(snapshot.checkedAt).toISOString();
+    else synced.removeAttribute('datetime');
+    time.hidden=false;
+  }
+  function renderFeed(feed,snapshot,state,detail='',added=[]){
+    const records=snapshot?.records || [], key=JSON.stringify([feed,records]);
+    const card=$('update-card'), top=card.getBoundingClientRect().top;
+    const focused=document.activeElement?.closest('#activity-content a');
+    // When the controls have scrolled away, anchor the first readable
+    // link still present in this feed. Scrolling never moves keyboard focus.
+    const anchor=focused || (selector.getBoundingClientRect().bottom<top?
+      [...content.children].find(el=>el.getBoundingClientRect().bottom>top+20 &&
+        records.some(r=>r.id===el.dataset.id))?.querySelector('a'):null);
+    const before=anchor?.getBoundingClientRect().top;
+    feedStatus(snapshot,state,detail,added.length);
+    // Keep the actual link node for unchanged records, including failures
+    // and manual checks. Only the status line needs to change.
+    if(previous!==key){
+      const rows=records.map(record=>row(feed==='commits'?'commit':record.preview?'preview':'release',record));
+      content.replaceChildren(...rows);
+      previous=key;
     }
-    previous=key;
-    return old.length?rows.filter(el=>!old.some(prior=>prior.dataset.id===el.dataset.id)).length:0;
+    if(!records.length && snapshot && !content.textContent)content.textContent='暂无公开记录。';
+    for(const el of content.children){
+      const fresh=added.includes(el.dataset.id);
+      if(fresh===el.hasAttribute('data-new'))continue;
+      el.toggleAttribute('data-new',fresh);
+      if(fresh)el.querySelector('a').setAttribute('aria-description','本次新增');
+      else el.querySelector('a').removeAttribute('aria-description');
+    }
+    if(anchor){
+      const id=anchor.closest('.activity-row').dataset.id;
+      const next=[...content.children].find(el=>el.dataset.id===id)?.querySelector('a');
+      if(next){
+        if(focused && next!==focused)next.focus({preventScroll:true});
+        card.scrollTop+=next.getBoundingClientRect().top-before;
+      }else if(focused)selector.focus();
+    }
   }
   function stable(){
     const {publication:pub,latest:version,checkedAt}=latest;
     const key=JSON.stringify([version,pub]);
     const syncTime=checkedAt?'上次同步 '+format(checkedAt,true):'';
-    if(time.textContent!==syncTime)time.textContent=syncTime;
+    if(!time.hidden){
+      time.hidden=true;
+      result.textContent=synced.textContent=error.textContent='';
+      synced.removeAttribute('datetime');
+    }
+    if(footer.textContent!==syncTime)footer.textContent=syncTime;
     if(previous===key)return;
     previous=key;
-    list.replaceChildren();
+    content.setAttribute('aria-live','polite');
+    content.replaceChildren();
     link.href=repo+'releases';
     if(!version || !pub || !/^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(version)){
-      list.textContent='点「检查更新」获取 GitHub 正式版说明。';
+      content.textContent='点「检查更新」获取 GitHub 正式版说明。';
       return;
     }
     link.href=repo+'releases/tag/v'+version;
-    list.append(row('stable',{title:pub.title || 'ThreadWarp v'+version,id:'v'+version,date:pub.date}));
+    content.append(row('stable',{title:pub.title || 'ThreadWarp v'+version,id:'v'+version,date:pub.date}));
     if(Array.isArray(pub.highlights) && pub.highlights.length){
       const ul=document.createElement('ul');
       for(const line of pub.highlights.slice(0,3)){
@@ -335,59 +386,58 @@ function communityPanel(){
         item.textContent=line;
         ul.append(item);
       }
-      list.append(ul);
+      content.append(ul);
     }
   }
   async function load(mode){
     active?.abort();
     active=null;
-    const automatic=mode==='auto';
-    if(!automatic)previous='';
-    const feed=selector.value, commits=feed==='commits';
+    const automatic=mode==='auto', feed=selector.value;
     refresh.hidden=feed==='stable';
-    refresh.disabled=false;
+    refresh.removeAttribute('aria-disabled');
     if(refresh.hidden){
       list.removeAttribute('aria-busy');
       return stable();
     }
-    const task=active=new AbortController();
-    refresh.disabled=!automatic;
+    const task=active=new AbortController(), cached=snapshots.get(feed);
     list.setAttribute('aria-busy','true');
-    link.href=repo+(commits?'commits/main/':'releases');
+    link.href=repo+(feed==='commits'?'commits/main/':'releases');
     if(!automatic){
-      time.textContent='仅供浏览';
-      list.textContent='正在读取 GitHub…';
-    }
-    function failed(message){
-      // Keep the last readable result on a background failure. Manual
-      // refreshes and source changes always get their own explicit result.
-      if(automatic && list.childElementCount)time.textContent='刷新失败，显示上次结果';
-      else {previous='';list.textContent=message;}
+      refresh.setAttribute('aria-disabled','true');
+      content.setAttribute('aria-live','off');
+      footer.textContent='仅供浏览';
+      renderFeed(feed,cached,'loading');
     }
     const timeout=setTimeout(()=>task.abort(),18000);
     try{
       const data=await postTo('update',{action:'activity',feed,mode},task.signal);
       if(active!==task || (automatic && data?.paused))return;
       if(!data?.ok || !Array.isArray(data.items)){
-        failed(data?.error || '无法读取社区动态，请稍后重试。');
+        // Round up so a time displayed to the minute never invites an early retry.
+        const retry=Number.isFinite(data?.retryAt)?format(Math.ceil(data.retryAt/60000)*60000,true):'';
+        renderFeed(feed,cached,'failed',retry?'GitHub 请求受限，'+retry+' 后再试。':
+          data?.error || '无法读取社区动态，请稍后重试。');
         return;
       }
-      const count=renderFeed(feed,data.items);
-      time.textContent='仅供浏览 · '+(count?'新增 '+count+' 条 · ':'')+format(data.checkedAt,true);
+      const records=recordsFor(feed,data.items);
+      const added=cached?records.filter(r=>!cached.records.some(old=>old.id===r.id)).map(r=>r.id):[];
+      const snapshot={records,checkedAt:data.checkedAt};
+      snapshots.set(feed,snapshot);
+      renderFeed(feed,snapshot,'ready','',added);
     }catch{
-      if(active===task)failed('未能读取社区动态，请稍后重试。');
+      if(active===task)renderFeed(feed,cached,'failed','未能读取社区动态，请稍后重试。');
     }finally{
       clearTimeout(timeout);
       if(active===task){
         active=null;
         list.removeAttribute('aria-busy');
         lastRefresh=Date.now();
-        refresh.disabled=false;
+        refresh.removeAttribute('aria-disabled');
       }
     }
   }
   selector.onchange=()=>void load();
-  refresh.onclick=()=>void load('refresh');
+  refresh.onclick=()=>{if(refresh.getAttribute('aria-disabled')!=='true')void load('refresh');};
   return {
     sync(info,canRefresh){
       latest=info;

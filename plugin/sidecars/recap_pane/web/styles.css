@@ -563,11 +563,21 @@ select{width:100%;background:var(--rail);border:1px solid var(--rule);font-size:
 #activity-refresh{padding:5px;color:var(--teal)}
 /* The list is a single timeline. Long tags wrap independently of the title. */
 #activity-list{background:var(--flat);border:1px solid var(--rule);border-radius:12px;margin:10px 0 8px;padding:13px 15px;font-size:12px;color:var(--sub)}
+#activity-time{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:3px 8px;margin-bottom:10px;padding-bottom:9px;border-bottom:1px solid var(--rule);font-size:11.5px;color:var(--soft)}
+#activity-time:has(+#activity-content:empty){margin-bottom:0;padding-bottom:0;border-bottom:0}
+#activity-synced{font-variant-numeric:tabular-nums}
+#activity-result{font-weight:600}
+#activity-time[data-state=new] #activity-result{color:var(--teal)}
+#activity-time[data-state=failed] #activity-result{color:var(--amber)}
+#activity-error:empty{display:none}
+#activity-error{width:100%;color:var(--amber)}
 .activity-row{position:relative;padding-left:19px;--dot:var(--teal);--badge:var(--mint)}
 .activity-row[data-kind=preview]{--dot:var(--violet);--badge:var(--lilac)}
 .activity-row[data-kind=commit]{--dot:light-dark(#476380,#a6c4e2);--badge:var(--rail)}
 #activity-list .activity-row+.activity-row{border:0;margin:0;padding-top:14px}
 .activity-row::before{content:"";box-sizing:border-box;position:absolute;left:1px;top:6px;width:9px;height:9px;border-radius:50%;border:2px solid var(--dot);background:var(--flat)}
+.activity-row[data-new]::before{background:var(--teal);border-color:var(--teal)}
+.activity-row[data-new] time::before{content:"新增";display:inline-block;color:var(--teal);font-weight:600;margin-right:6px}
 .activity-row+.activity-row::before{top:20px}
 .activity-row:not(:last-child)::after{content:"";position:absolute;left:5px;top:18px;bottom:-17px;width:1px;background:var(--edge)}
 .activity-row+.activity-row:not(:last-child)::after{top:32px}

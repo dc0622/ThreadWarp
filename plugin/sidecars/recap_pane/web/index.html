@@ -294,10 +294,17 @@
         <option value="releases">发布（含 Beta）</option>
         <option value="commits">主线提交</option>
       </select>
-      <button type="button" id="activity-refresh" aria-label="刷新社区动态" title="刷新社区动态" hidden><svg aria-hidden="true"><use href="#ic-refresh"/></svg></button>
+      <button type="button" id="activity-refresh" aria-controls="activity-list" aria-label="刷新社区动态" title="刷新社区动态" hidden><svg aria-hidden="true"><use href="#ic-refresh"/></svg></button>
     </div>
-    <div id="activity-list" aria-live="polite" aria-atomic="true"></div>
-    <div class="activity-foot"><span id="activity-time"></span><a id="activity-link" href="https://github.com/dc0622/ThreadWarp/releases" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">GitHub <svg aria-hidden="true"><use href="#ic-pop"/></svg></a></div>
+    <div id="activity-list">
+      <div id="activity-time" hidden>
+        <span id="activity-result" aria-live="polite"></span>
+        <time id="activity-synced"></time>
+        <span id="activity-error" aria-live="polite"></span>
+      </div>
+      <div id="activity-content" aria-live="polite" aria-atomic="true"></div>
+    </div>
+    <div class="activity-foot"><span id="activity-footer"></span><a id="activity-link" href="https://github.com/dc0622/ThreadWarp/releases" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">GitHub <svg aria-hidden="true"><use href="#ic-pop"/></svg></a></div>
   </div>
 </section>
 <section id="enhanced-card" aria-labelledby="enhanced-heading" hidden>
