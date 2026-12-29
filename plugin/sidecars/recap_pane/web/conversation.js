@@ -133,8 +133,7 @@ function renderTurn(ts,bm) {
   const enhanced=entryFor(num);
   const provisional=smart.job?.previews?.has(num);
   const review=smart.reviewTurns.has(num) || (enhanced?.needsReview??enhanced?.partial);
-  const source=!enhanced?'':provisional?'AI 预览':
-    ({local:'本地摘录',mixed:'含本地摘录',review:'部分待核对',verified:'AI 复盘'})[summaryOrigin(enhanced)];
+  const source=!enhanced?'':provisional?'AI 预览':summaryLabel(enhanced);
   const marker=bm===num?' at-bookmark':bm && bm+1===num?' first-unread':'';
   const mark='<div class="marker"><span class="num" id="turn-label-'+num+'">'+smallLabel(num)+'</span>'+
     (source?'<span class="source-tag">'+icon('ic-spark')+source+'</span>':'')+

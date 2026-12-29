@@ -38,7 +38,7 @@ function resumeOutline(facts) {
     const notes=changes.filter(change=>change.label!=='新增要求' || !same(subject).includes(same(change.text)))
       .map(change=>'<small><b>'+esc(change.label)+'</b> '+esc(shortText(change.text,90))+'</small>').join('');
     const excerpt=answer||local;
-    const reply=excerpt?'<small><b>'+(answer?'AI 复盘':'本地摘录')+'</b> '+esc(shortText(excerpt,160))+'</small>':'';
+    const reply=excerpt?'<small><b>'+(answer?summaryLabel(checked):'本地摘录')+'</b> '+esc(shortText(excerpt,160))+'</small>':'';
     return '<li><button type="button" data-jump-turn="'+n+'" title="跳至第 '+n+' 轮">'+
       '<span class="resume-index">'+String(n).padStart(2,'0')+'</span><span>'+primary+reply+notes+'</span>'+
       (label?'<span class="resume-state">'+label+'</span>':icon('ic-arrow'))+'</button></li>';

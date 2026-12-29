@@ -21,8 +21,11 @@ const render=vm.runInNewContext([
   section(app,'const state =','const contains ='),read('marks.js'),
   section(app,'const contains =','function renderBanners'),
   section(features,'const smart =','const stale ='),
-  read('follow-up.js'),read('conversation.js'),
-  '(recap,pairs,tier,pendingOnly,query)=>{Object.assign(state,{recap,links:[],tier,query});Object.assign(smart,{pairs,pendingOnly});return {html:renderChatView(),refs:state.links}}'
+  read('follow-up.js'),read('conversation.js'),read('resume.js'),
+  `(recap,pairs,tier,pendingOnly,query)=>{
+    Object.assign(state,{recap,links:[],tier,query});Object.assign(smart,{pairs,pendingOnly});
+    return {html:renderChatView(),refs:state.links,outline:resumeOutline({turns:recap.turnSummaries.slice(1),updates:new Map()})};
+  }`
 ].join('\n'));
 function parse(qa) {
   const rows=qa.flatMap(([ask,answer],i)=>[
@@ -74,6 +77,22 @@ function card(qa,{statuses=[],labels=[],expect,exclude,body}={}) {
       counts.keywords++;
     }
     counts.cards++;
+  }
+}
+// One literal question pair, then the other. The validator supplies local
+// excerpts for any missing answers. Both views must name the same source.
+{
+  const {transcript,recap}=parse([intro,requests[1]]);
+  const batch=summaryBatches([transcript.turns[1]])[0];
+  const asks=requests[1][0].match(/[^？]+？/g),answers=requests[1][1].match(/[^。]+。/g);
+  for(const [n,label] of ['本地摘录','含本地摘录','AI 复盘'].entries()) {
+    const pairs=asks.slice(0,n).map((ask,i)=>({ask,uQuote:ask,status:'answered',
+      answer:answers[i],evidence:[{quote:answers[i]}]}));
+    const entry=summaryResults(transcript.turns,[batch]).commit(batch,{turns:[{turn:2,pairs}]})[0];
+    assert.equal(entry.localCount||0,2-n);
+    const {html,outline}=render(recap,new Map([[2,entry]]),'medium',false,'');
+    assert.equal(plain(html.match(/<span class="source-tag">.*?<\/span>/s)[0]),label);
+    assert(outline.includes('<small><b>'+label+'</b>') && outline.includes('生产环境尚未验证'));
   }
 }
 const unrelated=['查询耗时如何变化？导出功能验证了吗？','查询耗时从 240 毫秒降到 60 毫秒。导出功能尚未验证。'];

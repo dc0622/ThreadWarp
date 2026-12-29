@@ -11,6 +11,9 @@ function summaryOrigin(entry) {
   if (entry.localCount) return entry.pairs.some(p=>p.source!=='local' && p.status!=='unchecked')?'mixed':'local';
   return entry.partial || entry.needsReview?'review':'verified';
 }
+function summaryLabel(entry) {
+  return ({local:'本地摘录',mixed:'含本地摘录',review:'部分待核对',verified:'AI 复盘'})[summaryOrigin(entry)];
+}
 function summaryCounts(entries, review=0) {
   const counts={verified:0,mixed:0,local:0,review};
   for (const entry of entries) counts[summaryOrigin(entry)]++;
