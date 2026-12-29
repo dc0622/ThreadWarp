@@ -155,10 +155,29 @@
       <button type="button" class="text-link" id="select-fast" hidden>选用快速档</button>
     </div>
     <p class="hint" id="models-status" aria-live="polite"></p>
-    <p class="hint" id="model-usage"></p>
     <p class="hint" id="connection-help" hidden></p>
-    <p class="hint">只发送相关对话文字，不附带图片、文件或工具日志。可随时停止后续批次。</p>
+    <div class="tabs" id="summary-range-tabs" role="group" aria-label="复盘范围">
+      <button type="button" id="summary-default" aria-pressed="true">全部问答</button>
+      <button type="button" id="summary-custom" aria-pressed="false" aria-controls="summary-selection">自选轮次</button>
+    </div>
+    <div id="summary-selection" hidden>
+      <label class="search-box"><input id="summary-range" type="text" autocomplete="off" spellcheck="false" aria-label="自选复盘轮号或范围" aria-describedby="summary-selected" placeholder="例如 1, 5-7"></label>
+      <div class="model-helpers">
+        <button type="button" id="summary-pins" class="text-link">填入收藏</button>
+        <button type="button" id="summary-follow" class="text-link">填入待跟进</button>
+      </div>
+      <p id="summary-selected" class="hint" role="status"></p>
+      <div id="summary-pages" hidden>
+        <button type="button" class="quiet" id="summary-prev" aria-label="上页轮次">上页</button>
+        <select id="summary-page" aria-label="选择预览页"></select>
+        <button type="button" class="quiet" id="summary-next" aria-label="下页轮次">下页</button>
+      </div>
+      <ol id="summary-preview" aria-label="核对本次轮次" tabindex="0" hidden></ol>
+    </div>
+    <p class="hint" id="model-usage"></p>
+    <p class="hint" id="model-privacy">只发送相关对话文字，不附带图片、文件或工具日志。可随时停止后续批次。</p>
     <button type="button" class="primary-btn full" data-assist="summary" id="model-run">用此模型复盘</button>
+    <button type="button" class="primary-btn full" id="summary-submit" aria-describedby="summary-selected model-usage" hidden disabled>只复盘所选</button>
     <button type="button" class="quiet full" id="local-mode">显示本地摘要</button>
   </section>
   <section data-tools="export" hidden>

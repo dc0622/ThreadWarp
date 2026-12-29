@@ -29,9 +29,9 @@
 
 ## 哪些内容会交给模型
 
-[AI 复盘](../../plugin/sidecars/recap_pane/lib/intelligence.mjs)需手动触发。单轮只取该轮。「只看新增」时，[常规复盘和快速档](../../plugin/sidecars/recap_pane/web/features.js)只取未读且可复盘的轮次。确认快速档时改变范围会取消提交。「显示全部」恢复全量。
+[AI 复盘](../../plugin/sidecars/recap_pane/lib/intelligence.mjs)手动触发。单轮仅重做该轮。「只看新增」限制[常规复盘、快速档](../../plugin/sidecars/recap_pane/web/features.js)和[自选轮次](../../plugin/sidecars/recap_pane/web/ai-selection.js)。自选仅处理已答轮次，预约须回显相同轮号。自选或快速档等待中改变范围会取消提交。
 
-语义搜索针对整个会话，会提交搜索词、可见问答和进度。精确搜索、增量估算与导出都在本机完成。超过 1,000 轮或可见文本超过 2,000,000 个 UTF-16 码元时，侧栏只显示可复盘轮数，不预报具体批数。
+语义搜索提交搜索词、整段可见问答和进度。精确搜索、增量估算与导出在本机完成。超过 1,000 轮或可见文本超过 2,000,000 个 UTF-16 码元时，只列可复盘轮数，不预报批数。
 
 [过滤器](../../plugin/sidecars/recap_pane/lib/evidence.mjs)移除元数据和可识别的敏感字段，无法保证清除全部机密。附件只标记存在，不发送文件内容。[agy.mjs](../../plugin/sidecars/recap_pane/lib/agy.mjs) 在临时目录启动 CLI，先核对初始化结果。侧栏查找 `ANTIGRAVITY_CLI_BIN`、常用安装目录和客户端内置的 `agy`。[Mac 安装工具](../../scripts/release.mjs)只检查 `~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`。
 

@@ -243,7 +243,7 @@ function renderTopMeta(bm = getBookmark(), scope = null) {
   renderTools();
   const shortId = state.boundConvId ? state.boundConvId.slice(0, 8) : '未绑定';
   const turnsCount = state.recap?.analyzedThroughTurn ?? state.index?.stats?.turnCount ?? 0;
-  const summaryCount=Array.from(smart.pairs.values()).filter(e=>!e.partial && !e.localCount).length;
+  const summaryCount=summaryCounts(smart.pairs.values()).verified;
   $('session-meta').textContent = state.boundConvId ? `${turnsCount} 轮 · ${summaryCount ? "AI 已核对 "+summaryCount+" 轮" : "本地摘要"}` : '未绑定当前会话';
   if (state.boundConvId) {
     const identifier=document.createElement('span');

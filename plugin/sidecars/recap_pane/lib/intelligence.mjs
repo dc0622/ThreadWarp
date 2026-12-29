@@ -71,8 +71,9 @@ const parts = (src,limit) => {
 
 // Select by original turn number before reading message text, checking the
 // cache or creating prompts. Identical question/answer text can recur.
-function summaryTurns(turns,{focus=0,sinceTurn=0}={}) {
-  return turns.filter(t=>t.turnIndex>sinceTurn && (!focus || t.turnIndex===focus) &&
+function summaryTurns(turns,{focus=0,sinceTurn=0,selectedTurns}={}) {
+  const selected=selectedTurns && new Set(selectedTurns);
+  return turns.filter(t=>t.turnIndex>sinceTurn && (!focus || t.turnIndex===focus) && (!selected || selected.has(t.turnIndex)) &&
     answerBlocks(t).length>0 && (visibleUser(t).length>0 || t.attachments?.length>0));
 }
 export function summaryBatches(turns,scope) {
@@ -652,16 +653,25 @@ export class RecapIntelligence {
     const query=action==='search'?short(p.query,256):'';
     if (action==='search' && !query) return fail('请输入 1 到 256 个字符。');
     if (choice.length>128 || !/^[a-zA-Z0-9_.:/-]+$/.test(choice)) return fail('请选择有效模型。');
-    const focus=p.turn===undefined?0:p.turn;
+    // Reuse the existing field deliberately. A service that only accepts an
+    // integer must reject a list instead of ignoring it and submitting all.
+    if (Object.hasOwn(p,'turns') || Object.hasOwn(p,'selectedTurns')) return fail('请核对自选轮次。');
+    const selectedTurns=Array.isArray(p.turn) ? Object.freeze([...p.turn]) : null;
+    const focus=selectedTurns || p.turn===undefined ? 0 : p.turn;
     if (!Number.isInteger(focus) || focus<0 || focus>parsed.turns.length) return fail('未找到该轮。');
     const sinceTurn=p.sinceTurn===undefined?0:p.sinceTurn;
     if (!Number.isInteger(sinceTurn) || sinceTurn<0 || sinceTurn>=parsed.turns.length || (focus>0 && sinceTurn>0))
       return fail('未找到有效的增量起始轮次。');
-    if (action==='search' && (focus || sinceTurn)) return fail('语义搜索不接受复盘轮次范围。');
+    if (action==='search' && (focus || sinceTurn || selectedTurns)) return fail('语义搜索不接受复盘轮次范围。');
+    if (selectedTurns && (!p.reservationId || p.deferStart!==true || !selectedTurns.length ||
+        selectedTurns.length>parsed.turns.length ||
+        selectedTurns.some((n,i)=>!Number.isSafeInteger(n) || n<=(i?selectedTurns[i-1]:sinceTurn) || n>parsed.turns.length) ||
+        summaryTurns(parsed.turns,{selectedTurns,sinceTurn}).length!==selectedTurns.length))
+      return fail('自选范围已变化或包含未完成的问答，请重新核对。');
     const reservationId=p.reservationId ?? '';
     if(typeof reservationId!=='string' || (reservationId && (!/^[a-f0-9]{32}$/.test(reservationId) || p.deferStart!==true)))
       return fail('本次请求编号无效，请重新打开复盘。');
-    const key=JSON.stringify([cid,parsed.fingerprint,action,query,choice,focus,sinceTurn]);
+    const key=JSON.stringify([cid,parsed.fingerprint,action,query,choice,selectedTurns || focus,selectedTurns?0:sinceTurn]);
     const active=[...this.jobs.values()].filter(j=>j.state==='running');
     const same=active.find(j=>j.key===key && j.reservationId===reservationId && !j.abort.signal.aborted);
     if(this.runningEquivalent(key) && !same) return fail('相同任务已经在运行，请等待完成。');
@@ -671,7 +681,7 @@ export class RecapIntelligence {
     }
     if (active.filter(j=>!j.abort.signal.aborted).length>=3) return fail('已有三项任务在运行，请稍后再试。');
     for (const [id,j] of this.jobs) if (j.state!=='running' && (Date.now()-j.started>1800000 || this.jobs.size>=18)) this.jobs.delete(id);
-    const job={cid,key,focus,sinceTurn,query,choice,action,reservationId,sequence:++this.sequence,fingerprint:parsed.fingerprint,id:randomUUID(),abort:new AbortController(),started:Date.now(),
+    const job={cid,key,focus,sinceTurn,selectedTurns,query,choice,action,reservationId,sequence:++this.sequence,fingerprint:parsed.fingerprint,id:randomUUID(),abort:new AbortController(),started:Date.now(),
       phases:new Map(),previews:new Map(),reviewTurns:[],received:0,totalTurns:0,firstTextMs:null,firstPreviewMs:null,
       revision:1,state:'running',entries:[],hits:[],planned:0,done:0,reused:0,issues:[],model:null};
     this.jobs.set(job.id,job);
@@ -715,6 +725,7 @@ export class RecapIntelligence {
   }
   view(job) {
     return {...progress(job),awaitingStart:job.awaitingStart,previews:job.state==='running'?[...job.previews.values()]:[],
+      ...(job.selectedTurns && job.awaitingStart?{selectedTurns:job.selectedTurns}:{}),
       state:job.state,jobId:job.id,revision:job.revision,action:job.action,model:job.model,done:job.done,planned:job.planned,
       reviewTurns:[...new Set(job.reviewTurns)].sort((a,b)=>a-b),
       entries:job.entries,hits:job.hits,reused:job.reused,issues:[...new Set(job.issues)]};

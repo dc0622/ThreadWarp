@@ -49,7 +49,7 @@ function createPane(sidecar,recap) {
   const ui=vm.runInNewContext([
     section('const $ =','const CHANGE_LABEL'),section('function readBoundConversationId','const urlFlags'),
     section('const state =','const contains ='),read('marks.js'),section('const contains =','function renderBanners'),
-    read('features.js'),read('conversation.js'),read('reading.js'),
+    read('follow-up.js'),read('ai-selection.js'),read('features.js'),read('conversation.js'),read('reading.js'),
     section("document.addEventListener('click', (e) => {",'// ==='),
     'state.recap=recap;state.boundConvId=readBoundConversationId();',
     'function render(){renderTools();$("content").innerHTML=renderChatView();}',

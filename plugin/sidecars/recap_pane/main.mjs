@@ -67,6 +67,7 @@ function readStaticAsset(asset, {
     readFileSync(join(WEB_DIR,'follow-up.js'),'utf8'),
     browserReport ? readFileSync(join(WEB_DIR,'report.js'),'utf8') : '',
     readFileSync(join(WEB_DIR,'export.js'),'utf8'),
+    offlineReader ? '' : readFileSync(join(WEB_DIR,'ai-selection.js'),'utf8'),
     readFileSync(join(WEB_DIR,'features.js'),'utf8'),
     readFileSync(join(WEB_DIR,'conversation.js'),'utf8'),
     readFileSync(join(WEB_DIR,'marks.js'),'utf8'),

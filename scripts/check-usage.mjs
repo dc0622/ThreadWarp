@@ -2,13 +2,14 @@
 // Offline service test. Build every transcript from the public examples only.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import {join} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {requests,testRows} from './recap-cases.mjs';
 import {createRecapService} from '../plugin/sidecars/recap_pane/main.mjs';
 import {parseTranscriptText,loadConversationTranscript} from '../plugin/sidecars/recap_pane/lib/transcript.mjs';
-import {RecapIntelligence,usageEstimate,summaryScope,summaryInput,summaryBatches,semanticBatches,verifyHits} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
+import {RecapIntelligence,usageEstimate,summaryScope,summaryInput,summaryBatches,summaryResults,summaryDisplay,semanticBatches,verifyHits} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
 import {resolveAnchorLocally} from '../plugin/sidecars/recap_pane/lib/anchor.mjs';
 import {agyStats} from '../plugin/sidecars/recap_pane/lib/agy.mjs';
 
@@ -136,6 +137,43 @@ try {
   assert(full.ok && full.awaitingStart && full.jobId!==scoped.jobId);
   for(const {jobId} of [scoped,full]) assert.equal((await engine.handle(parsed,{action:'cancel',jobId})).state,'cancelled');
   check('拒绝越界、单轮与增量混用，增量和全量预定相互独立，未发启动确认',agyStats.requests===0);
+  const pick=(turn,options={})=>reserve({turn,reservationId:'a'.repeat(32),...options});
+  for (const turn of [[],[1,1],[2,1],[0],[3.5],[null],['2'],[1,5],[2,6],Array(2)])
+    assert.equal((await pick(turn)).ok,false);
+  for (const options of [{action:'search',query:'索引'},{deferStart:false},{reservationId:''},
+    {sinceTurn:2},{turns:[1]},{selectedTurns:[1]}]) assert.equal((await pick([2,4],options)).ok,false);
+  const ids=[2,4],chosen=await pick(ids),replacement=await pick([1,3]);
+  ids.splice(0,2,1);
+  assert(chosen.ok && chosen.awaitingStart && chosen.jobId!==replacement.jobId && replacement.ok);
+  assert.deepEqual(chosen.selectedTurns,[2,4]);
+  assert.equal((await pick([2,4],{sinceTurn:1})).jobId,chosen.jobId);
+  const normal=await reserve({turn:2});
+  assert(normal.ok && normal.jobId!==chosen.jobId && !normal.selectedTurns);
+  const input=summaryBatches(parsed.turns,engine.jobs.get(chosen.jobId)).map(summaryInput);
+  assert.deepEqual(input.flat().map(row=>row.turn),[4,2]);
+  assert(!JSON.stringify(input).includes('4.6.1') && !JSON.stringify(input).includes('侧边栏'));
+  for (const {jobId} of [chosen,replacement,normal]) assert.equal((await engine.handle(parsed,{action:'cancel',jobId})).state,'cancelled');
+  for (let mask=0;mask<32;mask++) {
+    const selectedTurns=[1,2,3,4,5].filter(n=>mask & (1<<(n-1)));
+    const batches=summaryBatches(parsed.turns,{selectedTurns});
+    assert.deepEqual(batches,summaryBatches(parsed.turns.filter(t=>selectedTurns.includes(t.turnIndex))));
+  }
+  check('自选范围严格按轮号核对，拒绝未答、越界、无效范围和非预约任务，32 种组合逐字比较提交材料',agyStats.requests===0);
+  // Empty model evidence can still yield a useful local paragraph, never a verified AI turn.
+  const web=fs.readFileSync(join(pane,'web/follow-up.js'),'utf8');
+  const {summaryCounts,summaryBreakdown}=runInNewContext(web+'\n;({summaryCounts,summaryBreakdown})');
+  const batches=summaryBatches(parsed.turns,{selectedTurns:[1,2,3,4]});
+  const gather=summaryResults(parsed.turns,batches);
+  const fallback=summaryDisplay(batches.flatMap(batch=>gather.commit(batch,{turns:[]})));
+  const totals=summaryCounts(fallback.entries,fallback.reviewTurns.length);
+  check('缺少模型证据时，保留的摘录、待核对和未处理均不计作 AI 已核对',
+    !totals.verified && !totals.mixed && totals.local+totals.review===4 &&
+    !summaryBreakdown(totals,2).includes('AI 已核对') && summaryBreakdown(totals,2).endsWith('未处理 2 轮'));
+  const local={source:'local',status:'answered'}, answered={status:'answered'};
+  const mixed=summaryCounts([{pairs:[answered]},{pairs:[local],partial:true,localCount:1},
+    {pairs:[local,answered],partial:true,localCount:1},{pairs:[answered],partial:true,needsReview:true}],1);
+  check('混合补充和仅本地摘录分开，完整问答只记一次',
+    summaryBreakdown(mixed)==='AI 已核对 1 轮 · 含本地摘录 1 轮 · 仅本地摘录 1 轮 · 待核对 2 轮');
   const blocked=createRecapService({appDataDir,defaultConversationId:a,lockDefaultConversation:true,allowModel:false});
   check('固定会话拒绝跨会话读取',blocked.handleRecap({conversationId:b}).state==='cross_session_blocked');
   const long=sample(5);
@@ -148,6 +186,10 @@ try {
   check('一段会话被重写不影响另一段的缓存',read(b).usage===sixty.usage);
   checkSuffixes(edited,[0,1,2,4,5]);
   assert.deepEqual(edited.recap.summaryScope.batchStarts,[4,1,1]);
+  for (const selectedTurns of [[1],[2,3],[1,4]]) {
+    assert.deepEqual(summaryBatches(edited.turns,{selectedTurns}).map(summaryInput),
+      summaryBatches(edited.turns.filter(t=>selectedTurns.includes(t.turnIndex))).map(summaryInput));
+  }
   const split=run('oneLongReply',randomUUID(),long.slice(0,2));
   checkSuffixes(split,[0,1]);
   assert.deepEqual(split.recap.summaryScope.eligible,[1]);

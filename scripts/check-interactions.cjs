@@ -2307,6 +2307,73 @@ async function run() {
           await js(JSON.stringify([readKey(id),'recap:v1:'+id+':pins'])+'.forEach(k=>localStorage.removeItem(k))');
         }
       },415,805,7);
+      await resumeCase('自选复盘只提交核对过的轮次',async()=>{
+        const model=async()=>{
+          await activate('#rail [data-panel=model]');
+          await wait("!document.querySelector('#reload-models').disabled");
+          await activate('#summary-custom');
+        };
+        const selection=()=>js(`(()=>{
+          const q=s=>document.querySelector(s),input=q('#summary-range'),submit=q('#summary-submit');
+          return {text:input.value,label:submit.innerText,disabled:submit.disabled,summary:q('#summary-selected').innerText,
+            skips:[...document.querySelectorAll('#summary-preview .skip b')].map(x=>x.innerText).join(),
+            blocked:q('#run-ai').disabled && q('#rail-ai').disabled && q('#quick-summary').disabled && q('#model-run').hidden,
+            fits:q('#tool-panel').scrollWidth<=q('#tool-panel').clientWidth && document.documentElement.scrollWidth<=innerWidth};
+        })()`);
+        const start=resumeCalls.length;
+        for(const n of [1,6,7]) await activate('#turn-'+n+' [data-pin]');
+        await model();
+        const empty=await selection();
+        await send('Input.insertText',{text:'1, 6-3'});
+        const invalid=await selection();
+        await activate('#summary-pins');
+        const pins=await selection();
+        await activate('#summary-follow');
+        const open=await selection();
+        await activate('#summary-range');
+        await js("document.querySelector('#summary-range').select()");
+        await send('Input.insertText',{text:'T6，### 第 01 轮 ★、5-7'});
+        const manual=await selection();
+        check('模型面板自选可填入收藏或待跟进，空白和错误输入禁用，预览显示跳过未答，无自动提交',
+          [empty,invalid,pins,open,manual].every(r=>r.fits && r.blocked) && empty.disabled && invalid.disabled &&
+          pins.text==='1, 6-7' && pins.text===open.text && open.skips==='第 07 轮' && pins.label==='只复盘所选 2 轮' &&
+          !manual.disabled && manual.label==='只复盘所选 3 轮' && start===resumeCalls.length,{empty,invalid,pins,open,manual});
+        const selected=await captureAction('#summary-submit');
+        await resumeAction('toggle-since');
+        await model();
+        const again=await selection();
+        await activate('#summary-follow');
+        const fresh=await selection(), recent=await captureAction('#summary-submit');
+        check('第 1、5、6 轮按原序去重，重新打开不会沿用选择，仅新增时待跟进只提交第 6 轮',
+          selected.turn.join()==='1,5,6' && selected.sinceTurn===undefined && !again.text && again.disabled &&
+          fresh.skips==='第 01 轮,第 07 轮' && fresh.label==='只复盘所选 1 轮' && recent.turn.join()==='6' &&
+          recent.sinceTurn===4 && await filtered() && (await savedRead())?.turn===4 &&
+          resumeCalls.slice(start).join()==='summary,summary' && !external && !wrongConversation && !agyStats.requests,
+          {selected,again,fresh,recent});
+      },{turn:4,width:350,height:580,turns:7});
+      const many=Array.from({length:84},(_,step_index)=>({...walkthroughRows[step_index%12],step_index}));
+      fs.writeFileSync(draftFile,many.map(row=>JSON.stringify(row)).join('\n')+'\n');
+      await scenario('自选复盘逐页核对',async()=>{
+        const offset=resumeCalls.length;
+        await activate('#rail [data-panel=model]');
+        await wait("!document.querySelector('#reload-models').disabled");
+        await activate('#summary-custom');
+        await send('Input.insertText',{text:'1-35, 15-42'});
+        const read=()=>js("Array.from(document.querySelectorAll('#summary-preview b'),b=>parseInt(b.innerText.split(' ')[1]))");
+        const first=await read();
+        await activate('#summary-next');
+        const middle=await read();
+        await activate('#summary-next');
+        const last=await read();
+        const stayed=await js("document.activeElement.id==='summary-page' && document.querySelector('#summary-next').disabled");
+        const expected=Array.from({length:42},(_,i)=>i+1);
+        const job=await captureAction('#summary-submit');
+        check('42 轮自选分三页逐一核对，最后一页提交仍覆盖去重后的全部选择',
+          first.length===16 && middle.length===16 && last.length===10 && stayed &&
+          first.concat(middle,last).join()===expected.join() && job.turn.join()===expected.join() &&
+          resumeCalls.slice(offset).join()==='summary' && !agyStats.requests && !external && !wrongConversation,
+          {first,middle,last,stayed,turns:job.turn});
+      },330,552,42);
     } finally {fs.writeFileSync(draftFile,beforeDraft);}
   } finally {
     if (ws) ws.close();
@@ -2320,7 +2387,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=138;
+  const expected=141;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});

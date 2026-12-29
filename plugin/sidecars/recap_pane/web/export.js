@@ -13,9 +13,13 @@ function buildMarkdownExport(scope = state.exportScope, followUps = null, page =
     '- 轮次：共 '+recap.analyzedThroughTurn+' 轮'+(bm > 0 ? ' · 已读基准 T'+bm : '')];
   if (recap.completeness !== 'full_history_complete') lines.push('- 仅基于当前可读日志，早期内容可能不完整。');
   if (recap.hasRunningTurn && !['custom','pinned'].includes(scope)) lines.push('- 末轮尚未答完。');
-  const checked = turns.filter(ts => publishedEntry(ts)?.pairs?.length).length;
-  lines.push(checked && smart.entriesModel?.label ?
-    '- 复盘引擎：'+smart.entriesModel.label+'（含 AI 复盘 '+checked+' 轮）' : '- 复盘引擎：本地离线摘要', '');
+  const entries=turns.map(publishedEntry).filter(Boolean);
+  const review=turns.filter(ts=>smart.reviewTurns.has(ts.turnIndex) && !publishedEntry(ts)).length;
+  const counts=summaryCounts(entries,review);
+  const usesModel=entries.some(entry=>summaryOrigin(entry)!=='local');
+  const source=usesModel && smart.entriesModel?.label || '本地离线摘要';
+  const engine=source+(entries.length || review?'（'+summaryBreakdown(counts)+'）':'');
+  lines.push('- 复盘引擎：'+engine, '');
   page?.push({kind:'title',caption,meta:lines.slice(2,-1).map(line=>line.slice(2))});
   const section=text=>{
     lines.push('## '+text,'');
@@ -110,17 +114,10 @@ function exportSelection(scope, bm) {
     return turns.length ? {title:'收藏复盘',turns} : {error:'点轮次右上角的星标后，即可只导出收藏。'};
   }
   if (scope !== 'custom') return {error:'请选择导出范围。'};
-  const range = $('export-range').value.trim();
-  if (!range) return {error:'输入轮号或范围，如 1, 3-5。'};
-  const selected = new Set();
-  for (const part of range.split(/[,，、]/)) {
-    const match = part.trim().match(/^(\d+)(?:\s*[-–—至]\s*(\d+))?$/);
-    if (!match) return {error:'请用逗号分隔轮号或范围，如 1, 3-5。'};
-    const start = Number(match[1]), end = Number(match[2] || match[1]);
-    if (start < 1 || end > all.length || end < start) return {error:'请输入 1 至 '+all.length+' 内的轮号，范围从小到大。'};
-    for (let n=start;n<=end;n++) selected.add(n);
-  }
-  return {title:'自选复盘',turns:all.filter(t=>selected.has(t.turnIndex))};
+  const input=$('export-range');
+  if (input.dataset.summary && (input.dataset.summary!==state.recap.fingerprint || state.pendingNewTurns))
+    return {error:'对话已变化，请刷新后重新核对自选轮次。'};
+  return {title:'自选复盘',...turnRange(all,input.value.trim())};
 }
 
 function resetExport() {
@@ -132,6 +129,7 @@ function resetExport() {
   $('export-private').checked = false;
   $('export-rendered').replaceChildren();
   $('export-range').value = '';
+  delete $('export-range').dataset.summary;
   $('export-range-row').hidden = true;
   $('export-preview').open = false;
   $('export-text').textContent = '';
@@ -289,7 +287,10 @@ function bindExport() {
   };
   $('export-toggle-source').onclick = ()=>setExportSource($('export-text').hidden);
 
-  $('export-range').oninput = () => { syncExportControls(); };
+  $('export-range').oninput = () => {
+    delete $('export-range').dataset.summary;
+    syncExportControls();
+  };
   $('export-copy').onclick = async () => {
     const md = syncExportControls();
     if (!md) return;

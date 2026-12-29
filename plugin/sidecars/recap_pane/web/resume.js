@@ -19,7 +19,7 @@ function resumeFacts(bm) {
     updates.get(turn).push({label,text:item.currentStatement});
   }
   const follow=turns.filter(followUpState).length;
-  const verified=eligible.filter(n=>publishedEntry(recap.turnSummaries[n-1])?.pairs?.length).length;
+  const verified=eligible.filter(n=>summaryOrigin(publishedEntry(recap.turnSummaries[n-1]))==='verified').length;
   return {turns,eligible,batches,decisions,updates,follow,verified};
 }
 
@@ -79,7 +79,7 @@ function renderResume(bm) {
     '" aria-describedby="resume-plan">'+icon('ic-spark')+'AI 复盘新增 '+count+' 轮</button>':'';
   const estimate=facts.batches===null?'批数按内容长度计算':'预计 '+facts.batches+' 批';
   const plan=!facts.eligible.length?'新增轮次还没有可复盘的最终答复。':
-    '仅 '+facts.eligible.length+' 轮可复盘 · '+estimate+' · 使用账号额度'+(facts.verified?' · 已复盘 '+facts.verified+' 轮':'');
+    '仅 '+facts.eligible.length+' 轮可复盘 · '+estimate+' · 使用账号额度'+(facts.verified?' · AI 已核对 '+facts.verified+' 轮':'');
   const range='第 '+(bm+1)+' 至 '+total+' 轮，仅发送有最终答复的可见问答。按未使用缓存估计，实际调用可能更少。';
   const foot='<div class="resume-footer">'+(count?action('resume-export',icon('ic-export')+'增量简报'):'')+
     (undo?action('undo-read','撤销已读'):count?action('read-latest','标到最新'):'')+

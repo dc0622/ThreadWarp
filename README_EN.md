@@ -37,16 +37,25 @@ Mark turn 7 as read while waiting for a reply. When you refresh after the answer
 
 ### When does AI help?
 
-The native Mac pane offers optional AI recaps. A local excerpt often suffices for a short answer. If one turn mixes several requests and the answers are scattered across paragraphs, click **复盘这轮** to group them by question. Click the keywords to verify the result. When evidence is insufficient, the pane flags the match for review or keeps a local excerpt.
+If a single turn covers several questions, choose **复盘这轮** in the Mac pane to group answers by question. Click keywords to check the source. If evidence is missing, the pane flags the match for review or keeps a local excerpt.
 
-| Recap or search | What goes to the model |
+**Need just the audit and query performance updates?** Imagine a chat like the seven-turn example.
+
+1. Open **模型 → 自选轮次** and enter `1, 5-7`. You can also start with starred turns (**填入收藏**) or open follow-ups (**填入待跟进**) and edit the numbers.
+2. Turn 7 is still waiting for a reply. Click **只复盘所选 3 轮** to review turns 1, 5 and 6. If you marked turn 4 as read and selected **只看新增**, the same range includes only turns 5 and 6.
+3. Click a turn number to check the original audit or production verification claim. Choose **导出所选** to preview those turns in Markdown.
+
+**AI 已核对** means the summary has matching source lines. Check the original text for local excerpts (**仅本地摘录**) and unresolved matches (**待核对**). Verifying a production claim still requires test evidence.
+
+| Action | What goes to the model |
 | --- | --- |
-| New turns · AI 复盘新增 3 轮 | Turns 5 and 6 in the demo. Turn 7 has no final answer |
-| One reply · 复盘这轮 | Only the chosen turn. Each rerun makes a fresh request |
-| Full recap · 显示全部 → AI 复盘 | All visible questions with final answers |
-| Search by meaning · 搜索 → AI 语义 | Query plus visible questions, answers and progress across the **whole chat**, including hidden turns |
+| Selection · 自选轮次 | Selected questions and their final answers |
+| One turn · 复盘这轮 | The current question and reply. Each rerun makes a fresh request |
+| Unread · AI 复盘新增 | Questions and final answers after the reading marker |
+| Full · 显示全部 → AI 复盘 | All visible questions with final answers |
+| Search · AI 语义 | Query plus visible questions, answers and progress across the **whole chat**, including hidden turns |
 
-With **只看新增** selected, the header, right toolbar, model picker and quick recap all use the reading boundary. Follow-up, star, error and keyword filters only change what you see. Quick mode changes the recap model independently of the main chat. The estimate assumes an empty cache. Reusing checked results can reduce calls. Stopping cancels further work, though submitted batches may still count against your quota.
+**只看新增** limits regular, selected and quick recaps. Other filters only change the display. Quick mode changes the recap model independently of the main chat. Batch estimates assume an empty cache. Reusing checked results can reduce calls. Stopping cancels future work, though submitted batches may still count against your quota.
 
 ## Try the seven-turn example
 

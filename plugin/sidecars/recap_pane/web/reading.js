@@ -153,12 +153,36 @@ function syncLiteralOptions() {
     '在决定、模块和原因中查找。';
 }
 
+// Only standalone references count as turn numbers. Keep sentences such
+// as “第 2 轮为什么” searchable, even when they mention another turn.
+function turnNumber(text) {
+  const ref=/^(?:[#t]?(\d+)|(?:###\s+)?第\s*(\d+)\s*轮(?:\s*★)?)$/i.exec(text.trim());
+  return ref ? Number(ref[1] || ref[2]) : null;
+}
+
+// Used by local export and the explicit AI preview. Check every term before
+// materializing the selection. Overlapping ranges traverse the transcript once.
+function turnRange(all,range) {
+  if (!range) return {error:'输入轮号或范围，如 1, 3-5。'};
+  const spans=[];
+  for (const part of range.split(/[,，、]/)) {
+    const bounds=part.split(/[-–—至]/).map(turnNumber);
+    if (bounds.length>2 || bounds.includes(null)) return {error:'请用逗号分隔轮号或范围，如 1, 3-5。'};
+    const [start,end=start]=bounds;
+    if (start<1 || end>all.length || end<start) return {error:'请输入 1 至 '+all.length+' 内的轮号，范围从小到大。'};
+    spans.push([start,end]);
+  }
+  spans.sort((a,b)=>a[0]-b[0]);
+  let i=0;
+  return {turns:all.filter(({turnIndex:n})=>{
+    while (i<spans.length && spans[i][1]<n) i++;
+    return i<spans.length && spans[i][0]<=n;
+  })};
+}
+
 function filterTurnRail() {
   const query=$('turn-find').value.trim().toLowerCase();
-  // Only standalone references count as turn numbers. Keep sentences such
-  // as “第 2 轮为什么” searchable, even when they mention another turn.
-  const ref=/^(?:[#t]?(\d+)|(?:###\s+)?第\s*(\d+)\s*轮(?:\s*★)?)$/.exec(query);
-  const turn=ref ? Number(ref[1] || ref[2]) : null;
+  const turn=turnNumber(query);
   let count=0, match;
   for (const el of $('turn-rail').querySelectorAll('.turn-pill')) {
     const n=Number(el.dataset.jumpTurn);

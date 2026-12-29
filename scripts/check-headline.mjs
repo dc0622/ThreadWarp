@@ -21,7 +21,7 @@ const render=vm.runInNewContext([
   section(app,'const state =','const contains ='),read('marks.js'),
   section(app,'const contains =','function renderBanners'),
   section(features,'const smart =','const stale ='),
-  read('conversation.js'),
+  read('follow-up.js'),read('conversation.js'),
   '(recap,pairs,tier,pendingOnly,query)=>{Object.assign(state,{recap,links:[],tier,query});Object.assign(smart,{pairs,pendingOnly});return {html:renderChatView(),refs:state.links}}'
 ].join('\n'));
 function parse(qa) {

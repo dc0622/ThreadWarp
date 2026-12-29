@@ -25,6 +25,7 @@
   "sidecars/recap_pane/main.mjs",
   "sidecars/recap_pane/package.json",
   "sidecars/recap_pane/sidecar.json",
+  "sidecars/recap_pane/web/ai-selection.js",
   "sidecars/recap_pane/web/app.js",
   "sidecars/recap_pane/web/conversation.js",
   "sidecars/recap_pane/web/enhanced.js",
