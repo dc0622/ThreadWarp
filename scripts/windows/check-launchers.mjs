@@ -10,6 +10,7 @@ import {homedir,tmpdir} from 'node:os';
 import {basename,dirname,isAbsolute,join,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {checkProgress} from './check-progress.mjs';
 import {resolveTestShell} from '../test-shell.cjs';
 import {launchChrome,connectWs,CDPClient,evalJs,waitFor} from '../test-browser.cjs';
 
@@ -320,10 +321,11 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
     staleCopyBlocked:true,searchUpdated:true,focusRetained:true,drawerFocus:true,externalRequests:external.length}));
 }
 
-async function browser({url,origin,id,refresh,example},long=null) {
-  const downloadPath=join(tmpdir(),long?'长对话下载':example?'试读下载':refresh?'刷新下载':'下载');
+async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
+  const prefix=long?'long-':example?'example-':refresh?'refresh-':checkpoints?'progress-':'';
+  const downloadPath=join(tmpdir(),prefix+'下载');
   fs.mkdirSync(downloadPath);
-  const {proc,browserWsUrl}=await launchChrome(join(tmpdir(),long?'long-profile':example?'example-profile':refresh?'refresh-profile':'profile'));
+  const {proc,browserWsUrl}=await launchChrome(join(tmpdir(),prefix+'profile'));
   const exit=once(proc,'exit');
   let chrome,ws;
   try {
@@ -360,13 +362,13 @@ async function browser({url,origin,id,refresh,example},long=null) {
     });
     const enable=async()=>{for(const domain of ['Page','Runtime','Network','Fetch'])await send(domain+'.enable');};
     await enable();
-    const size=width=>send('Emulation.setDeviceMetricsOverride',{width,height:840,deviceScaleFactor:1,mobile:false});
-    const show=async selector=>{
-      await js('document.querySelector('+JSON.stringify(selector)+')?.scrollIntoView({block:"center",behavior:"instant"})');
+    const size=(width,height=840)=>send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+    const show=async (selector,block)=>{
+      await js('document.querySelector('+JSON.stringify(selector)+')?.scrollIntoView({block:'+JSON.stringify(block)+',behavior:"instant"})');
       await frames();
     };
-    async function click(selector) {
-      await show(selector);
+    async function click(selector,block='center') {
+      await show(selector,block);
       const pos=await js(`(()=>{
         const el=document.querySelector(${JSON.stringify(selector)});
         if(!el?.checkVisibility() || el.disabled)return null;
@@ -401,6 +403,34 @@ async function browser({url,origin,id,refresh,example},long=null) {
         fs.writeFileSync(join(process.env.THREADWARP_PROOF_DIR,'snapshot-'+name+'.png'),
           Buffer.from(image.data,'base64'),{flag:'wx'});
       }
+    }
+    async function downloadFile(selector,expected='completed') {
+      download=null;
+      // Keep the button at the bottom edge so a clipped notice fails the test.
+      await click(selector,'end');
+      for(let i=0;i<250 && !['completed','canceled'].includes(download);i++)await delay(40);
+      assert.equal(download,expected);
+      const status=selector==='#progress-save'?'progress-status':'export-status';
+      assert(await js(`(()=>{
+        const panel=document.querySelector('#tool-panel').getBoundingClientRect();
+        const message=document.getElementById('${status}').getBoundingClientRect();
+        return message.height>0 && message.bottom<=panel.bottom && message.top>=panel.top;
+      })()`),
+        '下载提示应完整显示在工具面板内');
+    }
+    if(checkpoints) {
+      const open=async()=>{
+        const view=await checkpoints.startReader(checkpoints.file,{timed:true});
+        const selected=session(view.url);
+        origin=selected.origin; // Allow only the current loopback service.
+        return {...selected,close:view.close};
+      };
+      await size(390);
+      await checkProgress({...checkpoints,open,chrome,send,js,wait,click,key,size,layout,downloadFile,downloadPath});
+      assert(!routes.includes('/api/assist') && !routes.includes('/api/copy'));
+      assert.deepEqual(errors,[]);
+      assert.deepEqual(external,[]);
+      return;
     }
     async function skipToTools() {
       await key('Tab','Tab',9);
@@ -455,6 +485,7 @@ async function browser({url,origin,id,refresh,example},long=null) {
       await send('Page.navigate',{url});
       await wait("document.querySelectorAll('.turn').length===7");
       await skipToTools();
+      assert(await js("document.querySelector('#progress-fold').hidden"));
       assert.match(await js("document.querySelector('#reader-label').innerText"),/公开样例|Sample/);
       assert(await js("!document.querySelector('#snapshot-note').checkVisibility() && document.querySelector('#example-note summary').innerText.includes('Read.cmd')"));
       await click('#example-note summary');
@@ -465,11 +496,29 @@ async function browser({url,origin,id,refresh,example},long=null) {
       await screenshot('guide');
       await key('Enter','Enter',13);
       assert(await js("!document.querySelector('#example-note').open"));
+      // Open the sample's P99 menu while its scroll event is still queued.
+      assert(await js(`(()=>{
+        const word=Array.from(document.querySelectorAll('#turn-6 .keyword'))
+          .find(button=>button.textContent===${JSON.stringify(quote)});
+        const before=scrollY;
+        word.scrollIntoView({block:'center',behavior:'instant'});
+        word.click();
+        return scrollY!==before;
+      })()`));
+      await frames();
+      assert(await js("document.activeElement.matches('#anchor-menu [data-choice=read]')"));
+      await key('Enter','Enter',13);
+      await wait("document.querySelector('#drawer[open] #drawer-body mark')");
+      assert.equal(await js("document.querySelector('#drawer-body mark').textContent"),
+        '加了联合索引后，订单列表查询的 P99 耗时从 '+quote+'。');
+      assert(await js("document.querySelector('#drawer-body').innerText.includes('生产环境尚未验证。')"));
+      await key('Escape','Escape',27);
+      assert(await js("document.activeElement.matches('#turn-6 .keyword') && !document.querySelector('#drawer').open"));
       await checkReaderDeadline('Preview.cmd');
       assert(!routes.includes('/api/assist') && !routes.includes('/api/copy'));
       assert.deepEqual(errors,[]);
       assert.deepEqual(external,[]);
-      console.log(JSON.stringify({previewTurns:7,fileHelp:true,keyboardTools:true,externalRequests:external.length}));
+      console.log(JSON.stringify({previewTurns:7,fileHelp:true,keyboardTools:true,keywordTurn:6,externalRequests:external.length}));
       return;
     }
     if(refresh) {
@@ -585,13 +634,10 @@ async function browser({url,origin,id,refresh,example},long=null) {
     assert(!markdown.includes(id.slice(0,8)));
     await layout('export');
     async function save(name,source) {
-      download=null;
-      await click('#export-download');
-      for(let i=0;i<250 && !['completed','canceled'].includes(download);i++)await delay(40);
-      assert.equal(download,'completed');
+      await downloadFile('#export-download');
       assert(await js("document.querySelector('#export-status').checkVisibility() && document.activeElement.id==='export-download'"),
         '下载不应关闭面板或移走焦点');
-      assert.equal(await js("document.querySelector('#export-status').textContent"),'已开始下载 '+name);
+      assert.equal(await js("document.querySelector('#export-status').textContent"),'已请求下载 '+name+'。请在浏览器下载列表确认。');
       const bytes=fs.readFileSync(join(downloadPath,name));
       assert(bytes.equals(Buffer.from(source)));
       return bytes.length;
@@ -627,7 +673,24 @@ async function browser({url,origin,id,refresh,example},long=null) {
     await click('#export-toggle-source');
     assert(await js("document.querySelector('#export-text').checkVisibility()"));
     assert.equal(await source(),chosen);
-    const draftBytes=await save('threadwarp-delta-follow-up.md',chosen);
+    // Real browser refusal, followed by a real retry in the same tab. The
+    // page cannot distinguish cancellation from acceptance by the browser.
+    const draftName='threadwarp-delta-follow-up.md';
+    await size(360,460);
+    await frames();
+    const readingPosition=await js("window.scrollY");
+    await chrome.send('Browser.setDownloadBehavior',{behavior:'deny',eventsEnabled:true});
+    await downloadFile('#export-download','canceled');
+    assert.deepEqual(fs.readdirSync(downloadPath),['threadwarp-delta.md']);
+    assert.equal(await source(),chosen);
+    assert(await js("document.activeElement.id==='export-download' && !document.activeElement.disabled"));
+    assert.equal(await js("document.querySelector('#export-status').innerText"),
+      '已请求下载 '+draftName+'。请在浏览器下载列表确认。');
+    await chrome.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath,eventsEnabled:true});
+    const draftBytes=await save(draftName,chosen);
+    assert.equal(await js('window.scrollY'),readingPosition);
+    await size(390);
+    console.log(JSON.stringify({browserDenied:true,retryBytes:draftBytes,preservedDraft:true}));
     assert.deepEqual(fs.readdirSync(downloadPath).sort(),['threadwarp-delta-follow-up.md','threadwarp-delta.md']);
     await click('#export-draft');
     assert.equal(await source(),markdown);
@@ -784,6 +847,10 @@ async function commandView(kit,file='') {
       const url=output.split(/\r?\n/).slice(0,-1).find(line=>line.startsWith('http://127.0.0.1:'));
       if(url) {
         const {request}=session(url);
+        const guide=output.slice(0,output.indexOf(url));
+        assert(guide.includes('本机浏览器') && guide.includes('勿分享此地址') && guide.includes('按回车') &&
+          !guide.includes('自动打开') && !guide.includes('http://'));
+
         const health=await request('health'),compat=await request('compat');
         assert(health.readOnly && !health.inferenceEnabled && health.networkCallsMade===0 && health.version===version);
         assert(compat.offlineReader && !compat.native && compat.snapshot===Boolean(file));
@@ -912,6 +979,7 @@ export async function testReader(kit) {
     const health=await selected.request('health');
     assert(health.readOnly && !health.inferenceEnabled && health.networkCallsMade===0);
   } finally {await refresh.close();fs.unlinkSync(file);}
+  await browser({checkpoints:{file,rows:walkthroughRows,startReader}});
   const count=2000,marker=turn=>'TWCASE'+String(turn).padStart(6,'0');
   const lines=[];
   for(let turn=1;turn<count;turn++) {

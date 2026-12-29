@@ -16,7 +16,11 @@ https://nodejs.org/  无需 npm install 或管理员权限。
 
 浏览器未自动打开时，复制窗口中的 127.0.0.1 地址。仅在可信电脑使用，不要共享地址。
 Ctrl+F 查原句，B 标记已读，R 继续，P 收藏。点待跟进轮数，再点「选问题」挑出要追问的事项。
-快照的进度只在本次标签页保留。保持窗口开启，按 Ctrl+C 停止，最长运行 30 分钟。
+进度默认只留在本页。Read.cmd 打开的原日志可手动保存进度。
+  关闭前点「阅读进度 → 保存进度」，在浏览器下载列表确认 threadwarp-progress.json 已保存。
+  重开同一原件，点「阅读进度 → 恢复进度」，选择进度文件，核对已读和收藏再合并。
+  副本或替换后的日志不能恢复。进度文件含轮数和收藏位置，不含正文，请妥善保管。
+保持窗口开启，按 Ctrl+C 停止，最长运行 30 分钟。
 
 可选的 Antigravity 桌面插件
   需要同一用户安装的官方 Windows agy CLI。https://antigravity.google/download/
@@ -35,7 +39,13 @@ Updates are manual. If reading fails, your previous snapshot remains available.
 Run Read.cmd again to switch files or to reopen one that has been replaced.
 Use the printed loopback URL if your browser does not open. Keep the window open.
 Stop with Ctrl+C. The server closes after 30 minutes. Export Markdown before leaving.
-Snapshot reading progress belongs to this tab only. No AI or in-app updates.
+No AI or in-app updates.
+
+Progress stays in the tab by default. When using Read.cmd, choose 阅读进度 → 保存进度
+while the server is running. Check Downloads for threadwarp-progress.json. To resume,
+open the same original log, select 阅读进度 → 恢复进度 and choose your progress file.
+Check the position and stars, then click 合并到本页. Copies and replacements won't match.
+Keep progress files private. They include turn counts and star positions, without text.
 
 Optional desktop integration requires the official Windows agy CLI.
 Check Status.cmd first. Confirm Install.cmd or Restore.cmd with y. Keep the entire

@@ -256,8 +256,10 @@ function markRedraw(pin=0) {
       if (card.previousElementSibling?.classList.contains('unread-line')) card.previousElementSibling.remove();
       if (first) card.insertAdjacentHTML('beforebegin',unreadLine);
     }
-    if (pin) renderFilters(bm);
-    else {
+    if (pin) {
+      renderFilters(bm);
+      smart.progressPanel?.sync();
+    } else {
       renderResume(bm);
       renderTools();
       const next={'read-latest':'undo-read','undo-read':'read-latest'}[owner?.dataset.action];

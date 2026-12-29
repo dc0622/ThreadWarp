@@ -60,6 +60,10 @@ async function run() {
       }
     };
     chrome.on(sid+':Network.requestWillBeSent',observeRequest);
+    chrome.on(sid+':Page.frameNavigated',({frame})=>{
+      // The previous document may still be active while the test resizes.
+      if (!frame.parentId && frame.url.startsWith(server.baseUrl+'/?')) expectedId=id;
+    });
     for (const domain of ['Page','Runtime','Network']) await send(domain+'.enable');
 
     // Hold one actual HTTP response until after the next user intent. Nothing is synthesized.
@@ -132,7 +136,6 @@ async function run() {
     }
     async function scenario(name, task, width=760, height=760, turns=5) {
       try {
-        expectedId=id;
         await size(width,height);
         await send('Page.navigate',{url:server.baseUrl+'/?conversationId='+id+'&case='+encodeURIComponent(name)});
         await wait(`new URLSearchParams(location.search).get('case')===${JSON.stringify(name)} && document.querySelectorAll('.turn').length===${turns}`);
@@ -894,6 +897,31 @@ async function run() {
           evidence.disjoint && evidence.reachable && !evidence.overflow && evidence.actions.join(',')==='jump,read,copy',evidence);
       },width,height);
     }
+    await scenario('滚动到关键词后立即打开菜单',async()=>{
+      // Scroll events are queued. Open the menu before the browser delivers
+      // the event for moving the target into view, then scroll once more.
+      const opened=await js(`(()=>{
+        const word=document.querySelector('#turn-2 .ai .keyword');
+        const start=scrollY;
+        window.menuScrollEvents=0;
+        window.addEventListener('scroll',()=>{++window.menuScrollEvents},{passive:true});
+        word.scrollIntoView({block:'center',behavior:'instant'});
+        word.click();
+        return {moved:scrollY!==start,top:scrollY,pending:!window.menuScrollEvents};
+      })()`);
+      await frames();
+      const retained=await js(`(()=>{
+        const menu=document.querySelector('#anchor-menu');
+        return {delivered:window.menuScrollEvents>0,visible:!menu.hidden,
+          focused:menu.contains(document.activeElement),top:scrollY};
+      })()`);
+      await js("window.scrollBy({top:-24,behavior:'instant'})");
+      await frames();
+      const closed=await js("document.querySelector('#anchor-menu').hidden && scrollY<"+opened.top);
+      check('已排队的滚动事件保留刚打开的关键词菜单，再次滚动才收起',
+        opened.moved && opened.pending && retained.delivered && retained.visible && retained.focused &&
+        opened.top===retained.top && closed,{opened,retained,closed});
+    },378,320);
     await scenario('跳转时切换关键词',async()=>{
       const target='#turn-2 .ai .keyword';
       const pos=jumps.length;
@@ -1495,9 +1523,41 @@ async function run() {
     fs.mkdirSync(path.join(process.env.RECAP_APP_DATA_DIR,'brain'),{recursive:true});
     server=await startStandaloneServer({appDataDir:dir,allowFixtureModel:false});
     await intercept();
+    // Changing expectedId before postMessage is delivered mistakes a last
+    // valid poll of the old document for a cross-conversation request.
+    await send('Runtime.addBinding',{name:'bindingObserved'});
+    let pendingBinding=null;
+    chrome.on(sid+':Runtime.bindingCalled',({name,payload})=>{
+      if (name!=='bindingObserved') return;
+      if (!pendingBinding || pendingBinding!==payload) {
+        report.errors.push('测试绑定与宿主实际切换不符');
+        return;
+      }
+      expectedId=pendingBinding;
+      pendingBinding=null;
+    });
+    async function switchBinding(target) {
+      pendingBinding=target;
+      const cleared=await js(`new Promise(resolve=>{
+        const next=${JSON.stringify(target)};
+        function observed(event) {
+          if(event.data?.type!=='recap-set-conversation')return;
+          window.removeEventListener('message',observed);
+          bindingObserved(window.sidecar.conversationId);
+          const el=id=>document.getElementById(id);
+          resolve(window.sidecar.conversationId===next && el('session-meta').title.includes(next.slice(0,8)) &&
+            !document.querySelector('.turn') && !el('turn-rail').childElementCount && !el('turn-counter').textContent &&
+            !el('resume-panel').childElementCount && !el('sub-controls').childElementCount &&
+            !el('search-input').value && !el('drawer').open && !el('drawer-body').textContent &&
+            !el('export-text').textContent && el('tool-panel').hidden);
+        }
+        window.addEventListener('message',observed);
+        window.postMessage({type:'recap-set-conversation',conversationId:next},location.origin);
+      })`);
+      if(!cleared || expectedId!==target || pendingBinding!==null) throw Error('切换当帧仍有上个会话的内容或绑定不符');
+    }
     async function switchSession(){
-      expectedId=otherId;
-      await js(`window.postMessage({type:'recap-set-conversation',conversationId:${JSON.stringify(otherId)}},location.origin)`);
+      await switchBinding(otherId);
       await wait(`window.sidecar.conversationId===${JSON.stringify(otherId)} &&
         document.querySelectorAll('.turn').length===5 && document.querySelector('#turn-2').innerText.includes('索引')`);
       await frames();
@@ -1716,14 +1776,13 @@ async function run() {
     await resumeCase('跨会话续读',async()=>{
       const first=await savedRead();
       await switchSession();
-      // The preload changes its ID before the debounced UI has reloaded.
+      // The preload changes its ID before the new data has arrived.
       // Equal transcript text alone cannot distinguish these two sessions.
       await wait("document.querySelector('#session-meta').title.includes('"+otherId.slice(0,8)+"')");
       const clean=!await js("Boolean(document.querySelector('#resume-panel')?.checkVisibility() || document.querySelector('[data-bookmark][aria-pressed=true]'))");
       await activate('#turn-4 [data-bookmark]');
       const second=await savedRead(otherId);
-      expectedId=id;
-      await js("window.postMessage({type:'recap-set-conversation',conversationId:'"+id+"'},location.origin)");
+      await switchBinding(id);
       await wait("document.querySelector('#session-meta').title.includes('"+id.slice(0,8)+"') && "+
         "document.querySelector('#turn-2 [data-bookmark][aria-pressed=true]')");
       const restored=await panelText();
@@ -1871,7 +1930,7 @@ async function run() {
       const valid=view.scope===scope && view.draft && view.rendered && view.privateHidden && view.title==='追问草稿' &&
         view.toggle==='返回'+(delta?'增量':'交接')+'简报' && view.hint.includes(delta?'仅已读后':'全对话') &&
         view.hint.includes(questions.length+' 轮待跟进') && view.hint.includes('不会自动发送') &&
-        feedback==='已开始下载 '+filename && identical && reopened.draft && reopened.md===md &&
+        feedback==='已请求下载 '+filename+'。请在浏览器下载列表确认。' && identical && reopened.draft && reopened.md===md &&
         JSON.stringify(items)===JSON.stringify(questions) && !md.includes(id.slice(0,8)) &&
         !md.includes(otherId.slice(0,8)) && !md.includes('(#') && (await savedRead())?.turn===turn &&
         !await js("window.copyProbes") && !agyStats.requests && !external && !wrongConversation &&
@@ -2120,7 +2179,7 @@ async function run() {
           const now=await js(`({focus:document.activeElement.id,status:document.querySelector('#export-status').textContent,
             blocked:document.querySelector('#export-copy').disabled && document.querySelector('#export-download').disabled})`);
           check('另一窗口从第 4 轮标到第 5 轮时，即使草稿相同也清空旧反馈并聚焦核对',
-            (await savedRead()).turn===5 && previous.startsWith('已开始下载') && now.focus==='export-review' &&
+            (await savedRead()).turn===5 && previous==='已请求下载 threadwarp-delta-follow-up.md。请在浏览器下载列表确认。' && now.focus==='export-review' &&
             now.blocked && !now.status && initial.md===(await readExport()).md && fs.readFileSync(file).equals(Buffer.from(initial.md)) &&
             !external && !wrongConversation && !agyStats.requests && resumeCalls.length===draftOffset,{previous,now});
         } finally {await chrome.send('Target.closeTarget',{targetId:peer.targetId});}
@@ -2261,7 +2320,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=137;
+  const expected=138;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});

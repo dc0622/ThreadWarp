@@ -19,7 +19,9 @@ function installReaderLifetime() {
   const bar=document.createElement('div');
   bar.id='reader-lifetime';
   bar.hidden=true;
-  bar.innerHTML='<span role="status"></span><button type="button" data-panel="export" aria-controls="tool-panel">导出</button>'+
+  bar.innerHTML='<span role="status"></span>'+
+    (smart.progressPanel?'<button type="button" id="reader-marks" aria-controls="progress-fold" hidden>阅读进度</button>':'')+
+    '<button type="button" data-panel="export" aria-controls="tool-panel">导出</button>'+
     '<button type="button" aria-label="收起服务时间提醒">'+icon('ic-close')+'</button>';
   bar.lastElementChild.onclick=()=>{bar.hidden=true;};
   document.querySelector('.app .foot').after(bar);
@@ -51,6 +53,7 @@ function installReaderLifetime() {
       warned=true;
     } else {
       readerEnded=true;
+      smart.progressPanel?.expire();
       refreshPending(false);
       fileFeedback('');
       if ($('drawer').open) {
@@ -74,7 +77,9 @@ function installReaderLifetime() {
     const message=readerEnded?'服务已结束。':'服务将于 '+time+' 结束。';
     bar.hidden=tray.hidden=drawer.hidden=false;
     bar.querySelector('span').textContent=readerEnded?
-      (state.recap?'已结束，可导出。':message)+readerRestart():message+'请先导出。';
+      (state.recap?'已结束，可导出。':message)+readerRestart():
+      message+(smart.progressPanel?'':'请先导出。');
+    if (!readerEnded) smart.progressPanel?.sync();
     tray.textContent=readerEnded?'服务已结束。':'服务 '+time+' 结束。';
     const tip=document.createElement('span');
     tip.textContent=readerEnded?'关闭前请下载。':'请先下载。';

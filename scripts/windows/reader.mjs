@@ -3,7 +3,7 @@
 // is new for each view and has no relationship to the original file or chat.
 import {localPathMatches} from './paths.mjs';
 import {execFileSync,spawn} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {lstatSync,mkdtempSync,realpathSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename,extname,join,relative,resolve} from 'node:path';
@@ -74,6 +74,14 @@ function bindReload(selection,id) {
   };
 }
 
+// Generate a per-save comparison value from the identity already checked
+// while opening this file. Never send the path or raw file identifiers.
+function bindProgressWitness({dev,ino,birthtimeNs}) {
+  if (dev<0n || ino<=0n || birthtimeNs<=0n) return null;
+  return salt=>createHash('sha256')
+    .update(['ThreadWarp/marks/1',dev,ino,birthtimeNs,salt].join('|')).digest('hex');
+}
+
 export async function startReader(path,{timed=false}={}) {
   const id=randomUUID();
   const {snapshot,selection}=readSnapshot(path,id);
@@ -87,6 +95,7 @@ export async function startReader(path,{timed=false}={}) {
   }
   try {
     server=await startReaderServer({snapshot,reloadSnapshot:bindReload(selection,id),appDataDir:root,
+      progressWitness:bindProgressWitness(selection),
       lockDefaultConversation:true,defaultConversationId:id},timed,close);
     return {url:server.baseUrl+'/?conversationId='+id,close};
   } catch(error) {await close();throw error;}
@@ -155,9 +164,14 @@ export async function runReader({preview=false,file='',open=true,stopOnInput=fal
   process.once('SIGINT',stop);
   process.once('SIGTERM',stop);
   console.log(preview?'ThreadWarp · 七轮公开样例':'ThreadWarp · 只读快照。点击「刷新文件」查看更新。');
-  console.log('本机浏览器地址如下。按 Ctrl+C 关闭服务，最长运行 30 分钟。请提前下载需要保留的结果。');
+  console.log('请保持窗口开启，按 Ctrl+C 关闭服务。最长运行 30 分钟，请提前下载需要保留的结果。');
+  // Explorer can start successfully while the browser is still waiting for
+  // first-run setup. Keep the manual route visible even in that case.
+  console.log(open && process.platform==='win32'
+    ?'浏览器没自动打开？请复制下方完整地址到本机浏览器。勿分享此地址。'
+    :'请在本机浏览器打开下方完整地址。勿分享此地址。');
   if (stopOnInput) {
-    console.log('请手动打开地址，按回车或关闭标准输入即可结束。');
+    console.log('也可按回车或关闭标准输入结束。');
     const input=process.stdin;
     input.on('data',chunk=>{if (/[\r\n]/.test(chunk)) stop();});
     input.once('end',stop).once('error',stop);
@@ -167,7 +181,7 @@ export async function runReader({preview=false,file='',open=true,stopOnInput=fal
   }
   console.log(view.url);
   if(open && process.platform==='win32') {
-    const message=()=>console.log('请复制上面的本机地址到浏览器。');
+    const message=()=>console.log('未能启动系统浏览器，请手动打开上面的本机地址。');
     try {
       const child=spawn(join(process.env.SystemRoot,'explorer.exe'),[view.url],
         {windowsHide:true,stdio:'ignore',detached:true});

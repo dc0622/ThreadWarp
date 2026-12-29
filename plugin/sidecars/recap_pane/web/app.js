@@ -150,7 +150,7 @@ const state = {
   drawerOwner: null,
   copySeq: 0,
   lastCacheNote: '',
-  pollInFlight: false,
+  pollController: null,
 };
 
 // =========================================================================
@@ -1075,20 +1075,27 @@ if ($('compat-check')) {
 
 window.addEventListener('storage', syncMarksFromStorage);
 
-// React cleanly to panel reopen, tab focus, or host session switch (debounced)
+// Drop a prior conversation immediately. Only repeated focus checks for the
+// same conversation need a delay. An invisible pane loads when it is shown.
 let resumeDebounce;
-const onResumeCheck = () => {
-  if (document.hidden) return;
+const onResumeCheck = event => {
+  if (smart.snapshot || readerExpiresAt) return;
   clearTimeout(resumeDebounce);
-  resumeDebounce = setTimeout(() => {
-    if (document.hidden) return;
-    const curId = readBoundConversationId();
-    if (curId !== state.boundConvId) {
-      loadIndexAndMaybeRecap({ autoGenerate: !lazyInitMode });
-    } else {
-      pollIndexChanges();
-    }
-  }, 140);
+  const current=readBoundConversationId();
+  if (current!==state.boundConvId) resetForSessionSwitch(current);
+  if (document.hidden) return;
+  if (state.phase==='boot' && !state.abortCtrl) {
+    // Several bindings may arrive before the next paint. Load just the last.
+    const generation=state.requestGen;
+    requestAnimationFrame(()=>{
+      if (!document.hidden && generation===state.requestGen && !state.abortCtrl)
+        void loadIndexAndMaybeRecap();
+    });
+    return;
+  }
+  // The initial index load already covers the first pageshow.
+  if (event?.type==='pageshow' && !event.persisted) return;
+  resumeDebounce=setTimeout(pollIndexChanges,140);
 };
 document.addEventListener('visibilitychange', onResumeCheck);
 window.addEventListener('focus', onResumeCheck);

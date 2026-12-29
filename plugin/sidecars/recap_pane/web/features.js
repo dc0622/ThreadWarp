@@ -1,8 +1,8 @@
 const smart = {offline:typeof offlineReader==='boolean' && offlineReader,panel:'',model:'follow',live:'',liveChecked:false,ambiguous:false,list:[],desktop:null,quickSeq:0,fastLoading:false,reviewTurns:new Set(),livePending:false,liveTime:0,entriesModel:null,pairs:new Map(),mode:'smart',
   results:null,searchBack:null,job:null,stopping:false,noticeFor:'',readingTarget:0,readRevision:0,sequence:0,source:null,drawerSource:null,selection:null,notice:'',issues:[],
   snapshot:typeof readerSnapshot==='boolean' && readerSnapshot,
-  canRefresh:typeof readerCanRefresh==='boolean' && readerCanRefresh,
-  pendingOnly:false,viewScroll:{},liveGen:0,cacheGen:0,retryLiveCache:false,toast:0,identity:0,menuOwner:null,query:'',local:false,jumpSeq:0,modelGen:0};
+  progressPanel:null,canRefresh:typeof readerCanRefresh==='boolean' && readerCanRefresh,
+  pendingOnly:false,viewScroll:{},liveGen:0,cacheGen:0,retryLiveCache:false,toast:0,identity:0,menuOwner:null,menuX:0,menuY:0,query:'',local:false,jumpSeq:0,modelGen:0};
 const stale = () => new DOMException('会话已改变','AbortError');
 const sleepUI = ms => new Promise(r=>setTimeout(r,ms));
 async function postTo(route,data,signal) {
@@ -63,6 +63,8 @@ function showKeyword(button) {
   // "original text" action must not inherit an earlier button's word.
   smart.source=keyword?{...linked,anchor:{...linked.anchor,keyword}}:linked;
   smart.menuOwner=button;
+  smart.menuX=window.scrollX;
+  smart.menuY=window.scrollY;
   const preview=size=>smallLabel(linked.anchor.turnIndex)+' · '+keywordPreview(quote,keyword,size);
   $('choice-text').textContent=preview(72);
   delete menu.dataset.compact;
@@ -195,6 +197,7 @@ function closePanel() {
 }
 function setPanel(kind,owner) {
   closeKeyword();
+  if (smart.panel==='export') smart.progressPanel?.close();
   if (smart.panel==='export' && kind!=='export') {
     clearDraftChoice();
     if (state.exportDraft) {
@@ -399,6 +402,7 @@ function progressMarkup(job) {
 }
 function renderTools() {
   if (smart.panel==='export') syncExportControls();
+  else smart.progressPanel?.sync();
   if (smart.offline) return syncSearchMode();
   const job=smart.job, busy=Boolean(job);
   const tier=smart.model==='follow';
@@ -892,6 +896,7 @@ function installFeatures() {
   }
   if (smart.offline) {
     document.documentElement.dataset.reader='offline';
+    if (smart.snapshot && typeof bindProgress==='function') smart.progressPanel=bindProgress();
     installReaderLifetime();
     smart.mode='literal';
     $('keyword-jump').hidden=true;
@@ -917,7 +922,9 @@ function installFeatures() {
       if (smart.canRefresh) {
         $('refresh-file').hidden=false;
         $('refresh-file').title='只重读本次选择的文件，不会自动同步';
-        $('snapshot-help').textContent='已读和收藏仅在此标签页有效。换文件请用 Read.cmd。';
+        $('snapshot-help').textContent=smart.progressPanel ?
+          '进度默认只留本页。换文件请用 Read.cmd。' :
+          '已读和收藏仅在此标签页有效。换文件请用 Read.cmd。';
       }
     }
     label.setAttribute('aria-label',label.textContent+' · 本机自检');
@@ -926,7 +933,7 @@ function installFeatures() {
         smart.snapshot?'Read-only snapshot · Click for local diagnostics. Reopen Read.cmd to load changes.':
         'Offline reader · Click for local diagnostics. No AI calls.';
     }
-    $('btn-export').title='导出 Markdown 与离线自检 · ?';
+    $('btn-export').title=smart.progressPanel?'导出 Markdown、保存或恢复阅读进度 · ?':'导出 Markdown 与离线自检 · ?';
     $('compat-summary').textContent='检查本机版本与日志读取状态。';
     document.querySelector('[data-panel="search"]').title='在本机搜索摘要和原文 · '+(isMacKeyboard()?'⌘F':'Ctrl+F');
     syncSearchMode();
@@ -953,6 +960,7 @@ function installFeatures() {
       return;
     }
     if (!e.target.closest('#anchor-menu')) closeKeyword();
+    if (b?.id==='progress-open' || b?.id==='reader-marks') return smart.progressPanel?.open(b);
     if (d.action==='resume-export') return;
     if (d.panel) return setPanel(smart.panel===d.panel?'':d.panel,b);
     if (!e.target.closest('#tool-panel') || d.jumpTurn || d.end || d.action==='reset-filters') setPanel('');
@@ -1063,7 +1071,12 @@ function installFeatures() {
   window.addEventListener('keydown',e=>{
     if(['PageUp','PageDown','Home','End','ArrowUp','ArrowDown',' '].includes(e.key) && !$('drawer').open && !smart.panel)manualRead();
   });
-  window.addEventListener('scroll',()=>{updateReading();if(smart.source)closeKeyword();},{passive:true});
+  window.addEventListener('scroll',()=>{
+    updateReading();
+    // A queued event can describe the scroll that brought the word into view.
+    if (smart.source && (!smart.menuOwner?.isConnected ||
+        smart.menuX!==window.scrollX || smart.menuY!==window.scrollY)) closeKeyword();
+  },{passive:true});
   window.addEventListener('resize',()=>{updateReading();closeKeyword();});
   window.addEventListener('pagehide',()=>{cancelJob(false);pauseLive();});
   if (smart.offline) return;

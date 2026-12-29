@@ -117,6 +117,7 @@ function resetExport() {
 }
 
 function syncExportControls() {
+  smart.progressPanel?.sync();
   const focused=document.activeElement;
   const inTray=smart.panel==='export' && $('tool-panel').contains(focused);
   const scope = state.exportScope;
@@ -227,6 +228,21 @@ function setExportSource(source,choosing=false) {
   if (!source && !choosing) renderExportPreview();
 }
 
+function downloadExport(blob,name) {
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement('a');
+  link.href=url;
+  link.download=name;
+  // Keep the synthetic download click inside the tray's capture boundary.
+  $('tool-panel').appendChild(link);
+  try {link.click();}
+  finally {link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  // A download link has no completion callback. Only the standalone reader
+  // can point to the browser's download list. The desktop app handles its own UI.
+  return '已请求下载 '+name+'。'+(window.sidecar?.browserDownloads===true ?
+    '请在浏览器下载列表确认。' : '请确认文件已保存。');
+}
+
 function bindExport() {
   bindDraftChoices();
   $('export-refresh').onclick=()=>{
@@ -263,15 +279,8 @@ function bindExport() {
     if (!md) return;
     ++state.copySeq;
     const shortId = state.boundConvId.slice(0,8).replace(/[^a-zA-Z0-9_-]/g,'');
-    const url = URL.createObjectURL(new Blob([md],{type:'text/markdown;charset=utf-8'}));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = state.exportDraft?'threadwarp-'+state.exportScope+'-follow-up.md':'threadwarp-'+(state.exportPrivate?'':shortId+'-')+state.exportScope+'.md';
-    // Keep the synthetic download click inside the tray's capture boundary.
-    $('tool-panel').appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
-    $('export-status').textContent = '已开始下载 '+a.download;
+    const name=state.exportDraft?'threadwarp-'+state.exportScope+'-follow-up.md':'threadwarp-'+(state.exportPrivate?'':shortId+'-')+state.exportScope+'.md';
+    $('export-status').textContent = downloadExport(new Blob([md],{type:'text/markdown;charset=utf-8'}),name);
+    $('export-status').scrollIntoView({block:'nearest',behavior:'instant'});
   };
 }

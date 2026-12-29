@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = {'安装 ThreadWarp.command', '检查安装状态.command', '恢复安装前.command', '启动增强模式.command'}
 DOCS = {'README.md', 'README_EN.md', 'docs/INSTALL_AGENT.md', '安装说明.md', 'LICENSE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'MAINTAINING.md', 'CHANGELOG.md'}
 SCRIPTS = {
-    'fetch-windows-node.py', 'package-portable.py', 'windows/node-runtime.json', 'windows/check-portable.mjs',
+    'fetch-windows-node.py', 'package-portable.py', 'windows/node-runtime.json', 'windows/check-portable.mjs', 'windows/check-progress.mjs',
     'windows/portable.cmd', 'windows/portable.txt', 'windows/portable.mjs',
     'package-windows.py', 'windows/README.txt', 'windows/launcher.cmd', 'windows/launch.mjs',
     'windows/check-extraction.ps1', 'windows/check-dialog.ps1', 'windows/check-launchers.mjs', 'windows/reader.mjs', 'windows/paths.mjs', 'windows/manage-windows.mjs', 'windows/check-manager.mjs', 'windows/check-native.mjs',

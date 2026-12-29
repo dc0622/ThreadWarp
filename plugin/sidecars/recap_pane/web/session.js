@@ -46,6 +46,8 @@ function resetForSessionSwitch(nextConvId) {
   resetSource();
   state.abortCtrl?.abort();
   state.abortCtrl = null;
+  state.pollController?.abort();
+  state.pollController=null;
   fileFeedback('');
   refreshPending(false);
   if ($('turn-rail')) {
@@ -82,7 +84,10 @@ function resetForSessionSwitch(nextConvId) {
   // Synchronously wipe old session DOM immediately before any async fetch!
   $('banner-slot').innerHTML = '';
   $('content').innerHTML = '<div class="empty">正在切换会话并加载轻量索引…</div>';
+  $('status-bar').textContent='';
+  $('turn-counter').textContent='';
   renderTopMeta();
+  updateReading();
 }
 
 function showEmptyConversation() {
@@ -155,6 +160,7 @@ function fileFeedback(message,failed=false) {
 }
 
 function refreshPending(pending) {
+  if (pending) smart.progressPanel?.onRefresh();
   $('btn-refresh').disabled=pending || readerExpired();
   $('export-refresh').setAttribute('aria-busy',String(pending));
   $('export-refresh').setAttribute('aria-disabled',String(pending || readerExpired()));
@@ -280,18 +286,18 @@ async function refreshRecap({reloadFile=false,fromExport=false,reqGenOverride=nu
 }
 
 async function pollIndexChanges() {
-  if (readerExpiresAt || document.hidden || state.pollInFlight) return;
+  if (readerExpiresAt || document.hidden) return;
   const convId = readBoundConversationId();
   if (convId !== state.boundConvId) {
     await loadIndexAndMaybeRecap({ autoGenerate: !lazyInitMode });
     return;
   }
-  if (!convId || !state.recap || smart.snapshot) return;
-  state.pollInFlight = true;
+  if (!convId || !state.recap || smart.snapshot || state.pollController) return;
+  const ctrl=state.pollController=new AbortController();
   const expectedGen = state.requestGen;
   try {
     const qs = new URLSearchParams({ conversationId: convId, etag: state.recap.fingerprint });
-    const res = await sidecarGetJson(`/api/index?${qs.toString()}`);
+    const res = await sidecarGetJson(`/api/index?${qs.toString()}`,ctrl.signal);
     if (expectedGen !== state.requestGen || readBoundConversationId() !== convId || res.conversationId !== convId) return;
     if (res.ok && !res.unchanged && res.fingerprint !== state.recap.fingerprint) {
       const diff = Math.max(0, (res.stats?.turnCount || 0) - (state.recap.analyzedThroughTurn || 0));
@@ -305,6 +311,6 @@ async function pollIndexChanges() {
       renderTools();
     }
   } catch {} finally {
-    state.pollInFlight = false;
+    if (state.pollController===ctrl) state.pollController=null;
   }
 }

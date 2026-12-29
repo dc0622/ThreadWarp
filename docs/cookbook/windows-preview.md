@@ -41,11 +41,12 @@
 
 ## 在浏览器里读
 
-- **试读**　按 `Tab` 再回车直达工具栏。第 4 轮按 `B` 标记，按 `R` 续读。点「只看新增 → 待跟进 2」，核对第 6 轮的原话。续读卡片点「2 轮待跟进 → 选问题」，取消第 7 轮，草稿仅含第 6 轮，简报仍含两轮。
+- **试读**　`Tab` 加回车直达工具栏。第 4 轮按 `B` 标记，`R` 续读。点「2 轮待跟进 → 选问题」，取消第 7 轮。草稿仅含第 6 轮，简报保留两轮。
 - **复制**　权限受限时，点「复制原句」后按 `Ctrl+C`。长文可下载 Markdown。
-- **选文件**　限本机 Antigravity 的普通 UTF-8 `.jsonl`，最大 96 MiB。默认目录是 `%USERPROFILE%\.gemini\antigravity\brain`，客户端也可指定其他位置。进入目标会话的 `.system_generated\logs`，优先选 `transcript_full.jsonl`。较小的 `transcript.jsonl` 可能缺早期内容。只解析选定文件，已读和收藏只在当前标签页保留。
+- **选文件**　限本机 Antigravity 的普通 UTF-8 `.jsonl`，最大 96 MiB。默认目录是 `%USERPROFILE%\.gemini\antigravity\brain`，客户端也可指定其他位置。进入目标会话的 `.system_generated\logs`，优先选 `transcript_full.jsonl`。较小的 `transcript.jsonl` 可能缺早期内容。只读所选文件。
+- **隔天续读**　进度默认只留本页。用 `Read.cmd` 打开日志，按 `B` 标记已读或 `P` 收藏，点「阅读进度 → 保存进度」。在下载列表确认 `threadwarp-progress.json`。重开同一原件，点「恢复进度」选该文件。核对预览后点「合并到本页」。改写过的部分需重读，已有的标记会保留。副本、替换文件或无可靠文件标识时无法恢复。
 - **刷新文件**　有新消息时手动点一次。标记已读后才收到的答复会重新列入未读。另一页已刷新过时，当前页先同步那份快照，再点一次才读文件。读取失败时保留原视图，等写入完成后重试。文件被替换或要换对话时，重新运行 `Read.cmd`。
-- **结束**　浏览器未自动打开时，复制命令窗口里的本机地址。本机服务最长运行 30 分钟，最后 5 分钟页面会提醒。到时后不要刷新浏览器，已载入内容仍可导出。草稿需在关闭导出面板前下载。提前结束请按 `Ctrl+C`。每次启动使用临时地址，已读和收藏不跨次延续。请勿转发地址，详见[隐私说明](../../SECURITY.md)。
+- **结束**　本机服务限 30 分钟，最后 5 分钟提醒。请在结束前保存进度。到时后保留本页仍可下载简报，草稿请在关闭面板前下载。`Ctrl+C` 可提前结束。[请勿转发地址](../../SECURITY.md)。
 
 <p align="center"><img src="../images/windows-reader.png" width="720" alt="Windows 浏览器中的只读快照，第 4 轮已读，后面有三轮未读和两轮待跟进" /></p>
 
@@ -53,7 +54,7 @@
 
 ## 手动打开浏览器
 
-在解压目录的 PowerShell 中执行 `.\Preview.cmd --no-open`，或用 `.\Read.cmd --no-open "D:\记录\transcript_full.jsonl"` 指定文件。把输出的地址复制到浏览器，按回车结束服务。路径可能进入终端历史，介意时请双击 `Read.cmd` 选文件。
+浏览器未打开时，复制命令窗口里的地址。也可在解压目录的 PowerShell 运行 `.\Preview.cmd --no-open`，或用 `.\Read.cmd --no-open "D:\记录\transcript_full.jsonl"` 指定文件。按回车结束。路径可能进入终端历史，介意时请双击 `Read.cmd` 选文件。
 
 ## 轻量套件的安装与恢复
 
@@ -65,4 +66,4 @@
 
 ## 验证范围
 
-[自动检查](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)覆盖命令行启动、文件选择与取消、双页刷新、草稿下载和三种旧版的 CLI 升级与恢复。**[待验证]** 默认浏览器接管、客户端权限提示、[侧栏加载](https://antigravity.google/docs/sidecars/)和系统保存框。反馈请附版本与复现步骤，勿附个人日志。Windows 预览不提供 AI、桌面增强或应用内更新。
+[自动检查](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)覆盖命令行启停、选取与取消、双页刷新、恢复进度、下载重试和三种旧版的 CLI 升级与恢复。**[待验证]** 默认浏览器接管、客户端权限提示、[侧栏加载](https://antigravity.google/docs/sidecars/)和系统保存框。反馈请附版本与复现步骤，勿附个人日志。Windows 预览不提供 AI、桌面增强或应用内更新。

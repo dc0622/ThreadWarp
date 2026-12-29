@@ -37,7 +37,7 @@ flowchart TB
 ## 从哪里开始修改
 
 - **[侧栏与解析](subsystems/recap-pane.md)**　从 `brain/<会话 ID>/.system_generated/logs/` 到逐轮摘要、引文校验、搜索和导出。
-- **读取与续读**　[会话管理](../plugin/sidecars/recap_pane/web/session.js)处理绑定、读取和刷新。[阅读标记](../plugin/sidecars/recap_pane/web/marks.js)核对进度和收藏。[续读面板](../plugin/sidecars/recap_pane/web/resume.js)展示未读轮次和决定变化。
+- **读取与续读**　[会话管理](../plugin/sidecars/recap_pane/web/session.js)处理绑定、读取和刷新。[阅读标记](../plugin/sidecars/recap_pane/web/marks.js)核对进度和收藏。Windows 手选日志可由[进度工具](../plugin/sidecars/recap_pane/web/progress-panel.js)手动保存和恢复。[续读面板](../plugin/sidecars/recap_pane/web/resume.js)展示未读轮次和决定变化。
 - **检索与导出**　[原文搜索](../plugin/sidecars/recap_pane/lib/search.mjs)定位核对过的命中。[追问草稿](../plugin/sidecars/recap_pane/web/follow-up.js)保留选中的原问与依据。[Markdown 导出](../plugin/sidecars/recap_pane/web/export.js)用同一份文本生成预览、复制和下载。
 - **[桌面桥接](subsystems/desktop-bridge.md)**　从本机窗口识别到模型跟随、跳转和定位回执。客户端升级时按[适配手册](cookbook/adapt-antigravity-upgrade.md)排查。
 - **[更新与打包](subsystems/updates-and-packaging.md)**　从 GitHub 元数据到安装与回退。正式发布按[验收清单](cookbook/release-checklist.md)核对。

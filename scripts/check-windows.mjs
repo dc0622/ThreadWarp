@@ -238,7 +238,7 @@ async function checkBrowser(baseUrl,{path:viewPath,title},conversationId,appendT
     const bytes=fs.readFileSync(join(downloadPath,file));
     assert(bytes.equals(Buffer.from(markdown)),'下载文件与预览内容不一致');
     assert(await js("document.querySelector('#export-status').checkVisibility() && document.activeElement.id==='export-download'"));
-    assert.equal(await js("document.querySelector('#export-status').textContent"),'已开始下载 '+file);
+    assert.equal(await js("document.querySelector('#export-status').textContent"),'已请求下载 '+file+'。请在浏览器下载列表确认。');
     await click('#compat-fold summary');
     await click('#compat-check');
     await wait("document.querySelectorAll('#compat-summary .compat-row').length>=4");

@@ -47,7 +47,7 @@ const STATIC_ROUTES = new Map([
 // The native plugin:// view needs a classic script. Embed only these local, static
 // sources, keeping the clipboard helper identical to the one covered by Node tests.
 function readStaticAsset(asset, {
-  nativeUpdates=false, offlineReader=windows, readerSnapshot=false, readerCanRefresh=false, windowsExample=false,
+  nativeUpdates=false, offlineReader=windows, readerSnapshot=false, readerCanRefresh=false, readerProgress=false, windowsExample=false,
 } = {}) {
   if (!asset.bundle) return readFileSync(asset.file);
   return [
@@ -69,6 +69,8 @@ function readStaticAsset(asset, {
     readFileSync(join(WEB_DIR,'conversation.js'),'utf8'),
     readFileSync(join(WEB_DIR,'marks.js'),'utf8'),
     readFileSync(join(WEB_DIR,'reader-time.js'),'utf8'),
+    readerProgress ? readFileSync(join(WEB_DIR,'progress.js'),'utf8') : '',
+    readerProgress ? readFileSync(join(WEB_DIR,'progress-panel.js'),'utf8') : '',
     readFileSync(join(WEB_DIR,'session.js'),'utf8'),
     readFileSync(join(WEB_DIR,'reading.js'),'utf8'),
     readFileSync(join(WEB_DIR,'resume.js'),'utf8'),
@@ -101,6 +103,7 @@ const STANDALONE_PRELOAD_STUB = `
     }
   });
   window.sidecar = {
+    browserDownloads: true,
     get conversationId() { return convId; },
     fetch: (url, opts) => fetch(url, opts),
     ui: { setTabTitle() {} },
@@ -594,7 +597,7 @@ export async function startStandaloneServer({
   lockDefaultConversation = false,
   allowFixtureModel = false,
   offlineReader = false, windowsExample = false, readerExpiresAt = 0,
-  snapshot = null, reloadSnapshot = null,
+  snapshot = null, reloadSnapshot = null, progressWitness = null,
 } = {}) {
   offlineReader = windows || offlineReader === true;
   if (snapshot !== null && allowFixtureModel) throw new Error('A snapshot cannot enable inference.');
@@ -609,9 +612,11 @@ export async function startStandaloneServer({
     allowModel: !offlineReader && allowFixtureModel === true && Boolean(defaultConversationId) && realRequestedAppData !== realDefaultAppData });
   const readerSnapshot = Boolean(snapshot);
   const readerCanRefresh = Boolean(service.handleRefresh);
+  const readerProgress=offlineReader && readerSnapshot && readerCanRefresh &&
+    Boolean(defaultConversationId) && typeof progressWitness==='function';
   const preload=STANDALONE_PRELOAD_STUB + (offlineReader && Number.isSafeInteger(readerExpiresAt) && readerExpiresAt>0 ?
     'window.sidecar.readerExpiresAt='+readerExpiresAt+';' : '');
-  const view = {offlineReader,readerSnapshot,readerCanRefresh,
+  const view = {offlineReader,readerSnapshot,readerCanRefresh,readerProgress,
     windowsExample:windowsExample===true && offlineReader && !readerSnapshot};
   const server = createServer(async (req, res) => {
     try {
@@ -621,7 +626,8 @@ export async function startStandaloneServer({
       const pathName = url.pathname;
 
       const dataRoute = ['/api/index', '/api/recap', '/api/original', '/api/copy', '/api/assist', '/api/compat'].includes(pathName) ||
-        (readerCanRefresh && pathName === '/api/refresh');
+        (readerCanRefresh && pathName === '/api/refresh') ||
+        (readerProgress && pathName === '/api/progress');
       if (dataRoute && (req.headers.host !== '127.0.0.1:' + server.address().port ||
         req.headers.origin !== 'http://' + req.headers.host ||
         !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))) {
@@ -675,6 +681,16 @@ export async function startStandaloneServer({
       else if (pathName === '/api/index') payload = service.handleIndex(params);
       else if (pathName === '/api/recap') payload = service.handleRecap(params);
       else if (readerCanRefresh && pathName === '/api/refresh') payload = service.handleRefresh(params);
+      else if (readerProgress && pathName === '/api/progress') {
+        // No file contents or marks travel here. The transient ID must be
+        // for this server even when a local port has been reused.
+        if (Object.keys(params).length!==2 || params.conversationId!==defaultConversationId ||
+            typeof params.salt!=='string' || !/^[0-9a-f]{32}$/.test(params.salt)) {
+          res.writeHead(400).end();
+          return;
+        }
+        payload={ok:true,witness:progressWitness(params.salt)};
+      }
       else if (pathName === '/api/original') payload = service.handleOriginal(params);
       else if (pathName === '/api/copy') payload = service.handleCopy(params);
       else if (pathName === '/api/assist') payload = await service.handleAssist(params);

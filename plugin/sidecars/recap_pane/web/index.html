@@ -65,6 +65,7 @@
   </details>
   <div id="snapshot-note" hidden>
     <button type="button" id="refresh-file" aria-describedby="refresh-result" disabled hidden><svg aria-hidden="true"><use href="#ic-refresh"/></svg>刷新文件</button>
+    <button type="button" id="progress-open" aria-controls="progress-fold" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#ic-save"/></svg>阅读进度</button>
     <span id="snapshot-help">已读和收藏仅在此标签页有效。查看文件更新，请重新打开 <b>Read.cmd</b>。</span>
     <span id="refresh-result" role="status" aria-live="polite"></span>
   </div>
@@ -152,6 +153,29 @@
     <button type="button" class="quiet full" id="local-mode">显示本地摘要</button>
   </section>
   <section data-tools="export" hidden>
+    <details id="progress-fold" hidden>
+      <summary id="progress-toggle"><svg aria-hidden="true"><use href="#ic-save"/></svg>阅读进度<span id="progress-brief">保存与恢复</span></summary>
+      <div id="progress-actions">
+        <p class="hint" id="progress-note">下次打开原日志，可恢复已读和收藏。<span>文件不含对话正文。</span></p>
+        <div class="progress-buttons">
+          <button type="button" id="progress-save"><svg aria-hidden="true"><use href="#ic-export"/></svg>保存进度</button>
+          <button type="button" id="progress-pick" title="选择进度文件，核对后再合并">恢复进度</button>
+        </div>
+      </div>
+      <input type="file" id="progress-input" accept=".json,application/json" aria-label="选择阅读进度文件" hidden>
+      <div id="progress-review" hidden>
+        <div id="progress-report" role="group" aria-label="合并预览" aria-describedby="progress-read progress-pins progress-change" tabindex="-1">
+          <div><span>已读</span><strong id="progress-read"></strong></div>
+          <div><span>收藏</span><strong id="progress-pins"></strong></div>
+          <p id="progress-change" hidden></p>
+        </div>
+        <div class="progress-buttons">
+          <button type="button" id="progress-cancel">取消</button>
+          <button type="button" id="progress-confirm" aria-describedby="progress-report">合并到本页</button>
+        </div>
+      </div>
+      <p id="progress-status" role="status" aria-live="polite"></p>
+    </details>
     <div class="tabs" id="export-scope" role="group" aria-label="导出范围">
       <button type="button" data-export-scope="full" aria-pressed="true">完整复盘</button>
       <button type="button" data-export-scope="pinned" aria-pressed="false">仅收藏</button>

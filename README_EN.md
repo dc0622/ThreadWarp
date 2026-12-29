@@ -128,7 +128,9 @@ Current version 0.11.0 · [Release and SHA-256](https://github.com/dc0622/Thread
 
 In the screenshot, **2 轮待跟进** counts the follow-ups after turn 4. **待跟进 3** also includes the audit log question from turn 1. Click **只看新增** to restrict the list to the unread turns.
 
-Click 只读快照 to check the log type. Refresh is manual. Use `Read.cmd` to select a different file or reopen a replaced file. Stars and progress belong to this tab. A reminder appears five minutes before the 30-minute session ends. Keep the page open to download Markdown after the server stops. The Windows preview runs locally, without AI, Mac enhanced mode or in-app updates.
+**Pick up at turn 5 tomorrow.** Open a log with `Read.cmd`, press `B` on turn 4 and choose **阅读进度 → 保存进度**. Check your browser’s downloads for `threadwarp-progress.json`. Next time, open the same original log, choose **恢复进度** and select the saved file. Check the proposed position and stars, then click **合并到本页**. Press `R` to resume. If an earlier turn changed, you can review it first.
+
+Progress stays in the tab unless you save it. A reminder appears five minutes before the 30-minute session ends. Keep the page open to download Markdown afterward. Click 只读快照 to check the log type. Refresh is manual. Run `Read.cmd` again to switch files or reopen a replaced log. The Windows preview runs locally, without AI, Mac enhanced mode or in-app updates.
 
 </details>
 
