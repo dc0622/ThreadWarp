@@ -15,7 +15,8 @@ const connection='未能连接到 GitHub，请检查网络后重试。';
 const interrupted='未能确认安装结果，请检查已安装版本后再试。';
 const newer=(item,current)=>validRelease(item) && isNewer(item.version,current);
 const same=(a,b)=>a?.version===b?.version && a?.sha256===b?.sha256 && a?.size===b?.size;
-const recent=(until,now,bound)=>Number.isSafeInteger(until) && until>now && until-now<=bound;
+// Allow 60s clock-skew tolerance so NTP adjustments never abort an active install or snooze.
+const recent=(until,now,bound)=>Number.isSafeInteger(until) && until>now && until-now<=bound+minute;
 const failure=(current,error,enabled=false)=>({ok:false,current,latest:'',enabled,state:'error',prompt:false,error});
 
 function updateDirectory(home){
@@ -34,27 +35,41 @@ function updateDirectory(home){
   return dir;
 }
 function readState(file){
-  const s=fs.lstatSync(file,{throwIfNoEntry:false});
-  if(!s)return {enabled:true};
-  if(!s.isFile() || s.uid!==process.getuid() || s.nlink!==1 || s.size>8192 || (s.mode&0o077))throw Error();
-  const state=JSON.parse(fs.readFileSync(file,'utf8'));
-  if(!state || typeof state.enabled!=='boolean' || Array.isArray(state))throw Error();
-  return state;
+  let fd;
+  try{
+    const flags=fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW||0) | (fs.constants.O_NONBLOCK||0);
+    fd=fs.openSync(file,flags);
+    const s=fs.fstatSync(fd);
+    if(!s.isFile() || s.uid!==process.getuid() || s.nlink!==1 || s.size>8192 || (s.mode&0o077))throw Error();
+    const state=JSON.parse(fs.readFileSync(fd,'utf8'));
+    if(!state || typeof state.enabled!=='boolean' || Array.isArray(state))throw Error();
+    return state;
+  }catch(e){
+    if(e?.code==='ENOENT')return {enabled:true};
+    throw e;
+  }finally{if(fd!==undefined)try{fs.closeSync(fd);}catch{}}
 }
 // The lock covers short, synchronous read/modify/rename operations only.
 // Network/installer waits use expiring reservations. Never hold a filesystem
 // lock across a fetch, a dialog, or a subprocess.
 async function transaction(home,edit){
   const dir=updateDirectory(home),file=join(dir,'update-state.json'),lock=join(dir,'.update-state.lock');
+  let lockIno=null;
   for(let i=0;;i++){
-    try{fs.mkdirSync(lock,{mode:0o700});break;}
-    catch(e){
-      if(e.code!=='EEXIST' || i>=30)throw e;
+    try{
+      fs.mkdirSync(lock,{mode:0o700});
+      const ownedLock=fs.lstatSync(lock);
+      lockIno=`${ownedLock.dev}:${ownedLock.ino}`;
+      break;
+    }catch(e){
+      if(e.code!=='EEXIST' || i>=35)throw e;
       const s=fs.lstatSync(lock,{throwIfNoEntry:false});
       if(!s)continue;
       if(!s.isDirectory() || s.uid!==process.getuid())throw Error();
       if(Date.now()-s.mtimeMs>30_000){
-        try{fs.rmdirSync(lock);}catch{}
+        // Atomically move stale lock aside before removing so concurrent callers cannot steal a live lock.
+        const stale=join(dir,'.stale-lock-'+randomUUID());
+        try{fs.renameSync(lock,stale);fs.rmdirSync(stale);}catch{}
       }
       await delay(10+i*2);
     }
@@ -71,7 +86,12 @@ async function transaction(home,edit){
       }finally{fs.rmSync(staged,{force:true});}
     }
     return result;
-  }finally{fs.rmdirSync(lock);}
+  }finally{
+    try{
+      const cur=fs.lstatSync(lock,{throwIfNoEntry:false});
+      if(cur && cur.isDirectory() && `${cur.dev}:${cur.ino}`===lockIno)fs.rmdirSync(lock);
+    }catch{}
+  }
 }
 
 function validRequest(data){
@@ -99,8 +119,12 @@ function finishInstall(s,now,issue,wait=0){
     delete s.issue;
   }
 }
-function normalize(s,now,readOutcome){
+function normalize(s,now,readOutcome,current){
   if(!validRelease(s.release))delete s.release;
+  // Clear stale install errors once this version is already up-to-date (e.g. after manual install).
+  if(current && s.issue?.install && (!newer(s.release,current) || (s.issue.from && s.issue.from!==current))){
+    delete s.issue;
+  }
   if(s.check && (!recent(s.check.until,now,minute) || processGone(s.check.owner)))delete s.check;
   // During replacement a new instance can start before agy has committed
   // or rolled back the install. Only a matching worker result may settle it.
@@ -109,10 +133,10 @@ function normalize(s,now,readOutcome){
   const receipt=!job.owner && readOutcome?.(job.id);
   if(receipt && receipt.current===job.from && receipt.version===job.version){
     finishInstall(s,now,receipt.ok===true?null:{
-      message:isInstallMessage(receipt.error)?receipt.error:interrupted,install:true,
+      message:isInstallMessage(receipt.error)?receipt.error:interrupted,install:true,from:job.from,
     });
   }else if(!recent(job.until,now,10*minute) || processGone(job.owner)){
-    finishInstall(s,now,{message:job.owner?'上次下载中断，请重新下载。':interrupted,install:true});
+    finishInstall(s,now,{message:job.owner?'上次下载中断，请重新下载。':interrupted,install:true,from:job.from});
   }
 }
 function view(s,current,now,prompt=false){
@@ -136,7 +160,7 @@ export function createUpdates({current,install,installedVersion,readOutcome,home
   let timer,stopped=false;
   const edit=fn=>transaction(home,s=>{
     const time=now();
-    normalize(s,time,readOutcome);
+    normalize(s,time,readOutcome,current);
     // Restoring a pre-update backup can start this version again without the
     // newer version ever having run. A stale journal is not proof of success.
     if(s.completed?.from===current && installedVersion?.()===current)delete s.completed;
@@ -214,16 +238,21 @@ export function createUpdates({current,install,installedVersion,readOutcome,home
       }catch(e){
         // The installer reports only fixed messages. Do not persist arbitrary
         // OS errors, local paths, URLs or output from the command-line tool.
-        error={message:isInstallMessage(e?.message)?e.message:interrupted,install:true};
+        error={message:isInstallMessage(e?.message)?e.message:interrupted,install:true,from:current};
       }
     }catch(e){
       if(e instanceof ReleaseError)wait=e.retryAfter;
-      error={message:e instanceof ReleaseError?e.message:connection,install:!(e instanceof ReleaseError)};
+      error={message:e instanceof ReleaseError?e.message:connection,install:e instanceof ReleaseError?e.retryable:true,from:current};
     }
-    await edit((s,time)=>{
-      if(s.install?.id!==id)return;
-      finishInstall(s,time,error,wait);
-    });
+    for(let attempt=0;attempt<3;attempt++){
+      try{
+        await edit((s,time)=>{
+          if(s.install?.id!==id)return;
+          finishInstall(s,time,error,wait);
+        });
+        break;
+      }catch{if(attempt<2)await delay(80*(attempt+1));}
+    }
   }
   async function handle(data){
     if(!validRequest(data))return failure(current,'不支持的更新操作。');

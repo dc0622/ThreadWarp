@@ -30,6 +30,8 @@
   <symbol id="ic-pop" viewBox="0 0 24 24"><path d="M10 5H5v14h14v-5M11 13l9-9m-7 0h7v7"/></symbol>
   <symbol id="ic-lines" viewBox="0 0 24 24"><path d="M4 5h16M4 10h10M4 15h16M4 20h7"/></symbol>
   <symbol id="ic-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+  <symbol id="ic-export" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+  <symbol id="ic-pin" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9Z"/></symbol>
 </defs></svg>
 <div class="recap-space"><div class="app">
   <header class="heading">
@@ -43,7 +45,10 @@
   </header>
   <div class="engine-line">
     <button id="model-label" data-panel="model" type="button" aria-controls="tool-panel">正在识别当前模型</button>
-    <span id="completeness-pill" class="pill" hidden></span>
+    <div class="engine-actions">
+      <span id="completeness-pill" class="pill" hidden></span>
+      <button id="btn-export" class="engine-tool" data-panel="export" type="button" aria-controls="tool-panel" title="导出 Markdown、快捷键与环境自检 · ?"><svg><use href="#ic-export"/></svg><span>导出</span></button>
+    </div>
   </div>
   <div class="quick-row" id="quick-row" hidden>
     <button id="quick-summary" class="quick-action" type="button" aria-describedby="quick-note"><svg><use href="#ic-spark"/></svg><span>快速复盘</span></button>
@@ -61,22 +66,22 @@
 <aside id="rail" aria-label="复盘工具">
   <div class="rail-progress" aria-hidden="true"></div>
   <nav aria-label="复盘视图">
-    <button data-view="chat" aria-label="对话" title="逐轮对话" aria-pressed="true"><svg><use href="#ic-chat"/></svg><span>对话</span></button>
-    <button data-view="decisions" aria-label="决定清单" title="决定清单" aria-pressed="false"><svg><use href="#ic-list"/></svg><span>决定</span></button>
-    <button data-view="history" aria-label="模块演变" title="模块演变" aria-pressed="false"><svg><use href="#ic-tree"/></svg><span>演变</span></button>
+    <button type="button" data-view="chat" aria-label="对话" title="逐轮对话" aria-pressed="true"><svg><use href="#ic-chat"/></svg><span>对话</span></button>
+    <button type="button" data-view="decisions" aria-label="决定清单" title="决定清单" aria-pressed="false"><svg><use href="#ic-list"/></svg><span>决定</span></button>
+    <button type="button" data-view="history" aria-label="模块演变" title="模块演变" aria-pressed="false"><svg><use href="#ic-tree"/></svg><span>演变</span></button>
   </nav>
   <div class="rail-set">
-    <button data-panel="search" aria-controls="tool-panel" aria-label="搜索" aria-keyshortcuts="Meta+f Control+f" title="搜索原文或按意思查找 · ⌘F"><svg><use href="#ic-search"/></svg><span>搜索</span></button>
-    <button data-panel="turns" aria-controls="tool-panel" title="轮次导航" aria-label="轮次导航"><span id="turn-counter" class="turn-counter" aria-hidden="true"></span><svg><use href="#ic-grid"/></svg><span>轮次</span></button>
+    <button type="button" data-panel="search" aria-controls="tool-panel" aria-label="搜索" aria-keyshortcuts="Meta+f Control+f" title="搜索原文或按意思查找 · ⌘F"><svg><use href="#ic-search"/></svg><span>搜索</span></button>
+    <button type="button" data-panel="turns" aria-controls="tool-panel" title="轮次导航" aria-label="轮次导航"><span id="turn-counter" class="turn-counter" aria-hidden="true"></span><svg><use href="#ic-grid"/></svg><span>轮次</span></button>
   </div>
   <div id="tier-switch" class="rail-set tier" role="group" aria-label="摘要详略">
-    <button data-tier="brief" aria-label="简略" title="简略" aria-pressed="false">简</button>
-    <button data-tier="medium" aria-label="中等" title="标准" aria-pressed="true">中</button>
-    <button data-tier="detailed" aria-label="详细" title="详细" aria-pressed="false">详</button>
+    <button type="button" data-tier="brief" aria-label="简略" title="简略 · 快捷键 1" aria-pressed="false">简</button>
+    <button type="button" data-tier="medium" aria-label="中等" title="标准 · 快捷键 2" aria-pressed="true">中</button>
+    <button type="button" data-tier="detailed" aria-label="详细" title="详细 · 快捷键 3" aria-pressed="false">详</button>
   </div>
   <div class="rail-set">
-    <button data-panel="model" aria-label="模型" aria-controls="tool-panel" title="选择复盘和搜索的模型"><svg><use href="#ic-model"/></svg><span>模型</span></button>
-    <button data-assist="summary" id="rail-ai" title="用所选模型复盘"><svg><use href="#ic-spark"/></svg><span>复盘</span></button>
+    <button type="button" data-panel="model" aria-label="模型" aria-controls="tool-panel" title="选择复盘和搜索的模型"><svg><use href="#ic-model"/></svg><span>模型</span></button>
+    <button type="button" data-assist="summary" id="rail-ai" title="用所选模型复盘"><svg><use href="#ic-spark"/></svg><span>复盘</span></button>
   </div>
   <div class="rail-set rail-end">
     <button type="button" id="btn-refresh" title="刷新当前对话"><svg><use href="#ic-refresh"/></svg><span>刷新</span></button>
@@ -84,24 +89,24 @@
   </div>
 </aside>
 <div class="tray" id="tool-panel" role="region" aria-labelledby="tool-title" hidden>
-  <header><h2 id="tool-title"></h2><button id="tray-close" aria-label="收起工具栏" class="icon-btn"><svg><use href="#ic-close"/></svg></button></header>
+  <header><h2 id="tool-title"></h2><button type="button" id="tray-close" aria-label="收起工具栏" class="icon-btn"><svg><use href="#ic-close"/></svg></button></header>
   <section data-tools="search">
     <label class="search-box"><svg><use href="#ic-search"/></svg>
       <input id="search-input" type="search" maxlength="256" autocomplete="off" spellcheck="false" aria-label="搜索原文或描述想找的结论" placeholder="想找哪次修改？">
     </label>
     <div class="tabs" id="search-switch">
-      <button data-match="smart" aria-pressed="true">AI 语义</button><button data-match="literal" aria-pressed="false">精确</button>
+      <button type="button" data-match="smart" aria-pressed="true">AI 语义</button><button type="button" data-match="literal" aria-pressed="false">精确</button>
     </div>
     <div id="smart-options" hidden>
       <p class="hint" id="search-guide">输入时只在本机匹配。按回车提交，AI 会按意思查找原话。</p>
       <p class="hint usage" id="search-usage"></p>
-      <button class="primary-btn full" data-assist="search" aria-describedby="search-usage">查找相关原话</button>
+      <button type="button" class="primary-btn full" data-assist="search" aria-describedby="search-usage">查找相关原话</button>
     </div>
     <p class="hint" id="literal-hint">在当前对话的摘要和原话中查找。输入后即时筛选。</p>
-    <button class="quiet" data-action="reset-filters">清除搜索与筛选</button>
+    <button type="button" class="quiet" data-action="reset-filters">清除搜索与筛选</button>
   </section>
   <section data-tools="turns" hidden>
-    <div class="tabs"><button data-end="top">第一轮</button><button data-end="last">最新一轮</button></div>
+    <div class="tabs"><button type="button" data-end="top">第一轮</button><button type="button" data-end="last">最新一轮</button></div>
     <div id="turn-rail" aria-label="轮次快速跳转"></div>
   </section>
   <section data-tools="model" hidden>
@@ -109,15 +114,42 @@
     <label class="option"><input type="radio" name="mode" value="manual"><span>指定模型<small>仅用于复盘和语义搜索</small></span></label>
     <select id="model-select" aria-label="指定 Antigravity 模型" disabled><option>读取可用模型</option></select>
     <div class="model-helpers">
-      <button class="quiet" id="reload-models">刷新模型列表</button>
-      <button class="text-link" id="select-fast" type="button" hidden>选用快速档</button>
+      <button type="button" class="quiet" id="reload-models">刷新模型列表</button>
+      <button type="button" class="text-link" id="select-fast" hidden>选用快速档</button>
     </div>
     <p class="hint" id="models-status" aria-live="polite"></p>
     <p class="hint" id="model-usage"></p>
     <p class="hint" id="connection-help" hidden></p>
     <p class="hint">只发送相关对话文字，不附带图片、文件或工具日志。可随时停止后续批次。</p>
-    <button class="primary-btn full" data-assist="summary">用此模型复盘</button>
-    <button class="quiet full" id="local-mode">显示本地摘要</button>
+    <button type="button" class="primary-btn full" data-assist="summary">用此模型复盘</button>
+    <button type="button" class="quiet full" id="local-mode">显示本地摘要</button>
+  </section>
+  <section data-tools="export" hidden>
+    <div class="tabs" id="export-scope" role="group" aria-label="导出范围">
+      <button type="button" data-export-scope="full" aria-pressed="true">完整复盘</button>
+      <button type="button" data-export-scope="decisions" aria-pressed="false">决定清单</button>
+      <button type="button" data-export-scope="delta" aria-pressed="false">增量简报</button>
+    </div>
+    <p class="hint" id="export-hint">纯本地从当前复盘生成 Markdown，不联网、不改会话。</p>
+    <button type="button" class="primary-btn full" id="export-copy"><svg><use href="#ic-copy"/></svg>复制 Markdown</button>
+    <button type="button" class="quiet full" id="export-download"><svg><use href="#ic-export"/></svg>下载 .md 文件</button>
+    <p class="hint" id="export-status" role="status" aria-live="polite"></p>
+    <details class="fold" id="shortcuts-help">
+      <summary>快捷键速查（按 ? 打开）</summary>
+      <div class="kbd-grid">
+        <span><kbd>j</kbd> / <kbd>k</kbd></span><span>下一轮 / 上一轮</span>
+        <span><kbd>o</kbd></span><span>查看当前轮原文</span>
+        <span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span><span>切换简 / 中 / 详</span>
+        <span><kbd>b</kbd> / <kbd>p</kbd></span><span>标记已读 / 收藏此轮</span>
+        <span><kbd>⌘F</kbd></span><span>打开搜索</span>
+        <span><kbd>[</kbd> / <kbd>]</kbd></span><span>原文抽屉翻轮</span>
+      </div>
+    </details>
+    <details class="fold" id="compat-fold">
+      <summary>环境与客户端兼容自检</summary>
+      <div id="compat-summary" class="compat-box">点击下方按钮检查 Node、CLI 与增强模式状态。</div>
+      <button type="button" class="quiet full" id="compat-check">运行自检</button>
+    </details>
   </section>
 </div>
 <section id="update-card" aria-labelledby="update-heading" hidden>
@@ -143,9 +175,9 @@
 </section>
 <section class="choice" id="anchor-menu" aria-label="原文操作" role="dialog" hidden>
   <div id="choice-text"></div>
-  <button data-choice="jump" id="keyword-jump"><svg><use href="#ic-pop"/></svg><span>跳到主对话</span></button>
-  <button data-choice="read"><svg><use href="#ic-lines"/></svg>查看原文</button>
-  <button data-choice="copy"><svg><use href="#ic-copy"/></svg>复制原句</button>
+  <button type="button" data-choice="jump" id="keyword-jump"><svg><use href="#ic-pop"/></svg><span>跳到主对话</span></button>
+  <button type="button" data-choice="read"><svg><use href="#ic-lines"/></svg>查看原文</button>
+  <button type="button" data-choice="copy"><svg><use href="#ic-copy"/></svg>复制原句</button>
 </section>
 <div id="toast" role="status" hidden></div>
 
@@ -166,7 +198,7 @@
   <div id="drawer-body" class="drawer-body"></div>
   <div class="drawer-actions">
     <button type="button" id="drawer-details" aria-expanded="false" aria-controls="drawer-detail-body">定位与引用详情</button>
-    <div id="drawer-detail-body" role="region" aria-labelledby="drawer-details" hidden>
+    <div id="drawer-detail-body" role="region" aria-labelledby="drawer-details" tabindex="0" hidden>
       <div id="drawer-pos"></div>
       <div id="drawer-meta"></div>
       <div id="drawer-excerpt" class="drawer-excerpt"></div>

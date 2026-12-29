@@ -177,18 +177,19 @@ function closePanel() {
 function setPanel(kind,owner) {
   closeKeyword();
   smart.panel=kind;
-  smart.panelOwner=kind?(owner||document.querySelector('#rail [data-panel="'+kind+'"]')):null;
+  smart.panelOwner=kind?(owner||document.querySelector('[data-panel="'+kind+'"]')):null;
   const tray=$('tool-panel');
   tray.hidden=!kind;
   for (const el of document.querySelectorAll('[data-panel]')) el.setAttribute('aria-expanded',String(el.dataset.panel===kind));
   if (!kind) return;
   tray.dataset.open=kind;
-  $('tool-title').textContent={model:'模型',search:'搜索',turns:'轮次导航'}[kind];
+  $('tool-title').textContent={model:'模型',search:'搜索',turns:'轮次导航',export:'导出与工具'}[kind];
   for (const el of document.querySelectorAll('[data-tools]')) el.hidden=el.dataset.tools!==kind;
   tray.scrollTop=0;
   // With a keyboard the next Tab should reach the opened controls. Leave
   // focus alone when a connection warning opens the model panel by itself.
   if(owner && kind!=='search') $('tray-close').focus({preventScroll:true});
+  if (kind==='export' && $('export-status')) $('export-status').textContent='';
   if (kind==='search') {
     if (state.view!=='chat') smart.mode='literal';
     syncSearchMode();
@@ -694,7 +695,7 @@ function clearFeatures() {
   setPanel('');
   $('ai-notice').hidden=true;
 }
-async function startJob(action,focus=0) {
+async function startJob(action,focus=0,sinceTurn=0) {
   if(smart.stopping)return;
   if (smart.job) return cancelJob();
   if (!state.recap) return;
@@ -708,14 +709,18 @@ async function startJob(action,focus=0) {
   smart.issues=[];smart.notice='';smart.noticeFor=action;smart.local=false;
   if (!focus) smart.readingTarget=0;
   smart.results=null;smart.searchBack=null;smart.pausedSearch=null;
-  smart.pendingOnly=false;state.view='chat';state.query='';state.sinceBookmark=false;
-  if (action!=='search') $('search-input').value='';
-  searchOriginals();setPanel('');
+  state.view='chat';
+  if (!focus) {
+    smart.pendingOnly=false;state.query='';state.sinceBookmark=sinceTurn>0;
+    if (action!=='search') $('search-input').value='';
+    searchOriginals();
+  }
+  setPanel('');
   if (!focus) window.scrollTo(0,0);
   retainPlace();
   try {
     const reservationId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-    let reply=await assist(action,{model:smart.model,query,turn:focus,confirm:true,deferStart:true,reservationId});
+    let reply=await assist(action,{model:smart.model,query,turn:focus,...(sinceTurn>0?{sinceTurn}:{}),confirm:true,deferStart:true,reservationId});
     job.jobId=reply.jobId;
     if (!current()) {
       const stopped=await requestStop(job);
@@ -790,7 +795,9 @@ async function startJob(action,focus=0) {
     }
   } finally {
     if (ticket===smart.sequence) {
-      smart.job=null;retainPlace();
+      smart.job=null;
+      if(!smart.source)retainPlace();
+      else renderTools();
       if (smart.model==='follow') syncLive();
     }
   }
@@ -798,7 +805,10 @@ async function startJob(action,focus=0) {
 
 function installFeatures() {
   try {
-    smart.model=localStorage.getItem('recap:model:v2')||'follow';
+    const storedModel=localStorage.getItem('recap:model:v2')||'follow';
+    smart.model=/^[a-zA-Z0-9_.:/-]{1,128}$/.test(storedModel)?storedModel:'follow';
+    const storedTier=localStorage.getItem('recap:tier:v1');
+    if(['brief','medium','detailed'].includes(storedTier))state.tier=storedTier;
     const saved=JSON.parse(localStorage.getItem('recap:last-model-label')||'null');
     if(typeof saved?.label==='string' && saved.label.length<=120 && typeof saved.id==='string')smart.savedModel=saved;
   } catch {}
@@ -828,7 +838,7 @@ function installFeatures() {
     if (d.action==='back-to-search')return returnToSearch();
     if (d.match) return switchSearch(d.match);
     if (d.openSmart) {switchSearch('smart');setPanel('search');return;}
-    if (d.assist) return void startJob(d.assist,Number(d.turn)||0);
+    if (d.assist) return void startJob(d.assist,Number(d.turn)||0,Number(d.sinceTurn)||0);
     if (d.stop) return cancelJob();
     if (d.dismissAi) {smart.notice='';smart.issues=[];renderTools();return;}
     if (d.direct!==undefined) return void jump(state.links[Number(d.direct)]?.anchor);
@@ -867,6 +877,49 @@ function installFeatures() {
       e.preventDefault();
       if (smart.mode==='smart') { if (!smart.job && !e.repeat) void startJob('search'); }
       else {setPanel('');revealSearchMatch();}
+    } else if ($('drawer').open && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target?.matches('input,textarea,select,[contenteditable=true]')) {
+      if (e.key === '[' && !$('drawer-prev')?.disabled) { e.preventDefault(); $('drawer-prev').click(); }
+      else if (e.key === ']' && !$('drawer-next')?.disabled) { e.preventDefault(); $('drawer-next').click(); }
+    } else if (!$('drawer').open && !smart.panel && !smart.source && !e.metaKey && !e.ctrlKey && !e.altKey &&
+               !e.isComposing && !e.target?.matches('input,textarea,select,[contenteditable=true]')) {
+      const k = e.key;
+      if (k === '?') {
+        e.preventDefault();
+        setPanel('export', document.querySelector('[data-panel="export"]'));
+        if ($('shortcuts-help')) $('shortcuts-help').open = true;
+      } else if (state.phase === 'ready' && state.view === 'chat' && !smart.results) {
+        if (k === 'j' || k === 'k') {
+          const cards = Array.from($('content').getElementsByClassName('turn'));
+          if (!cards.length) return;
+          const cur = (state.kbdTurn && $('turn-' + state.kbdTurn)) || activeTurn() || cards[0];
+          const idx = Math.max(0, cards.indexOf(cur));
+          const next = cards[Math.max(0, Math.min(cards.length - 1, idx + (k === 'j' ? 1 : -1)))];
+          if (next) {
+            e.preventDefault();
+            for (const c of cards) c.classList.remove('kbd-focus');
+            next.classList.add('kbd-focus');
+            state.kbdTurn = Number(next.dataset.index) || 0;
+            smart.readingTarget = state.kbdTurn;
+            next.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            updateReading();
+          }
+        } else if (k === 'o') {
+          const n = state.kbdTurn || Number(activeTurn()?.dataset.index);
+          if (n > 0) { e.preventDefault(); openTurnInDrawer(n, 'assistant'); }
+        } else if (k === 'b') {
+          const n = state.kbdTurn || Number(activeTurn()?.dataset.index);
+          if (n > 0) { e.preventDefault(); setBookmark(getBookmark() === n ? 0 : n); }
+        } else if (k === 'p') {
+          const n = state.kbdTurn || Number(activeTurn()?.dataset.index);
+          if (n > 0) { e.preventDefault(); togglePin(n); }
+        } else if (k === '1' || k === '2' || k === '3') {
+          const tiers = { '1': 'brief', '2': 'medium', '3': 'detailed' };
+          state.tier = tiers[k];
+          try { localStorage.setItem('recap:tier:v1', state.tier); } catch {}
+          e.preventDefault();
+          retainPlace();
+        }
+      }
     }
   });
   const manualRead=()=>{++smart.readRevision;smart.readingTarget=0;updateReading();};

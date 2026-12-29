@@ -9,6 +9,7 @@ import {createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createUpdates} from '../plugin/sidecars/recap_pane/lib/updates.mjs';
 import {latestRelease,downloadRelease,validVersion,isNewer,releaseInfo,ReleaseError} from '../plugin/sidecars/recap_pane/lib/github-release.mjs';
+import {inspectUpdateKit} from '../plugin/sidecars/recap_pane/lib/install-update.mjs';
 import {startStandaloneServer} from '../plugin/sidecars/recap_pane/main.mjs';
 
 const bytes=fs.readFileSync(new URL('../plugin/plugin.json',import.meta.url));
@@ -221,6 +222,29 @@ try{
       body:JSON.stringify({action:'install',version:available})})).status,405);
   }finally{await preview.close();}
   pass('独立预览仅访问本机，不暴露更新操作');
+  // Cross-platform in-memory ZIP validator coverage (runs in Ubuntu CI too) & NTP skew tolerance.
+  for(const bad of [Buffer.alloc(0),Buffer.from('not-a-zip'),Buffer.alloc(8*1024*1024+1)]){
+    assert.throws(()=>inspectUpdateKit(bad,'0.5.0'),/更新包校验失败/);
+  }
+  assert.throws(()=>inspectUpdateKit(bytes,'0.5.0-rc.1'),/更新包校验失败/);
+  await assert.rejects(downloadRelease(info,async()=>new Response(null,{status:502})),e=>e instanceof ReleaseError && e.retryable===true);
+  const skewHome=fs.mkdtempSync(join(home,'skew-'));
+  let stime=Date.now();
+  const skewSvc=createUpdates({home:skewHome,current:'0.4.0',now:()=>stime,lookup:async()=>make('0.5.0'),download:async()=>{throw new ReleaseError('校验失败',0,true);},install:async()=>({version:'0.5.0'})});
+  assert.equal((await skewSvc.handle({action:'check'})).state,'available');
+  assert((await skewSvc.handle({action:'later',version:'0.5.0'})).muted);
+  stime-=10_000; // 10s NTP backward clock jump must not break 24h snooze.
+  assert(!(await skewSvc.handle({action:'poll'})).prompt);
+  stime+=24*3600_000+15_000;
+  await skewSvc.handle({action:'install',version:'0.5.0'});
+  for(let i=0;i<100;i++){if((await skewSvc.handle({action:'status'})).state==='error')break;await delay(10);}
+  const retryErr=await skewSvc.handle({action:'status'});
+  assert(retryErr.state==='error' && retryErr.canRetry===true);
+  // Manual upgrade to 0.5.0 clears stale install error from 0.4.0 automatically.
+  const upgradedSvc=createUpdates({home:skewHome,current:'0.5.0',now:()=>stime,lookup:async()=>make('0.5.0'),download:async()=>bytes,install:async()=>({version:'0.5.0'})});
+  assert.equal((await upgradedSvc.handle({action:'status'})).state,'current');
+  skewSvc.dispose();upgradedSvc.dispose();
+  pass('跨平台内存安装包校验、下载可重试错误、时钟回拨容错与手动升级清错通过');
   console.log(JSON.stringify({checks:checks.length,passed:checks,externalRequests:0,actualInstalls:0,modelCalls:0}));
 }finally{
   fs.rmSync(home,{recursive:true,force:true});

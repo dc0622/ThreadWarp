@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-DOCS = ('README.md', 'CONTRIBUTING.md', 'MAINTAINING.md', 'CHANGELOG.md',
+DOCS = ('README.md', 'README_EN.md', 'docs/INSTALL_AGENT.md', 'CONTRIBUTING.md', 'MAINTAINING.md', 'CHANGELOG.md',
         'SECURITY.md', '安装说明.md', 'LICENSE.md', 'plugin/README.md')
 HISTORY = re.compile(r'^#{1,6}\s*(?:历史|版本历史|版本记录|更新日志|更新记录|变更记录|发布历史|过往版本|Changelog|Previous releases)', re.I | re.M)
 
@@ -120,6 +120,16 @@ def verify_versions(inputs, docs, intro):
     readme = HISTORY.split(docs['README.md'], 1)[0]
     listed = re.findall(r'conversation-recap-(?:mac|source|sidecar)-v([\d.]+)\.zip', readme)
     check(all(v == version for v in listed), 'README.md 下载包版本不符')
+    en_intro = HISTORY.split(visible(docs['README_EN.md']), 1)[0]
+    en_heading = re.search(r'(?ims)^[ \t]*(?:#\s+([^\n]+)|<h1\b[^>]*>(.*?)</h1>)', en_intro)
+    check(en_heading and display and display in (en_heading[1] or en_heading[2]), 'README_EN.md 标题与插件名称不一致')
+    en_labels = re.findall(r'Current version[\s:*]*v?(\d+\.\d+\.\d+)(?![a-zA-Z0-9.+-])', en_intro, re.I)
+    check(set(en_labels) == {version}, 'README_EN.md Current version 应为 ' + version)
+    en_listed = re.findall(r'conversation-recap-(?:mac|source|sidecar)-v([\d.]+)\.zip',
+                           HISTORY.split(docs['README_EN.md'], 1)[0])
+    check(all(v == version for v in en_listed), 'README_EN.md 下载包版本不符')
+    agent_listed = re.findall(r'conversation-recap-(?:mac|source|sidecar)-v([\d.]+)\.zip', docs['docs/INSTALL_AGENT.md'])
+    check(set(agent_listed) == {version}, 'docs/INSTALL_AGENT.md 下载包版本不符')
     for name, suffix in [('plugin/README.md', ''), ('安装说明.md', ' · Mac 安装说明')]:
         check(docs[name].splitlines()[0].strip() == '# ' + display + ' ' + version + suffix,
               name + ' 标题版本或名称不一致')
@@ -139,7 +149,7 @@ def verify_versions(inputs, docs, intro):
     return version, 'plugin/' + plugin['logo']
 
 
-def verify_releases(intro, version):
+def verify_releases(intro, version, doc_name='README.md'):
     releases = set()
     archives = {f'conversation-recap-{kind}-v{version}.zip' for kind in ('mac', 'source', 'sidecar')}
     for image, target in links(intro):
@@ -148,13 +158,13 @@ def verify_releases(intro, version):
             continue
         match = re.fullmatch(r'/([^/]+/[^/]+)/releases/(tag|download)/v([^/]+)(?:/([^/]+))?/?', url.path)
         check(url.scheme == 'https' and url.netloc == 'github.com' and match and match[3] == version,
-              'README.md 发布链接版本或地址不符 ' + target)
-        check(bool(match[4]) == (match[2] == 'download'), 'README.md 发布链接路径不完整 ' + target)
+              doc_name + ' 发布链接版本或地址不符 ' + target)
+        check(bool(match[4]) == (match[2] == 'download'), doc_name + ' 发布链接路径不完整 ' + target)
         if match[4] and match[4].endswith('.zip'):
-            check(match[4] in archives, 'README.md 下载包版本或文件名不符 ' + target)
+            check(match[4] in archives, doc_name + ' 下载包版本或文件名不符 ' + target)
         releases.add((match[1], match[2]))
     check(releases == {('dc0622/ThreadWarp', 'tag'), ('dc0622/ThreadWarp', 'download')},
-          'README.md 需要同一 GitHub 仓库 dc0622/ThreadWarp 的当前版本和下载链接')
+          doc_name + ' 需要同一 GitHub 仓库 dc0622/ThreadWarp 的当前版本和下载链接')
 
 
 def main():
@@ -167,9 +177,11 @@ def main():
     # Parse Markdown with universal newlines so a CRLF fence cannot hide later links.
     docs = {name: inputs[name].decode('utf-8').replace('\r\n', '\n').replace('\r', '\n') for name in DOCS}
     intro = HISTORY.split(visible(docs['README.md']), 1)[0]
+    en_intro = HISTORY.split(visible(docs['README_EN.md']), 1)[0]
     version, logo = verify_versions(inputs, docs, intro)
-    verify_releases(intro, version)
-    displayed, checked, count = set(), set(), 0
+    verify_releases(intro, version, 'README.md')
+    verify_releases(en_intro, version, 'README_EN.md')
+    displayed, displayed_en, checked, count = set(), set(), set(), 0
     for name, text in docs.items():
         for image, target in links(visible(text)):
             url = urlsplit(target.strip())
@@ -188,9 +200,13 @@ def main():
                     checked.add(rel)
                 if name == 'README.md':
                     displayed.add(rel)
+                elif name == 'README_EN.md':
+                    displayed_en.add(rel)
     missing = package['IMAGES'] - displayed
     check(not missing, 'README.md 未展示截图 ' + ', '.join(sorted(missing)))
-    check(logo.endswith('.svg') and logo in displayed, 'README.md 未展示产品图标 ' + logo)
+    missing_en = package['IMAGES'] - displayed_en
+    check(not missing_en, 'README_EN.md 未展示截图 ' + ', '.join(sorted(missing_en)))
+    check(logo.endswith('.svg') and logo in displayed and logo in displayed_en, 'README 未展示产品图标 ' + logo)
     print(f'✓ {version} 文档检查通过，{len(docs)} 份文档、{count} 个本地链接、'
           f'{len(package["IMAGES"])} 张截图和 SVG 图标，MIT 署名和发布链接版本一致')
 

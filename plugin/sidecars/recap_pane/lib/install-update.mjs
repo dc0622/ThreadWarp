@@ -236,14 +236,34 @@ async function apply(version,current,sha256){
   }
 }
 
+function safeTempDir(){
+  const raw=process.env.TMPDIR;
+  if(typeof raw!=='string' || !raw.trim())return '';
+  try{
+    const real=fs.realpathSync(raw),s=fs.lstatSync(real);
+    if(s.isDirectory() && s.uid===process.getuid() && !(s.mode&0o022))return real;
+  }catch{}
+  return '';
+}
+function pruneOldOutcomes(dir){
+  try{
+    const cutoff=Date.now()-7*24*3600_000;
+    for(const name of fs.readdirSync(dir)){
+      if(!/^\.outcome-[a-f0-9-]{36}\.json$/.test(name))continue;
+      const p=join(dir,name),s=fs.lstatSync(p,{throwIfNoEntry:false});
+      if(s && privateRecord(s) && s.mtimeMs<cutoff)fs.unlinkSync(p);
+    }
+  }catch{}
+}
 export async function installUpdate({bytes,sha256,version,current,transactionId}){
   verify(bytes,sha256,version,current);
   check(transactionId===undefined || validId(transactionId));
   let lock;
-  try{lock=lockFile();}catch{throw Error(messages[12]);}
+  try{lock=lockFile();pruneOldOutcomes(dirname(lock));}catch{throw Error(messages[12]);}
   // lockf keeps one stable inode, releases automatically even on process
   // death, and exits 75 if another window already owns the transaction.
   // No stdout/stderr pipe can break when agy stops the old sidecar.
+  const privateTmp=safeTempDir();
   const code=await new Promise(resolve=>{
     let child;
     try{
@@ -251,7 +271,7 @@ export async function installUpdate({bytes,sha256,version,current,transactionId}
       if(transactionId)args.push(transactionId);
       child=spawn('/usr/bin/lockf',args,{
         cwd:homedir(),detached:true,stdio:['pipe','ignore','ignore'],
-        env:{HOME:homedir(),PATH:'/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin',LANG:'en_US.UTF-8'}
+        env:{HOME:homedir(),PATH:'/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin',LANG:'en_US.UTF-8',...(privateTmp?{TMPDIR:privateTmp}:{})}
       });
     }catch{resolve(12);return;}
     child.once('error',()=>resolve(12));

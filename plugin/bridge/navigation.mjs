@@ -72,7 +72,7 @@ export async function jumpAtSource(appData, conv, target, signal) {
     const abort = () => finish(unavailable);
     const timer = setTimeout(abort, target.op === 'model' ? 1700 : 9300);
     signal?.addEventListener('abort', abort, {once:true});
-    server.once('error', err => finish(err.code === 'EADDRINUSE' ?
+    server.on('error', err => finish(err.code === 'EADDRINUSE' ?
       {ok:false, message:'另一次定位正在进行，请稍后再试。'} : unavailable));
     server.listen(path, () => { if (done) server.close(); });
   });

@@ -21,6 +21,7 @@ export const release_0_3_7='0f6b63b031ba719411e5a2d2b5a469369d443838059ccfaa0611
 export const release_0_3_8='1f8da082750de3ec36e6c5d4c4b43334d31c7d1aed36538d1e546699a01fa81d';
 export const release_0_3_9='5047c6c5de80d4265216fd48600781c41effdfb0b3ddccda3ea4b66038e1bcda';
 export const release_0_3_10='df84045e5b9ac4719ae3e60692b564d6721ba2424e8b90a344084fff092af65d';
+export const release_0_4_0='29d4c4d65520321252b0751554f99286ce01ba0a97bb27ce1aa4d30f4e58a417';
 export const previousRelease='83c829127f00367dde5c9b40be94bbdf8fe00766fe764c2a33ec45313ae9dd82';
 export const intermediate='91874de68d7fff88c6de6f5672e6807421e94d38e82a6649a1e51940c794177a';
 export const development024='84cc99fe1a1cdf0d75c0774c98d4527ac86df627ccea7f94da7f52ee07f2f975';
@@ -44,16 +45,46 @@ function save(path,data) {
     fs.renameSync(interim,path);
   }finally{fs.rmSync(interim,{force:true});}
 }
+function stableTxHash(tx) {
+  const {rollbackInstance: _ignored, ...stable} = tx;
+  return sha(JSON.stringify(stable));
+}
 function exclusive(path,fn) {
-  if(fs.existsSync(path)){
-    const old=readJson(path);
-    requireValid(Number.isSafeInteger(old.pid)&&old.pid>0,'无效的安装锁。');
-    try{process.kill(old.pid,0);throw Error('另一个安装操作正在进行。');}
-    catch(e){if(e.code!=='ESRCH')throw e;}
-    fs.unlinkSync(path);
+  let lockId=null;
+  const stage=path+'.'+randomUUID();
+  for(let attempt=0;attempt<4;attempt++){
+    try{
+      fs.writeFileSync(stage,JSON.stringify({pid:process.pid,at:Date.now()}),{flag:'wx',mode:0o600,flush:true});
+      try{fs.linkSync(stage,path);}
+      finally{fs.rmSync(stage,{force:true});}
+      const st=fs.lstatSync(path);
+      lockId=`${st.dev}:${st.ino}`;
+      break;
+    }catch(e){
+      if(e.code!=='EEXIST')throw e;
+      let old;
+      try{old=readJson(path);}
+      catch{
+        if(attempt<3)continue;
+        throw Error('无效的安装锁。');
+      }
+      requireValid(Number.isSafeInteger(old.pid)&&old.pid>0,'无效的安装锁。');
+      let alive=true;
+      try{process.kill(old.pid,0);}catch(k){if(k.code==='ESRCH')alive=false;else throw k;}
+      if(alive)throw Error('另一个安装操作正在进行。');
+      // Atomically claim the stale lock via rename before deleting so concurrent callers cannot delete a live lock.
+      const stale=path+'.stale-'+randomUUID();
+      try{fs.renameSync(path,stale);fs.unlinkSync(stale);}catch{}
+    }
   }
-  fs.writeFileSync(path,JSON.stringify({pid:process.pid}),{flag:'wx',mode:0o600});
-  try{return fn();}finally{fs.rmSync(path,{force:true});}
+  requireValid(lockId!==null,'无法获取安装锁，请稍后重试。');
+  try{return fn();}
+  finally{
+    try{
+      const cur=fs.lstatSync(path,{throwIfNoEntry:false});
+      if(cur && cur.isFile() && `${cur.dev}:${cur.ino}`===lockId)fs.unlinkSync(path);
+    }catch{}
+  }
 }
 export function manage(action='status',target='',expected=null) {
   requireValid(['status','install','restore','remove','recover'].includes(action),'可用操作为 status、install、restore、remove、recover。');
@@ -71,7 +102,7 @@ export function manage(action='status',target='',expected=null) {
   const receipt=join(backupRoot,'installation.json');
   const cli=cliFor(home), pkg=release(cli);
   const legacy=new Set([development021,development022,development023,development024]);
-  const independent=new Set([candidate030,release031,release032,release033,release_0_3_4,release_0_3_5,release_0_3_6,release_0_3_7,release_0_3_8,release_0_3_9,release_0_3_10]);
+  const independent=new Set([candidate030,release031,release032,release033,release_0_3_4,release_0_3_5,release_0_3_6,release_0_3_7,release_0_3_8,release_0_3_9,release_0_3_10,release_0_4_0]);
   const known=new Set([pkg.digest,...independent,previousRelease,intermediate,...legacy]);
   const snapshot=digest=>join(versions,digest);
   const installedIdentity=()=>identity(installed)+'/'+identity(join(installed,'plugin.json'));
@@ -162,6 +193,9 @@ export function manage(action='status',target='',expected=null) {
       // before restoring the previous enable state or legacy integration.
       transaction[rollingBack?'rollbackInstance':'installedInstance']=installedIdentity();
       save(pending,transaction);
+      if(rollingBack && transaction.hadReceipt && goal.digest){
+        save(receipt,receiptFor({digest:goal.digest,instance:transaction.rollbackInstance}));
+      }
     }
     const instance=change && dir ? transaction[rollingBack?'rollbackInstance':'installedInstance'] : live.instance;
     if(goal.digest){
@@ -199,9 +233,13 @@ export function manage(action='status',target='',expected=null) {
       const original=live.digest===tx.before.digest &&
         (live.instance===tx.beforeInstance || live.instance===tx.rollbackInstance);
       const replacement=live.digest===tx.to && live.instance===tx.installedInstance;
-      // The receipt rename may have succeeded just before an interrupted upgrade.
-      const updatedReceipt=tx.hadReceipt && tx.to===pkg.digest && independent.has(tx.before.digest) &&
-        replacement && matchesReceipt(live) && readJson(receipt).upgradeHash===sha(JSON.stringify(tx));
+      // The receipt rename may have succeeded just before an interrupted upgrade,
+      // or a second rollback may resume after files were restored (rollbackInstance set).
+      const upgradeReceipt=fs.existsSync(receipt)?readJson(receipt):null;
+      const matchesUpgradedReceipt=tx.hadReceipt && tx.to===pkg.digest && independent.has(tx.before.digest) &&
+        upgradeReceipt && upgradeReceipt.upgradeHash===stableTxHash(tx) &&
+        matchesReceipt({digest:tx.to,instance:tx.installedInstance});
+      const updatedReceipt=(replacement || (original && live.instance===tx.rollbackInstance)) && matchesUpgradedReceipt;
       // First installs commit the receipt before retiring the journal. Only
       // discard a new receipt whose instance and baseline match this transaction.
       function verifyCreatedReceipt(){
@@ -284,7 +322,7 @@ export function manage(action='status',target='',expected=null) {
       after=apply(goal,[before.digest],before.adapter,transaction,state.instance);
       if(action==='install'){
         const record=receiptFor(after);
-        if(hadReceipt)record.upgradeHash=sha(JSON.stringify(transaction));
+        if(hadReceipt)record.upgradeHash=stableTxHash(transaction);
         save(receipt,record);
       }
       fs.unlinkSync(pending);

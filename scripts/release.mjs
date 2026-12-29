@@ -13,7 +13,8 @@ export const sha=data=>createHash('sha256').update(data).digest('hex');
 export function requireValid(ok,message){if(!ok)throw Error(message);}
 export function owned(path,folder=false) {
   const st=fs.lstatSync(path);
-  requireValid((folder ? st.isDirectory():st.isFile()) && st.uid===process.getuid(),'发现链接、非本人所有或类型异常的文件，已停止。');
+  requireValid((folder ? st.isDirectory():st.isFile() && st.nlink===1) && st.uid===process.getuid() && !(st.mode&0o022),
+    '发现链接、非本人所有或类型异常的文件，已停止。');
 }
 export function readJson(path){owned(path);return JSON.parse(fs.readFileSync(path,'utf8'));}
 export function fingerprint(files) {
@@ -47,7 +48,7 @@ export function cliFor(home=homedir()) {
   });
   requireValid(exe,help);
   const run=(...args)=>execFileSync(exe,['plugin',...args],{
-    env:{HOME:home,PATH:'/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin',LANG:'en_US.UTF-8',TMPDIR:process.env.TMPDIR||'/tmp/'},
+    env:{HOME:home,PATH:[join(homedir(),'.local/bin'),'/usr/bin','/bin','/opt/homebrew/bin','/usr/local/bin'].join(':'),LANG:'en_US.UTF-8',TMPDIR:process.env.TMPDIR||'/tmp/'},
     cwd:home,stdio:'pipe',encoding:'utf8',timeout:45000,maxBuffer:2097152,
   });
   // Only translate failures reading CLI metadata. Preserve the installer's
@@ -86,20 +87,21 @@ export function release(cli=cliFor()) {
     '当前是尚未构建的源码目录。双击安装请从 ThreadWarp 发布页下载文件名含 conversation-recap-mac-v 的完整 Mac 安装包。维护者可先运行 node scripts/build.mjs。');
   const m=readJson(join(dist,'manifest.sha256.json'));
   const name=pluginName+'-v'+m.version+'.zip';
-  requireValid(m.plugin===pluginName && /^\d+\.\d+\.\d+$/.test(m.version) && basename(m.zipArchive)===name,'版本清单不匹配。');
+  requireValid(m.plugin===pluginName && /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(m.version) && basename(m.zipArchive)===name,'版本清单不匹配。');
   const archive=join(dist,name);
   if(portable)requireValid(fs.existsSync(archive),'安装包缺少内层 ZIP '+name+'。'+repair);
   owned(archive);
-  requireValid(sha(fs.readFileSync(archive))===m.zipSha256 && fs.statSync(archive).size===m.zipBytes,'ZIP 与校验清单不一致。'+repair);
+  const archiveBytes=fs.readFileSync(archive);
+  requireValid(sha(archiveBytes)===m.zipSha256 && archiveBytes.length===m.zipBytes,'ZIP 与校验清单不一致。'+repair);
   const digest=fingerprint(m.files);
   const directory=portable?join(root,'plugin'):join(dist,pluginName);
   const staged=tree(directory);
   requireValid(staged.version===m.version && staged.digest===digest && tree(join(root,'plugin')).digest===digest,'展开目录、源码与校验清单不一致。'+repair);
-  const paths=execFileSync('/usr/bin/unzip',['-Z1',archive],{encoding:'utf8'}).trimEnd().split('\n');
+  const paths=execFileSync('/usr/bin/unzip',['-Z1',archive],{encoding:'utf8',timeout:30000}).trimEnd().split('\n');
   requireValid(paths.length===m.fileCount && new Set(paths).size===m.fileCount && paths.length===Object.keys(m.files).length,'ZIP 文件数量不一致。');
   for(const p of paths) {
     requireValid(Object.hasOwn(staged.files,p),'ZIP 包含未列出的文件。');
-    requireValid(sha(execFileSync('/usr/bin/unzip',['-p',archive,p],{maxBuffer:2097152}))===m.files[p],'ZIP 内容与源码不一致。');
+    requireValid(sha(execFileSync('/usr/bin/unzip',['-p',archive,p],{maxBuffer:2097152,timeout:30000}))===m.files[p],'ZIP 内容与源码不一致。');
   }
   const validation={dir:cli.validate(directory),zip:cli.validate(archive)};
   return {directory,archive,digest,manifest:m,validation};

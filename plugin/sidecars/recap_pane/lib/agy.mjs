@@ -5,7 +5,7 @@
 import {spawn} from 'node:child_process';
 import {execFile as execFileCallback} from 'node:child_process';
 import {promisify} from 'node:util';
-import {accessSync,constants,existsSync,writeFileSync,mkdirSync,mkdtempSync,rmSync} from 'node:fs';
+import {accessSync,constants,existsSync,statSync,writeFileSync,mkdirSync,mkdtempSync,rmSync} from 'node:fs';
 import {homedir,tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -24,10 +24,26 @@ const toolBlock = {'recap-text-only':{PreToolUse:[{matcher:'*',hooks:[
 ]}]}};
 export const agyStats = {requests:0, successes:0, rejectedTools:0, cleanupIssues:0};
 
-function binary() {
-  for (const path of [join(homedir(),'.local','bin','agy'),'/opt/homebrew/bin/agy','/usr/local/bin/agy']) {
-    try { accessSync(path,constants.X_OK); return path; } catch {}
+export function findAgyBinary() {
+  const candidates = [
+    process.env.ANTIGRAVITY_CLI_BIN,
+    join(homedir(),'.local','bin','agy'),
+    '/opt/homebrew/bin/agy',
+    '/usr/local/bin/agy',
+    '/Applications/Antigravity.app/Contents/Resources/app/bin/agy',
+    join(homedir(),'Applications','Antigravity.app','Contents','Resources','app','bin','agy'),
+  ].filter(Boolean);
+  for (const path of candidates) {
+    try {
+      accessSync(path,constants.X_OK);
+      if (statSync(path).isFile()) return path;
+    } catch {}
   }
+  return '';
+}
+function binary() {
+  const exe = findAgyBinary();
+  if (exe) return exe;
   throw Error('未找到 Antigravity CLI，仍可使用本地复盘和精确搜索。');
 }
 function environment() {
@@ -50,9 +66,27 @@ function classifyError(s) {
 let catalog = [], catalogUntil = 0, listing;
 export function parseModels(raw) {
   const out = new Map();
-  for (const line of String(raw).split(/\r?\n/)) {
-    const [id,label] = line.trim().split(/\t+/);
-    if (MODEL_ID.test(id) && label && label.length <= 120) out.set(id,{id,label:label.trim()});
+  const text = String(raw || '').trim();
+  if (!text) return [];
+  // Resilient to future agy CLI JSON output as well as tabular TSV / multi-space lines.
+  if (text.startsWith('[') || text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.models) ? parsed.models : [];
+      for (const item of list) {
+        const id = String(item?.id || item?.model || '').trim();
+        const label = String(item?.label || item?.displayName || item?.name || id).trim();
+        if (MODEL_ID.test(id) && label && label.length <= 120) out.set(id,{id,label});
+      }
+      if (out.size) return [...out.values()];
+    } catch {}
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || /^(?:id|model)\s+(?:label|name|display)/i.test(trimmed)) continue;
+    const cols = trimmed.includes('\t') ? trimmed.split(/\t+/) : trimmed.split(/\s{2,}/);
+    const id = cols[0]?.trim() || '', label = cols[1]?.trim() || '';
+    if (MODEL_ID.test(id) && label && label.length <= 120) out.set(id,{id,label});
   }
   return [...out.values()];
 }
@@ -114,9 +148,11 @@ export function selectModel(list, selection, live, recent) {
   throw Error('没有识别到当前对话的可用模型，请在“模型”中手选。');
 }
 export function parseModelAnswer(raw) {
-  // The CLI sometimes repeats JSON when validating schema. Collapse identical
-  // objects only. Conflicting answers must never be silently merged.
-  const text = String(raw || '').trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'').trim();
+  // The CLI sometimes repeats JSON (or fenced JSON blocks) when validating schema.
+  // Collapse identical objects only. Conflicting answers must never be silently merged.
+  const text = String(raw || '').trim()
+    .replace(/(?:^|\r?\n)[ \t]*```(?:json)?[ \t]*(?=\r?\n|$)/gi,'\n')
+    .replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'').trim();
   let start=-1, quoted=false, escape=false, depth=0;
   let object;
   const invalid = () => Error('模型返回格式不完整，请重试。');
@@ -177,13 +213,19 @@ export async function runModel({model,prompt,schema,signal,timeout=420000,onProg
       let error, result, stderr='', size=0, sent=false, killTimer;
       function stop(e) {
         if (!error) error=e;
+        try { child.stdin.destroy(); } catch {}
+        try { child.stdout.destroy(); } catch {}
+        try { child.stderr.destroy(); } catch {}
         if (!child.killed) {
           child.kill('SIGTERM');
-          killTimer=setTimeout(()=>{ if (child.exitCode===null) child.kill('SIGKILL'); },1800);
+          if (!killTimer) {
+            killTimer=setTimeout(()=>{ if (child.exitCode===null) child.kill('SIGKILL'); },1800);
+          }
         }
       }
       const abort = () => stop(classifyError('cancelled'));
       const timer = setTimeout(()=>stop(classifyError('timeout')),timeout+3500);
+      const initTimer = setTimeout(()=>{ if (!sent) stop(classifyError('timeout')); },Math.min(35000, timeout));
       signal?.addEventListener('abort',abort,{once:true});
       child.on('error',e=>{error=classifyError(e.code);});
       child.stdin.on('error',()=>{ if(!result) stop(classifyError('failed')); });
@@ -199,6 +241,7 @@ export async function runModel({model,prompt,schema,signal,timeout=420000,onProg
             trace('step',lastTick,event.step_update.step_type);
           }
           if (event.event==='init') {
+            clearTimeout(initTimer);
             const init = event.init;
             if (sent || init?.model!==model || init?.agent!=='recap-reader' || init?.permission_mode==='turbo') {
               stop(Error('模型或运行权限不匹配，未发送对话。'));return;
@@ -229,7 +272,7 @@ export async function runModel({model,prompt,schema,signal,timeout=420000,onProg
         } catch { stop(Error('无法解析 Antigravity 的返回内容。')); }
       });
       child.on('close',code=>{
-        clearTimeout(timer);clearTimeout(killTimer);
+        clearTimeout(timer);clearTimeout(initTimer);clearTimeout(killTimer);
         signal?.removeEventListener('abort',abort);
         lines.close();
         trace('exit',code, 'bytes',size, 'status',result?.status);
@@ -245,8 +288,9 @@ export async function runModel({model,prompt,schema,signal,timeout=420000,onProg
   } finally {
     // Only the fresh CLI id issued to this one process. No --continue, no
     // desktop log changes, no bulk cleanup, no credentials in the plugin.
-    if (started && ephemeralId && existsSync(join(homedir(),'.gemini','antigravity-cli','brain',ephemeralId))) {
-      try { await execute(exe,['conversations','clean','--yes',ephemeralId],{env,cwd,timeout:10000,maxBuffer:64000}); }
+    const cliDataDir = process.env.ANTIGRAVITY_CLI_DATA_DIR || join(homedir(),'.gemini','antigravity-cli');
+    if (started && ephemeralId && existsSync(join(cliDataDir,'brain',ephemeralId))) {
+      try { await execute(exe,['conversations','clean','--yes',ephemeralId],{env,cwd,timeout:10000,killSignal:'SIGKILL',maxBuffer:64000}); }
       catch { agyStats.cleanupIssues++; }
     }
     rmSync(cwd,{recursive:true,force:true});

@@ -36,11 +36,11 @@ const searchPrompt = [
   'quote 必须逐字取自该 id 的 text，保留原标点和数字，不拼接、不改写、不添加省略号。选可辨识的连续片段，建议 12 到 120 字。reason 必须直接点明命中的内容，控制在 40 字左右，不编造原句外的数字，不把进度写成结果。'
 ].join('\n');
 
-function pack(records,budget,limit=Infinity) {
+function pack(records,budget,limit=Infinity,measure=r=>JSON.stringify(r).length) {
   const batches=[];
   let batch=[], chars=0;
   for (const r of records) {
-    const n=JSON.stringify(r).length;
+    const n=measure(r);
     if (batch.length && (chars+n>budget || batch.length>=limit || (r.turn && batch.some(x=>x.turn===r.turn)))) {
       batches.push(batch);batch=[];chars=0;
     }
@@ -79,9 +79,16 @@ export function summaryBatches(turns) {
     const user=redact(visibleUser(t).map(b=>b.text).join('\n'));
     const answer=redact(answerBlocks(t).map(b=>b.text).join('\n'));
     const questions=parts(user,22000), replies=parts(answer,44000);
-    for (const u of questions) for (const a of replies) rows.push({turn:t.turnIndex,u,a,hasAttachment:!!t.attachments?.length});
+    // Avoid pathological Cartesian explosion on extreme turns where both sides split many times.
+    if (questions.length > 1 && replies.length > 2) {
+      const compactAsk = questions[0].slice(0, 12000);
+      for (const a of replies) rows.push({turn:t.turnIndex,u:compactAsk,a,hasAttachment:!!t.attachments?.length});
+      for (const u of questions.slice(1)) rows.push({turn:t.turnIndex,u,a:replies[0],hasAttachment:!!t.attachments?.length});
+    } else {
+      for (const u of questions) for (const a of replies) rows.push({turn:t.turnIndex,u,a,hasAttachment:!!t.attachments?.length});
+    }
   }
-  return pack(rows,78000,16);
+  return pack(rows,78000,16,r=>JSON.stringify(summaryInput([r])[0]).length);
 }
 
 export function semanticBatches(turns) {
@@ -253,21 +260,25 @@ export function summaryInput(records) {
   return records.map(({turn,u,a,hasAttachment})=>({turn,u:numbered(u),a:numbered(a),...(hasAttachment?{hasAttachment}:{})}));
 }
 export function expandSummary(group,source) {
-  if (!source || group?.turn!==source.turn || !Array.isArray(group.pairs)) return null;
+  const groupTurn=typeof group?.turn==='string' && /^[1-9]\d{0,4}$/.test(group.turn)?Number(group.turn):group?.turn;
+  if (!source || groupTurn!==source.turn || !Array.isArray(group.pairs)) return null;
   function cite(lines,id) {
     if (Number.isSafeInteger(id) && id>0) return lines[id];
-    if (typeof id==='string' && id.trim() && id.length<=540 &&
-        Object.values(lines).some(text=>text.includes(id))) return id;
+    if (typeof id==='string') {
+      const trimmed=id.trim();
+      if (/^[1-9]\d{0,3}$/.test(trimmed) && lines[Number(trimmed)]) return lines[Number(trimmed)];
+      if (trimmed && id.length<=540 && Object.values(lines).some(text=>text.includes(id))) return id;
+    }
   }
   const pairs=group.pairs.slice(0,49).map(p=>{
-    if (!p || !Array.isArray(p.e) || p.e.length>3) return null;
+    if (!p || !Array.isArray(p.e)) return null;
     const uQuote=cite(source.u,p.u);
-    if (!uQuote && !(source.hasAttachment && !Object.keys(source.u).length && p.u===0)) return null;
-    const evidence=p.e.map(id=>({quote:cite(source.a,id)}));
+    if (!uQuote && !(source.hasAttachment && !Object.keys(source.u).length && (p.u===0 || p.u==='0'))) return null;
+    const evidence=p.e.slice(0,3).map(id=>({quote:cite(source.a,id)}));
     if (evidence.some(e=>!e.quote)) return null;
     return {ask:p.q,answer:p.a,status:p.s,uQuote,evidence,briefAsk:p.k,briefAnswer:p.b};
-  });
-  return {turn:group.turn,pairs};
+  }).filter(Boolean);
+  return {turn:groupTurn,pairs};
 }
 
 // Parse only closed turn objects under the first "turns" array. Display is
@@ -395,9 +406,15 @@ export async function inferenceModel(models,choice,recent,readLive,signal){
 const activeBatches=new Set();
 export async function eachBatch(batches,signal,processBatch) {
   let next=0,failure;
+  const aborted = signal ? new Promise(resolve => {
+    if (signal.aborted) return resolve();
+    signal.addEventListener('abort', () => resolve(), {once: true});
+  }) : null;
   const worker=async()=>{
     while (next<batches.length && !failure && !signal.aborted) {
-      while (activeBatches.size>=2) await Promise.race(activeBatches);
+      while (activeBatches.size>=2 && !signal.aborted) {
+        await Promise.race(aborted ? [...activeBatches, aborted] : activeBatches);
+      }
       if (signal.aborted || failure || next>=batches.length) return;
       const index=next++;
       const task=Promise.resolve().then(()=>{
@@ -597,10 +614,13 @@ export class RecapIntelligence {
     if (choice.length>128 || !/^[a-zA-Z0-9_.:/-]+$/.test(choice)) return fail('请选择有效模型。');
     const focus=p.turn ?? 0;
     if (!Number.isInteger(focus) || focus<0 || focus>parsed.turns.length) return fail('未找到该轮。');
+    const sinceTurn=p.sinceTurn ?? 0;
+    if (!Number.isInteger(sinceTurn) || sinceTurn<0 || sinceTurn>=parsed.turns.length || (focus>0 && sinceTurn>0))
+      return fail('未找到有效的增量起始轮次。');
     const reservationId=p.reservationId ?? '';
     if(typeof reservationId!=='string' || (reservationId && (!/^[a-f0-9]{32}$/.test(reservationId) || p.deferStart!==true)))
       return fail('本次请求编号无效，请重新打开复盘。');
-    const key=JSON.stringify([cid,parsed.fingerprint,action,query,choice,focus]);
+    const key=JSON.stringify([cid,parsed.fingerprint,action,query,choice,focus,sinceTurn]);
     const active=[...this.jobs.values()].filter(j=>j.state==='running');
     const same=active.find(j=>j.key===key && j.reservationId===reservationId && !j.abort.signal.aborted);
     if(this.runningEquivalent(key) && !same) return fail('相同任务已经在运行，请等待完成。');
@@ -610,7 +630,7 @@ export class RecapIntelligence {
     }
     if (active.filter(j=>!j.abort.signal.aborted).length>=3) return fail('已有三项任务在运行，请稍后再试。');
     for (const [id,j] of this.jobs) if (j.state!=='running' && (Date.now()-j.started>1800000 || this.jobs.size>=18)) this.jobs.delete(id);
-    const job={cid,key,focus,query,choice,action,reservationId,sequence:++this.sequence,fingerprint:parsed.fingerprint,id:randomUUID(),abort:new AbortController(),started:Date.now(),
+    const job={cid,key,focus,sinceTurn,query,choice,action,reservationId,sequence:++this.sequence,fingerprint:parsed.fingerprint,id:randomUUID(),abort:new AbortController(),started:Date.now(),
       phases:new Map(),previews:new Map(),reviewTurns:[],received:0,totalTurns:0,firstTextMs:null,firstPreviewMs:null,
       revision:1,state:'running',entries:[],hits:[],planned:0,done:0,reused:0,issues:[],model:null};
     this.jobs.set(job.id,job);
@@ -668,8 +688,8 @@ export class RecapIntelligence {
       const key=this.cacheKey(parsed.conversationId,model,t);
       if (this.summaryWrites.get(key)>sequence) continue;
       if (entry.partial || entry.needsReview || !entry.pairs.length) {
-        if (!focus) continue;
-        this.cache.delete(key);
+        // Never wipe a previously verified complete cache entry on a partial/failed rerun.
+        continue;
       } else keep(this.cache,key,entry,600);
       // A late reply from an older full run must not undo this decision.
       this.summaryWrites.set(key,sequence);
@@ -683,7 +703,7 @@ export class RecapIntelligence {
         throw Error('本次复盘面板已长时间断开，后续请求已停止。请重新打开复盘。');
       }
     };
-    const turns=j.action==='summary'?parsed.turns.filter(t=>(!j.focus || t.turnIndex===j.focus) && canSummarize(t)):[];
+    const turns=j.action==='summary'?parsed.turns.filter(t=>(!j.focus || t.turnIndex===j.focus) && (!j.sinceTurn || t.turnIndex>j.sinceTurn) && canSummarize(t)):[];
     j.totalTurns=turns.length;
     if (j.action==='summary' && !turns.length) {j.issues.push('还没有可复盘的最终答复。');return;}
     // Fully cached manual requests need no metadata round-trip. A live

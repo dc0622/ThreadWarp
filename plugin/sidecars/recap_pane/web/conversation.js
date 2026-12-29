@@ -60,7 +60,11 @@ function sideBlock(ts,side,data,aiInfo,match) {
   const key=anchor?registerRef(anchor,who):null;
   const link=anchor ? '<button type="button" data-ref="'+key+'" class="chip-btn read-source" title="'+esc(tip)+
     '" aria-label="查看第 '+ts.turnIndex+' 轮'+who+'原文">原文'+icon('ic-pop')+'</button>' : '';
-  const matching=match?refChip(match,icon('ic-target')+'原文 · '+marked(match.exactQuote),'chip-btn search-hit'):'';
+  const hitBadge=match?.hitCount>1?' ('+match.hitCount+'处)':'';
+  const matchHtml=match?(typeof match.contextBefore==='string' && typeof match.contextAfter==='string'
+    ? esc(match.contextBefore)+'<mark>'+esc(match.exactQuote)+'</mark>'+esc(match.contextAfter)
+    : marked(match.exactQuote)):'';
+  const matching=match?refChip(match,icon('ic-target')+'原文'+hitBadge+' · '+matchHtml,'chip-btn search-hit'):'';
   const details=state.tier==='detailed' && aiInfo ? anchors.map(ref=>{
     const excerpt=cleanExcerpt(ref.exactQuote,190);
     if (!excerpt || excerpt===data.text) return '';
@@ -97,10 +101,13 @@ function renderTurn(ts,bm) {
   const source=!enhanced?'':provisional?'AI 预览':enhanced.localCount?
     (enhanced.pairs.every(p=>p.source==='local'||p.status==='unchecked')?'本地摘录':'含本地摘录'):
     review?'部分待核对':'AI 复盘';
+  const pinned=isPinned(num);
   const mark='<div class="marker"><span class="num">'+smallLabel(num)+'</span>'+
     (source?'<span class="source-tag">'+icon('ic-spark')+source+'</span>':'')+
-    '<button type="button" class="bookmark-btn" data-bookmark="'+num+'" aria-pressed="'+(bm===num)+'" title="标记已读至此轮">'+
-    icon('ic-save')+'<span>'+(bm===num?'已读至此':'标记已读')+'</span></button></div>';
+    '<button type="button" class="bookmark-btn" data-bookmark="'+num+'" aria-pressed="'+(bm===num)+'" title="标记已读至此轮 · 快捷键 b">'+
+    icon('ic-save')+'<span>'+(bm===num?'已读至此':'标记已读')+'</span></button>'+
+    '<button type="button" class="pin-btn" data-pin="'+num+'" aria-pressed="'+pinned+'" title="'+(pinned?'取消收藏':'收藏此轮')+' · 快捷键 p">'+
+    icon('ic-pin')+'<span>'+(pinned?'已收藏':'收藏')+'</span></button></div>';
   const local=(obj)=>({text:obj[state.tier],links:obj.links?.[state.tier],anchors:obj.anchors});
   const pairs=enhanced?.pairs?.length?enhanced.pairs:ts.localPairs?.length?ts.localPairs:[null];
   const unpaired=pairs.filter(p=>p?.status==='unchecked');
@@ -251,12 +258,21 @@ function renderMatches() {
   return '<section class="matches"><div class="lead">'+caption+' · '+hits.length+' 条<button class="text-link" data-action="reset-filters">返回对话</button></div>'+
     '<h2>'+esc(query)+'</h2>'+ (hits.length?hits.map(resultCard).join(''):'<div class="empty">没有找到足够相关的原话。</div>')+'</section>';
 }
+function matchesChatFilter(ts, filter) {
+  if (!filter || filter === 'all') return true;
+  if (filter === 'pinned') return isPinned(ts.turnIndex);
+  if (filter === 'changed') return ts.aiSide.displayBadge === 'executed_change' || entryFor(ts.turnIndex)?.pairs?.some(p => p.status === 'changed');
+  if (filter === 'failed') return ts.replyState === 'interrupted' || (ts.aiSide.evidenceSummary || []).some(e => e.outcomeStatus === 'failed');
+  if (filter === 'attached') return (ts.attachments?.length || 0) > 0 || (ts.quotedReferences?.length || 0) > 0;
+  return true;
+}
 function renderChatView() {
   if (smart.results) return renderMatches();
   const bm=state.sinceBookmark?getBookmark():0;
   const review=smart.pendingOnly==='review';
   const matches=(state.recap.turnSummaries||[]).filter(ts=>{
     if (smart.pendingOnly && !(review?needsVerification(ts):needsReply(ts))) return false;
+    if (!smart.pendingOnly && state.chatFilter && state.chatFilter !== 'all' && !matchesChatFilter(ts, state.chatFilter)) return false;
     if (!state.query || state.searchHits.has(ts.turnIndex)) return true;
     const u=ts.userSide,a=ts.aiSide;
     return [u.brief,u.medium,u.detailed,a.brief,a.medium,a.detailed].some(v=>contains(v)) ||

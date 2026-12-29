@@ -559,15 +559,28 @@ function extractConceptAndFileTokens(text) {
   return { concepts, fileStems, identTokens, zhBigrams };
 }
 
+const tokenCache = new Map();
+function cachedConceptAndFileTokens(text) {
+  const key = String(text || '');
+  const hit = tokenCache.get(key);
+  if (hit) return hit;
+  const val = extractConceptAndFileTokens(key);
+  if (tokenCache.size >= 1024) tokenCache.clear();
+  tokenCache.set(key, val);
+  return val;
+}
+
 function topicSimilarity(a, b) {
-  const ta = extractConceptAndFileTokens(a);
-  const tb = extractConceptAndFileTokens(b);
+  const ta = cachedConceptAndFileTokens(a);
+  const tb = cachedConceptAndFileTokens(b);
 
   // Strong bonus when sharing concrete file stems or specific concepts
   let sharedConcepts = 0;
   for (const c of ta.concepts) if (!broadTopics.has(c) && tb.concepts.has(c)) sharedConcepts++;
   let sharedStems = 0;
   for (const st of ta.fileStems) if (tb.fileStems.has(st)) sharedStems++;
+  // Distinct concrete files (e.g. svc_1.ts vs svc_2.ts) with zero overlapping file stems must not collapse into one item.
+  if (ta.fileStems.size > 0 && tb.fileStems.size > 0 && sharedStems === 0) return 0;
 
   // Disjoint explicit competing sub-objects (e.g. csv vs pdf, virtual_scroll vs sticky_col, pool vs index) MUST NOT merge!
   const exclusivePairs = [
@@ -1616,19 +1629,27 @@ export class RecapCache {
       const minLen = Math.min(prev.prefixHashes.length, newPrefixHashes.length);
       while (commonLen < minLen && prev.prefixHashes[commonLen] === newPrefixHashes[commonLen]) commonLen++;
 
-      if (commonLen === prev.prefixHashes.length && newPrefixHashes.length === prev.prefixHashes.length && prev.recap.fingerprint === parsed.fingerprint) {
-        return {
-          ...prev.recap,
-          cacheMeta: { refreshMode: 'cached_unchanged', reusedTurnCount: turns.length, rebuiltTurnCount: 0, divergedAtTurn: null },
-        };
-      }
-      if (commonLen === prev.prefixHashes.length && newPrefixHashes.length > prev.prefixHashes.length) {
+      if (commonLen === prev.prefixHashes.length && newPrefixHashes.length === prev.prefixHashes.length) {
+        if (prev.recap.fingerprint === parsed.fingerprint) {
+          return {
+            ...prev.recap,
+            cacheMeta: { refreshMode: 'cached_unchanged', reusedTurnCount: turns.length, rebuiltTurnCount: 0, divergedAtTurn: null },
+          };
+        }
+        refreshMode = 'metadata_refresh';
+        reusedTurnCount = commonLen;
+        turnSummaries = prev.turnSummaries.slice(0, commonLen);
+      } else if (commonLen === prev.prefixHashes.length && newPrefixHashes.length > prev.prefixHashes.length) {
         refreshMode = 'incremental_append';
         reusedTurnCount = commonLen;
         turnSummaries = [...prev.turnSummaries.slice(0, commonLen), ...turns.slice(commonLen).map((t) => summarizeTurn(t))];
+      } else if (commonLen === newPrefixHashes.length && newPrefixHashes.length < prev.prefixHashes.length) {
+        refreshMode = 'truncated_rollback';
+        reusedTurnCount = commonLen;
+        turnSummaries = prev.turnSummaries.slice(0, commonLen);
       } else {
         refreshMode = 'fork_or_edit_rebuild';
-        divergedAtTurn = commonLen + 1;
+        divergedAtTurn = Math.min(turns.length, commonLen + 1);
         reusedTurnCount = commonLen;
         turnSummaries = [...prev.turnSummaries.slice(0, commonLen), ...turns.slice(commonLen).map((t) => summarizeTurn(t))];
       }

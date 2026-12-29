@@ -119,6 +119,8 @@ const state = {
   pendingNewTurns: 0,
   view: 'chat', // chat | decisions | history
   tier: 'medium', // brief | medium | detailed
+  chatFilter: 'all', // all | changed | failed | attached | pinned
+  exportScope: 'full', // full | decisions | delta
   decisionFilter: 'active', // active | pending | deferred | closed | all
   moduleFilter: 'all',
   sinceBookmark: false,
@@ -133,11 +135,68 @@ const state = {
   activeDrawerTurn: 0,
   activeDrawerSpeaker: 'user',
   activeDrawerTotalTurns: 0,
+  drawerOwner: null,
   copySeq: 0,
   lastCacheNote: '',
+  pollInFlight: false,
+  kbdTurn: 0,
 };
 
 const storageKey = (convId) => `recap:v1:${convId}:bookmark`;
+const pinStorageKey = (convId) => `recap:v1:${convId}:pins`;
+const LRU_INDEX_KEY = 'recap:v1:lru';
+
+function touchStorageLru(convId) {
+  if (!convId) return;
+  try {
+    const raw = JSON.parse(localStorage.getItem(LRU_INDEX_KEY) || '[]');
+    const list = Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && id !== convId) : [];
+    list.push(convId);
+    while (list.length > 64) {
+      const evicted = list.shift();
+      try {
+        localStorage.removeItem(storageKey(evicted));
+        localStorage.removeItem(pinStorageKey(evicted));
+      } catch {}
+    }
+    localStorage.setItem(LRU_INDEX_KEY, JSON.stringify(list));
+  } catch {}
+}
+
+function getPins(convId = state.boundConvId) {
+  if (!convId) return [];
+  try {
+    const raw = JSON.parse(localStorage.getItem(pinStorageKey(convId)) || '[]');
+    if (!Array.isArray(raw)) return [];
+    return [...new Set(raw.filter((n) => Number.isInteger(n) && n >= 1))].sort((a, b) => a - b);
+  } catch {
+    return [];
+  }
+}
+
+function isPinned(turnNum, convId = state.boundConvId) {
+  return getPins(convId).includes(turnNum);
+}
+
+function togglePin(turnNum) {
+  if (!state.boundConvId || !Number.isInteger(turnNum) || turnNum < 1) return;
+  const current = new Set(getPins(state.boundConvId));
+  if (current.has(turnNum)) current.delete(turnNum);
+  else current.add(turnNum);
+  const next = [...current].sort((a, b) => a - b);
+  try {
+    if (next.length) {
+      touchStorageLru(state.boundConvId);
+      localStorage.setItem(pinStorageKey(state.boundConvId), JSON.stringify(next));
+    } else {
+      localStorage.removeItem(pinStorageKey(state.boundConvId));
+      if (state.chatFilter === 'pinned') state.chatFilter = 'all';
+    }
+  } catch {
+    toast('本地存储空间不足，无法保存收藏状态。');
+  }
+  retainPlace();
+}
 
 function getBookmarkRecord(convId = state.boundConvId) {
   if (!convId) return null;
@@ -170,11 +229,14 @@ function writeBookmarkRecord(convId, record) {
   if (!convId) return;
   try {
     if (record && Number.isInteger(record.turn) && record.turn >= 1) {
+      touchStorageLru(convId);
       localStorage.setItem(storageKey(convId), JSON.stringify(record));
     } else {
       localStorage.removeItem(storageKey(convId));
     }
-  } catch {}
+  } catch {
+    toast('本地存储空间不足，无法保存已读位置。');
+  }
 }
 
 function setBookmark(turnNum) {
@@ -189,8 +251,10 @@ function setBookmark(turnNum) {
     writeBookmarkRecord(state.boundConvId, null);
     state.sinceBookmark = false;
   }
+  // Compute delta locally so toggling a bookmark never interrupts an active AI job.
   if (state.recap) {
-    refreshRecap({ force: false, silent: true });
+    state.delta = turnNum > 0 ? computeLocalDelta(state.recap, turnNum) : null;
+    retainPlace();
   } else {
     render();
   }
@@ -293,6 +357,8 @@ function resetForSessionSwitch(nextConvId) {
     $('turn-rail').hidden = true;
     $('turn-rail').innerHTML = '';
   }
+  if ($('export-status')) $('export-status').textContent = '';
+  if ($('compat-summary')) $('compat-summary').textContent = '点击下方按钮检查 Node、CLI 与增强模式状态。';
 
   state.boundConvId = nextConvId;
   state.phase = 'boot';
@@ -303,6 +369,8 @@ function resetForSessionSwitch(nextConvId) {
   state.pendingNewTurns = 0;
   state.errorText = '';
   state.sinceBookmark = false;
+  state.chatFilter = 'all';
+  state.kbdTurn = 0;
   state.decisionFilter = 'active';
   state.moduleFilter = 'all';
   state.lastCacheNote = '';
@@ -454,13 +522,14 @@ async function refreshRecap({ force = false, silent = false, reqGenOverride = nu
 }
 
 async function pollIndexChanges() {
-  if (document.hidden) return;
+  if (document.hidden || state.pollInFlight) return;
   const convId = readBoundConversationId();
   if (convId !== state.boundConvId) {
     await loadIndexAndMaybeRecap({ autoGenerate: !lazyInitMode });
     return;
   }
   if (!convId || !state.recap) return;
+  state.pollInFlight = true;
   const expectedGen = state.requestGen;
   try {
     const qs = new URLSearchParams({ conversationId: convId, etag: state.recap.fingerprint });
@@ -471,7 +540,9 @@ async function pollIndexChanges() {
       state.pendingNewTurns = diff > 0 ? diff : -1; // -1 means edit/fork/update on existing turns
       renderBanners();
     }
-  } catch {}
+  } catch {} finally {
+    state.pollInFlight = false;
+  }
 }
 
 // =========================================================================
@@ -480,11 +551,15 @@ async function pollIndexChanges() {
 const contains = (s, q = state.query) => String(s ?? '').toLowerCase().includes(q.toLowerCase());
 function marked(text) {
   if (!state.query) return esc(text);
-  const re = new RegExp(`(${state.query.replace(/[.*+?^$()|[\]\\]/g, '\\$&')})`, 'giu');
-  return String(text ?? '')
-    .split(re)
-    .map((p, i) => (i % 2 ? `<mark>${esc(p)}</mark>` : esc(p)))
-    .join('');
+  try {
+    const re = new RegExp(`(${state.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'giu');
+    return String(text ?? '')
+      .split(re)
+      .map((p, i) => (i % 2 ? `<mark>${esc(p)}</mark>` : esc(p)))
+      .join('');
+  } catch {
+    return esc(text);
+  }
 }
 
 function registerRef(anchor, label) {
@@ -569,7 +644,23 @@ function renderTopMeta() {
 
   const bm = getBookmark();
   const controls = [];
-  if (state.view === 'decisions' && state.recap) {
+  if (state.view === 'chat' && state.recap && !smart.results) {
+    const turns = state.recap.turnSummaries || [];
+    const pinCount = turns.filter((t) => isPinned(t.turnIndex)).length;
+    const changedCount = turns.filter((t) => matchesChatFilter(t, 'changed')).length;
+    const failedCount = turns.filter((t) => matchesChatFilter(t, 'failed')).length;
+    const attachedCount = turns.filter((t) => matchesChatFilter(t, 'attached')).length;
+    const chatOpts = [
+      ['changed', `改动 ${changedCount}`, changedCount],
+      ['failed', `报错/中断 ${failedCount}`, failedCount],
+      ['attached', `附件/引用 ${attachedCount}`, attachedCount],
+      ['pinned', `收藏 ${pinCount}`, pinCount],
+    ].filter(([, , n]) => n > 0);
+    if (chatOpts.length) {
+      controls.push(`<button type="button" data-cfilter="all" aria-pressed="${state.chatFilter === 'all' && !smart.pendingOnly}">全部 ${turns.length}</button>`);
+      controls.push(...chatOpts.map(([k, l]) => `<button type="button" data-cfilter="${k}" aria-pressed="${state.chatFilter === k && !smart.pendingOnly}">${esc(l)}</button>`));
+    }
+  } else if (state.view === 'decisions' && state.recap) {
     const viewData = state.recap.effectiveDecisionsView;
     const opts = [
       ['active', `生效 ${viewData.activeIds.length}`],
@@ -589,11 +680,13 @@ function renderTopMeta() {
   }
   if (bm > 0 && state.recap) {
     const d = state.delta;
+    const newCount = d?.newTurns?.length || 0;
     const deltaLabel = d
-      ? `仅看 T${bm} 后变化 (+${d.newTurns.length}轮/${d.addedItemIds.length + d.changedItemIds.length}项)`
+      ? `仅看 T${bm} 后变化 (+${newCount}轮/${d.addedItemIds.length + d.changedItemIds.length}项)`
       : `仅看 T${bm} 后变化`;
     controls.push(
       `<button type="button" data-action="toggle-since" aria-pressed="${state.sinceBookmark}">${esc(deltaLabel)}</button>`,
+      ...(newCount > 0 ? [`<button type="button" data-assist="summary" data-since-turn="${bm}" title="仅对第 ${bm} 轮之后的新增 ${newCount} 轮发起 AI 复盘，节省额度">AI 复盘新增 ${newCount} 轮</button>`] : []),
       `<button type="button" data-action="clear-bookmark">清除已读</button>`,
     );
   }
@@ -791,6 +884,7 @@ function setCopyPermission({ allowed, quote = '', rawQuote = '', convId = '', me
 function renderDrawerBlocks(data, selectedOffset = null) {
   const source = document.createElement('div');
   source.className = 'drawer-source';
+  source.tabIndex = 0;
   source.setAttribute('role', 'region');
   source.setAttribute('aria-label', data.speaker === 'user' ? '你的原文' : 'AI 回复原文');
   const metadata = document.createDocumentFragment();
@@ -901,20 +995,37 @@ function invalidateDrawer() {
   smart.drawerSource=null;
 }
 function closeDrawer(){
+  const owner = state.drawerOwner;
+  state.drawerOwner = null;
   invalidateDrawer();
   $('drawer').close();
+  if (owner && owner.isConnected && typeof owner.focus === 'function') {
+    try { owner.focus({ preventScroll: true }); } catch {}
+  }
 }
 async function openOriginalDrawer(linkEntry) {
   const convId = readBoundConversationId();
   if (!convId || state.boundConvId !== convId || !linkEntry?.anchor) return;
   const anc = linkEntry.anchor;
   const reqGen = state.requestGen;
+  const wasOpen = $('drawer').open;
+  if (!wasOpen && document.activeElement && !$('drawer').contains(document.activeElement)) {
+    state.drawerOwner = document.activeElement;
+  }
+  const prevSnapshot = wasOpen ? {
+    source: smart.drawerSource,
+    allowed: state.activeQuoteAllowed,
+    quote: state.activeQuote,
+    rawQuote: state.activeRawQuote,
+    convId: state.activeQuoteConvId,
+    status: $('drawer-status').textContent,
+  } : null;
   invalidateDrawer();
   const drawerGen=state.drawerReqGen;
   const controller=state.drawerController=new AbortController();
   state.drawerTarget=anc.turnIndex;
   resetDrawerDetails();
-  if($('drawer').open){
+  if(wasOpen){
     setCopyPermission({allowed:false,message:'正在读取所选原文…'});
     $('drawer-status').textContent='正在读取第 '+anc.turnIndex+' 轮…';
     $('drawer-candidates').hidden=true;
@@ -960,6 +1071,7 @@ async function openOriginalDrawer(linkEntry) {
 
     const candBar = $('drawer-candidates');
     candBar.hidden = true;
+    candBar.onclick = null;
     candBar.innerHTML = '';
 
     let canCopy = false;
@@ -969,10 +1081,11 @@ async function openOriginalDrawer(linkEntry) {
       $('drawer-status').textContent = '原文已变更，旧坐标已失效（已禁止高亮与复制旧引用），请刷新重新索引。';
       copyLockMsg = '原文已修改，旧引用已失效，禁止复制。';
     } else if (res?.status === 'ambiguous_user_pick_required') {
+      const shownCandidates = res.candidates.slice(0, 50);
       $('drawer-status').textContent = `同块存在 ${res.candidates.length} 处重复命中，请先手动选定目标位置：`;
       copyLockMsg = '存在多处同名命中，请先选定具体位置再复制。';
       candBar.hidden = false;
-      candBar.innerHTML = `<span>存在多处命中：</span>${res.candidates
+      candBar.innerHTML = `<span>存在多处命中${res.candidates.length > 50 ? `（显示前 50/${res.candidates.length} 处）` : ''}：</span>${shownCandidates
         .map((off, i) => `<button type="button" class="icon-btn" data-pick-offset="${off}">位置 ${i + 1}（第 ${off + 1} 字）</button>`)
         .join('')}`;
       candBar.onclick = (ev) => {
@@ -1018,8 +1131,13 @@ async function openOriginalDrawer(linkEntry) {
     if (reqGen !== state.requestGen || drawerGen !== state.drawerReqGen || readBoundConversationId() !== convId) return;
     const message='读取原文失败，请刷新后重试。';
     $('status-bar').textContent=message;
-    if($('drawer').open)$('drawer-status').textContent=message;
-    else toast(message);
+    if($('drawer').open){
+      if (prevSnapshot?.allowed && prevSnapshot.convId === convId) {
+        smart.drawerSource = prevSnapshot.source;
+        setCopyPermission({ allowed: true, quote: prevSnapshot.quote, rawQuote: prevSnapshot.rawQuote, convId });
+      }
+      $('drawer-status').textContent=message;
+    } else toast(message);
   } finally {
     if(drawerGen===state.drawerReqGen){
       state.drawerTarget=0;
@@ -1207,7 +1325,25 @@ document.addEventListener('click', (e) => {
   }
   if (d.tier) {
     state.tier = d.tier;
+    try { localStorage.setItem('recap:tier:v1', state.tier); } catch {}
     retainPlace();
+    return;
+  }
+  if (d.cfilter) {
+    smart.pendingOnly = false;
+    state.chatFilter = d.cfilter;
+    render();
+    return;
+  }
+  if (d.pin) {
+    togglePin(Number(d.pin));
+    return;
+  }
+  if (d.exportScope) {
+    state.exportScope = d.exportScope;
+    for (const el of document.querySelectorAll('[data-export-scope]')) {
+      el.setAttribute('aria-pressed', String(el.dataset.exportScope === state.exportScope));
+    }
     return;
   }
   if (d.dfilter) {
@@ -1244,6 +1380,7 @@ document.addEventListener('click', (e) => {
   if (d.action === 'clear-bookmark') return setBookmark(0);
   if (d.action === 'reset-filters') {
     smart.pendingOnly=false;
+    state.chatFilter = 'all';
     state.query = '';
     searchOriginals();
     $('search-input').value = '';
@@ -1254,15 +1391,144 @@ document.addEventListener('click', (e) => {
   }
 });
 
-// React cleanly to panel reopen, tab focus, or host session switch
+// =========================================================================
+// Structured Markdown Export & Read-Only Environment Compatibility Check
+// =========================================================================
+function buildMarkdownExport(scope = state.exportScope) {
+  const recap = state.recap;
+  if (!recap) return '';
+  const shortId = state.boundConvId ? state.boundConvId.slice(0, 8) : 'session';
+  const bm = getBookmark();
+  const lines = [];
+  const titleMap = { full: '对话复盘', decisions: '决定与待确认清单', delta: bm > 0 ? `第 ${bm} 轮后增量简报` : '对话复盘' };
+  lines.push(`# ThreadWarp ${titleMap[scope] || '对话复盘'} (#${shortId})`, '');
+  lines.push(`- 轮次：共 ${recap.analyzedThroughTurn} 轮${bm > 0 ? ` · 已读基准 T${bm}` : ''}`);
+  if (smart.entriesModel?.label) lines.push(`- 复盘引擎：${smart.entriesModel.label}（AI 已核对 ${smart.pairs.size} 轮）`);
+  else lines.push('- 复盘引擎：本地离线摘要');
+  lines.push('');
+
+  if (scope === 'decisions' || scope === 'delta') {
+    const view = recap.effectiveDecisionsView || {};
+    const items = (recap.items || []).filter((it) => scope !== 'delta' || bm === 0 || it.lastUpdatedAtTurn > bm);
+    const groups = [
+      ['当前生效', new Set(view.activeIds || [])],
+      ['待确认', new Set(view.pendingConfirmationIds || [])],
+      ['已暂缓', new Set(view.deferredIds || [])],
+    ];
+    for (const [heading, idSet] of groups) {
+      const subset = items.filter((it) => idSet.has(it.id));
+      if (!subset.length) continue;
+      lines.push(`## ${heading}（${subset.length}）`, '');
+      for (const it of subset) {
+        lines.push(`- **[${it.module}] ${it.title}**（T${it.lastUpdatedAtTurn}）：${it.currentStatement}`);
+      }
+      lines.push('');
+    }
+    if (scope === 'decisions') return lines.join('\n').trim() + '\n';
+  }
+
+  const turns = (recap.turnSummaries || []).filter((ts) => scope !== 'delta' || bm === 0 || ts.turnIndex > bm);
+  lines.push(scope === 'delta' && bm > 0 ? `## 第 ${bm} 轮后新增问答（${turns.length} 轮）` : `## 逐轮问答（${turns.length} 轮）`, '');
+  for (const ts of turns) {
+    const enhanced = entryFor(ts.turnIndex);
+    const pairs = enhanced?.pairs?.length ? enhanced.pairs : ts.localPairs?.length ? ts.localPairs : null;
+    lines.push(`### 第 ${String(ts.turnIndex).padStart(2, '0')} 轮${isPinned(ts.turnIndex) ? ' ★' : ''}`);
+    if (pairs) {
+      for (const p of pairs) {
+        const tag = p.label ? `[${p.label}] ` : '';
+        lines.push(`- **问**：${p.ask}`);
+        lines.push(`- **答**：${tag}${p.answer}`);
+      }
+    } else {
+      lines.push(`- **问**：${ts.userSide[state.tier] || ts.userSide.medium}`);
+      lines.push(`- **答**：${ts.aiSide[state.tier] || ts.aiSide.medium}`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n').trim() + '\n';
+}
+
+async function runCompatCheck() {
+  const box = $('compat-summary');
+  if (!box) return;
+  box.textContent = '正在检查运行环境与 Antigravity 兼容性…';
+  try {
+    const res = await postTo('compat', { conversationId: state.boundConvId });
+    if (!res?.ok) throw Error('自检失败');
+    const bridgeMap = {
+      ok: '已连接增强模式',
+      pane_not_open: '端口就绪，侧栏待同步',
+      attaching: '正在连接主窗口',
+      no_devtools_port: '标准侧栏（未开增强端口）',
+      retired: '已换版，请重启客户端',
+      standalone: '独立预览模式',
+      unsupported_platform: '当前系统仅支持标准模式',
+    };
+    const rows = [
+      ['插件版本', `v${res.version}${res.versionAligned ? '（与磁盘一致）' : `（磁盘 v${res.installedVersion}，需重启）`}`, res.versionAligned],
+      ['Node.js', `v${res.node}`, res.nodeOk],
+      ['Antigravity', res.antigravityVersion || '未检测', true],
+      ['官方 CLI (agy)', res.cliAvailable ? '可用' : '未找到（仅本地模式）', res.cliAvailable],
+      ['会话目录', res.storageReady ? '只读就绪' : '未检测到 brain/', res.storageReady],
+      ['主对话桥接', bridgeMap[res.bridge?.reason] || (res.bridge?.connected ? '已连接' : '标准模式'), res.bridge?.reason !== 'retired'],
+    ];
+    box.innerHTML = rows.map(([k, v, ok]) =>
+      `<div class="compat-row"><span>${esc(k)}</span><b class="${ok ? 'compat-ok' : 'compat-warn'}">${esc(v)}</b></div>`
+    ).join('');
+  } catch {
+    box.textContent = '无法读取环境信息，请刷新复盘后重试。';
+  }
+}
+
+if ($('export-copy')) {
+  $('export-copy').onclick = async () => {
+    const md = buildMarkdownExport(state.exportScope);
+    if (!md) return;
+    const status = $('export-status');
+    const res = await copyLightQuoteWithVerify(md, { container: $('tool-panel') });
+    if (res.ok) {
+      status.textContent = `已复制 Markdown（${md.length} 字），可直接粘贴。`;
+      toast('已复制 Markdown 复盘');
+    } else {
+      status.textContent = '剪贴板写入受限，请改用下方「下载 .md 文件」。';
+    }
+  };
+}
+if ($('export-download')) {
+  $('export-download').onclick = () => {
+    const md = buildMarkdownExport(state.exportScope);
+    if (!md) return;
+    const shortId = (state.boundConvId || 'session').slice(0, 8).replace(/[^a-zA-Z0-9_-]/g, '');
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `threadwarp-${shortId}-${state.exportScope}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('export-status').textContent = `已开始下载 ${a.download}`;
+  };
+}
+if ($('compat-check')) {
+  $('compat-check').onclick = () => void runCompatCheck();
+}
+
+// React cleanly to panel reopen, tab focus, or host session switch (debounced)
+let resumeDebounce;
 const onResumeCheck = () => {
   if (document.hidden) return;
-  const curId = readBoundConversationId();
-  if (curId !== state.boundConvId) {
-    loadIndexAndMaybeRecap({ autoGenerate: !lazyInitMode });
-  } else {
-    pollIndexChanges();
-  }
+  clearTimeout(resumeDebounce);
+  resumeDebounce = setTimeout(() => {
+    if (document.hidden) return;
+    const curId = readBoundConversationId();
+    if (curId !== state.boundConvId) {
+      loadIndexAndMaybeRecap({ autoGenerate: !lazyInitMode });
+    } else {
+      pollIndexChanges();
+    }
+  }, 140);
 };
 document.addEventListener('visibilitychange', onResumeCheck);
 window.addEventListener('focus', onResumeCheck);
@@ -1418,7 +1684,7 @@ function installUpdateControls() {
       ]);
       if(active!==task)return;
       if(!result || !Object.hasOwn(labels,result.state) || result.current!==runtimeVersion ||
-        (result.latest && (typeof result.latest!=='string' || !/^\d+\.\d+\.\d+$/.test(result.latest))) ||
+        (result.latest && (typeof result.latest!=='string' || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(result.latest))) ||
         (result.state==='available' && (!result.latest || result.ok!==true)))throw Error();
       // Other windows share these preferences. Retire a muted or superseded
       // offer without writing a new snooze over the other window's choice.
@@ -1479,9 +1745,10 @@ function installUpdateControls() {
     if(!card.hidden && !card.contains(e.target) && !entry.contains(e.target) && !brand.contains(e.target))dismiss();
   },true);
   document.addEventListener('keydown',e=>{
-    if(card.hidden)return;
+    if(card.hidden || $('drawer').open)return;
     if(e.key==='Escape' && !e.isComposing){
       e.preventDefault();
+      e.stopPropagation();
       dismiss(card.contains(e.target));
     }else if((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==='f')dismiss();
     else if(e.key==='Tab' && card.contains(e.target)){

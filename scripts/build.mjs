@@ -76,7 +76,7 @@ for (const { full, rel } of srcFiles) {
 const pluginJson = JSON.parse(reviewed.get('plugin.json'));
 const PLUGIN_NAME = pluginJson.name;
 const VERSION = pluginJson.version;
-assert(/^\d+\.\d+\.\d+$/.test(VERSION),'Invalid plugin version');
+assert(/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(VERSION),'Invalid plugin version');
 assert.equal(JSON.parse(reviewed.get('sidecars/recap_pane/package.json')).version,VERSION);
 assert.equal(PLUGIN_NAME,'conversation-recap-sidecar','Unexpected plugin name');
 const ZIP_NAME = `${PLUGIN_NAME}-v${VERSION}.zip`;
@@ -99,7 +99,7 @@ try {
     const dest = path.join(OUT_PLUGIN_DIR, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, reviewed.get(rel), {flag:'wx'});
-    if (/\.[cm]?js$/.test(rel)) execFileSync(process.execPath, ['--check',dest], {stdio:'pipe'});
+    if (/\.[cm]?js$/.test(rel)) execFileSync(process.execPath, ['--check',dest], {stdio:'pipe',timeout:15000,env:{PATH:process.env.PATH}});
     fs.chmodSync(dest, 0o644);
     fs.utimesSync(dest, FIXED_MTIME, FIXED_MTIME);
     fileHashes[rel] = sha256File(dest);
@@ -124,6 +124,7 @@ try {
     input: sortedRels.join('\n') + '\n',
     env: { PATH:process.env.PATH, TZ:'UTC', COPYFILE_DISABLE:'1' },
     stdio: ['pipe', 'pipe', 'pipe'],
+    timeout: 60000,
   });
   assert(fs.existsSync(OUT_ZIP), 'Failed to create plugin zip archive');
 
@@ -141,7 +142,7 @@ try {
     files: fileHashes,
   };
   fs.writeFileSync(path.join(stage, MANIFEST_NAME), JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
-  const unzip = args=>execFileSync('unzip',args,{env:{PATH:process.env.PATH},stdio:'pipe'});
+  const unzip = args=>execFileSync('unzip',args,{env:{PATH:process.env.PATH},stdio:'pipe',maxBuffer:2*1024*1024,timeout:30000});
   assert.deepEqual(unzip(['-Z1',OUT_ZIP]).toString().trimEnd().split('\n'), sortedRels, 'Unexpected ZIP entries');
   for(const rel of sortedRels) {
     assert(unzip(['-p',OUT_ZIP,rel]).equals(reviewed.get(rel)), 'ZIP content mismatch: '+rel);

@@ -7,7 +7,7 @@
  *  - Enforces realpath containment under <appData>/brain/<conversationId>/.
  *  - Strictly read-only on conversation directories; zero writes to host or session logs.
  */
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve as resolvePath, sep } from 'node:path';
 
@@ -26,6 +26,10 @@ export function isQualifiedConversationId(id) {
   if (parts[0] === 'v2' && parts.length === 5) {
     return V1_REALM_RE.test(parts[1]) && V1_ACTOR_RE.test(parts[2]) && V2_HINT_RE.test(parts[3]) && V1_LEAF_RE.test(parts[4]);
   }
+  // Forward-compatible with future Antigravity v3+ qualified conversation IDs.
+  if (/^v[3-9]$/.test(parts[0]) && parts.length >= 4 && parts.length <= 6) {
+    return V1_REALM_RE.test(parts[1]) && parts.slice(2, -1).every((seg) => V1_ACTOR_RE.test(seg) || V2_HINT_RE.test(seg)) && V1_LEAF_RE.test(parts.at(-1));
+  }
   return false;
 }
 
@@ -41,13 +45,16 @@ export function isValidConversationId(id) {
  * Resolves Antigravity's local appData root using official sidecar env vars first.
  */
 export function resolveAppDataDir(env = process.env) {
-  const candidates = [
-    env.RECAP_APP_DATA_DIR, // explicit isolated override for offline tests
+  const isOfficialHost = Boolean(env.ANTIGRAVITY_LS_ADDRESS && env.ANTIGRAVITY_SIDECAR_WEB_PORT);
+  const official = [
     env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR,
     env.ANTIGRAVITY_EXECUTABLE_DATA_DIR,
     env.ANTIGRAVITY_APP_DATA_DIR,
-    join(homedir(), '.gemini', 'antigravity'),
-  ].filter((p) => typeof p === 'string' && p.trim().length > 0);
+  ];
+  const candidates = (isOfficialHost
+    ? [...official, join(homedir(), '.gemini', 'antigravity')]
+    : [env.RECAP_APP_DATA_DIR, ...official, join(homedir(), '.gemini', 'antigravity')]
+  ).filter((p) => typeof p === 'string' && p.trim().length > 0);
 
   for (const dir of candidates) {
     const abs = resolvePath(dir);
@@ -87,8 +94,12 @@ export function resolveConversationDir(appDataDir, conversationId) {
   }
   let realDir;
   try {
-    const st = statSync(candidate);
+    const st = lstatSync(candidate);
+    if (st.isSymbolicLink()) return { ok: false, reason: 'symlink_escape_blocked', dir: null };
     if (!st.isDirectory()) return { ok: false, reason: 'conversation_not_directory', dir: null };
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
+      return { ok: false, reason: 'conversation_unreadable', dir: null };
+    }
     realDir = realpathSync(candidate);
   } catch {
     return { ok: false, reason: 'conversation_unreadable', dir: null };
@@ -111,13 +122,46 @@ export function resolveSafeFileInConversation(convDir, relativeParts) {
   if (!candidate.startsWith(prefix)) return null;
   if (!existsSync(candidate)) return null;
   try {
-    const st = statSync(candidate);
-    if (!st.isFile()) return null;
+    const st = lstatSync(candidate);
+    if (!st.isFile() || st.nlink !== 1) return null;
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return null;
     const real = realpathSync(candidate);
-    if (real!==candidate || !real.startsWith(prefix) || st.nlink!==1) return null;
+    if (real !== candidate || !real.startsWith(prefix)) return null;
     return { path: real, stat: st };
   } catch {
     return null;
+  }
+}
+
+export const MAX_TRANSCRIPT_BYTES = 96 * 1024 * 1024;
+
+/**
+ * Atomically opens a validated conversation file without following symlinks or blocking on FIFOs,
+ * verifying dev/ino/uid/nlink and an upper size bound before decoding UTF-8.
+ */
+export function readSafeFileUtf8(filePath, expectedStat, maxBytes = MAX_TRANSCRIPT_BYTES) {
+  let fd;
+  try {
+    const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0) | (fsConstants.O_NONBLOCK || 0);
+    fd = openSync(filePath, flags);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.nlink !== 1) return { ok: false, reason: 'conversation_unreadable', text: '' };
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
+      return { ok: false, reason: 'conversation_unreadable', text: '' };
+    }
+    if (expectedStat && (st.dev !== expectedStat.dev || st.ino !== expectedStat.ino)) {
+      return { ok: false, reason: 'file_changed_during_read', text: '' };
+    }
+    if (st.size > maxBytes) {
+      return { ok: false, reason: 'transcript_too_large', text: '', stat: st };
+    }
+    return { ok: true, reason: null, text: readFileSync(fd, 'utf8'), stat: st };
+  } catch {
+    return { ok: false, reason: 'conversation_unreadable', text: '' };
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch {}
+    }
   }
 }
 

@@ -6,8 +6,9 @@
  */
 import {lstatSync,readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {join} from 'node:path';
-import {execFileSync} from 'node:child_process';
+import {dirname,join,resolve} from 'node:path';
+import {execFile,execFileSync} from 'node:child_process';
+import {promisify} from 'node:util';
 import {get} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {createRecapReceiver} from './receiver.mjs';
@@ -16,6 +17,8 @@ import {attachRecap,attachUpdates} from './desktop.mjs';
 import {createTurnAdapter} from './turns.mjs';
 import {isValidConversationId} from '../sidecars/recap_pane/lib/paths.mjs';
 import {isNewer,validVersion} from '../sidecars/recap_pane/lib/github-release.mjs';
+
+const execFileAsync = promisify(execFile);
 
 // Each running sidecar can relinquish only its own connections. Read both
 // manifests because uninstall/install and rollback can briefly leave a
@@ -37,26 +40,64 @@ export function installedVersion(){
   return version && version===paneVersion()?version:'';
 }
 
-const profile=()=>join(homedir(),'Library','Application Support','Antigravity');
+const profile=()=>{
+  const custom=process.env.ANTIGRAVITY_USER_DATA_DIR;
+  if(typeof custom==='string' && custom.trim())return resolve(custom.trim());
+  return join(homedir(),'Library','Application Support','Antigravity');
+};
+function portFile(){
+  const explicit=process.env.ANTIGRAVITY_CDP_PORT_FILE;
+  if(typeof explicit==='string' && explicit.trim())return resolve(explicit.trim());
+  return join(profile(),'DevToolsActivePort');
+}
+function isTrustedAntigravityExecutable(executable){
+  // Resilient across Antigravity desktop updates (stable/beta/canary/Electron binary names)
+  // while strictly confining verification to owned macOS Applications bundles.
+  const roots=[join('/Applications',''),join(homedir(),'Applications','')];
+  return roots.some(base=>executable.startsWith(base) &&
+    /^Antigravity(?: (?:Beta|Canary|Next|Insiders))?\.app\/Contents\/MacOS\/(?:Antigravity|Electron)$/.test(executable.slice(base.length)));
+}
+function readVerifiedPortNumber(){
+  if(process.platform!=='darwin'||typeof WebSocket!=='function'||process.env.SSH_CONNECTION||process.env.SSH_CLIENT)return '';
+  const file=portFile(),dir=dirname(file);
+  for(const p of [dir,file]){
+    const s=lstatSync(p);
+    if(s.uid!==process.getuid()||(s.mode&0o022)||(p===dir?!s.isDirectory():!s.isFile()||s.nlink!==1||s.size>512))return '';
+  }
+  const first=readFileSync(file,'utf8').split(/\r?\n/,1)[0];
+  if(!/^\d{4,5}$/.test(first)||Number(first)<1024||Number(first)>65535)return '';
+  return first;
+}
+function parseListenerPid(rows,first){
+  const ids=rows.filter(s=>/^p\d+$/.test(s));
+  const addresses=rows.filter(s=>s.startsWith('n'));
+  if(ids.length!==1||!addresses.includes('n127.0.0.1:'+first)||addresses.some(s=>!['n127.0.0.1:'+first,'n[::1]:'+first].includes(s)))return '';
+  return ids[0].slice(1);
+}
 const command=(bin,args)=>execFileSync(bin,args,{encoding:'utf8',timeout:1800,maxBuffer:64000,stdio:'pipe'}).trim();
+const commandAsync=async(bin,args)=>(await execFileAsync(bin,args,{encoding:'utf8',timeout:1800,maxBuffer:64000})).stdout.trim();
 // A stale port file must not cause an unrelated process to be treated as the app.
 function macPort() {
-  if(process.platform!=='darwin'||typeof WebSocket!=='function'||process.env.SSH_CONNECTION||process.env.SSH_CLIENT)return 0;
   try {
-    const dir=profile(),file=join(dir,'DevToolsActivePort');
-    for(const p of [dir,file]){
-      const s=lstatSync(p);
-      if(s.uid!==process.getuid()||(s.mode&0o022)||(p===dir?!s.isDirectory():!s.isFile()||s.nlink!==1||s.size>512))return 0;
-    }
-    const first=readFileSync(file,'utf8').split(/\r?\n/,1)[0];
-    if(!/^\d{4,5}$/.test(first)||Number(first)<1024||Number(first)>65535)return 0;
+    const first=readVerifiedPortNumber();
+    if(!first)return 0;
     const rows=command('/usr/sbin/lsof',['-nP','-a','-u',String(process.getuid()),'-iTCP:'+first,'-sTCP:LISTEN','-Fpn']).split('\n');
-    const ids=rows.filter(s=>/^p\d+$/.test(s));
-    const addresses=rows.filter(s=>s.startsWith('n'));
-    if(ids.length!==1||!addresses.includes('n127.0.0.1:'+first)||addresses.some(s=>!['n127.0.0.1:'+first,'n[::1]:'+first].includes(s)))return 0;
-    const executable=command('/bin/ps',['-p',ids[0].slice(1),'-o','comm=']);
-    const suffix='Antigravity.app/Contents/MacOS/Antigravity';
-    if(![join('/Applications',suffix),join(homedir(),'Applications',suffix)].includes(executable))return 0;
+    const pid=parseListenerPid(rows,first);
+    if(!pid)return 0;
+    const executable=command('/bin/ps',['-p',pid,'-o','comm=']);
+    if(!isTrustedAntigravityExecutable(executable))return 0;
+    return Number(first);
+  }catch{return 0;}
+}
+async function macPortAsync() {
+  try {
+    const first=readVerifiedPortNumber();
+    if(!first)return 0;
+    const rows=(await commandAsync('/usr/sbin/lsof',['-nP','-a','-u',String(process.getuid()),'-iTCP:'+first,'-sTCP:LISTEN','-Fpn'])).split('\n');
+    const pid=parseListenerPid(rows,first);
+    if(!pid)return 0;
+    const executable=await commandAsync('/bin/ps',['-p',pid,'-o','comm=']);
+    if(!isTrustedAntigravityExecutable(executable))return 0;
     return Number(first);
   }catch{return 0;}
 }
@@ -101,7 +142,7 @@ function windows(port) {
 
 // The launcher needs only readiness. Keep URLs, target IDs and chats private.
 export async function desktopWindows(){
-  const port=macPort();
+  const port=await macPortAsync();
   if(port){
     try{return {available:true,conversation:(await windows(port)).some(t=>t.conversation)};}
     catch{}
@@ -113,8 +154,11 @@ export async function desktopWindows(){
 // object is private to this connection. No binding is installed on window,
 // no listener accepts code, and messages from web content are not used.
 function startInWindow(origin,makeAdapter,mount,version,mountUpdates) {
-  if(window!==window.top || location.origin!==origin || !document.body ||
-     !document.querySelector('[data-testid="conversation-view"],.surface-composer-card [data-testid="model-selector-trigger"]') ||
+  const hasKnownUI = Boolean(
+    document.querySelector('[data-testid="conversation-view"],.surface-composer-card [data-testid="model-selector-trigger"],[data-testid="model-selector-trigger"]') ||
+    (/^\/c\/[^/?#]+/.test(location.pathname) && document.querySelector('[contenteditable="true"],textarea,[data-testid="user-input-step"]'))
+  );
+  if(window!==window.top || location.origin!==origin || !document.body || !hasKnownUI ||
      document.querySelector('[data-testid="recap-lifetime"]'))return null;
   const life=document.createElement('meta');
   life.dataset.testid='recap-lifetime';
@@ -124,7 +168,9 @@ function startInWindow(origin,makeAdapter,mount,version,mountUpdates) {
   const pending=new Map(),waiting=[];
   const deliver=()=>{if(wake){const notify=wake;wake=null;notify();}};
   function request(method,data,budget=3000){
-    if(closed || pending.size>=12 || waiting.length>=12)return Promise.resolve({ok:false});
+    const control=method!=='recap.next';
+    const limit=control?24:10;
+    if(closed || pending.size>=limit || waiting.length>=limit)return Promise.resolve({ok:false});
     return new Promise(resolve=>{
       const key=++serial;
       const timer=setTimeout(()=>reply(key,{ok:false}),budget);
@@ -152,7 +198,7 @@ function startInWindow(origin,makeAdapter,mount,version,mountUpdates) {
     }
   }
   // If the sidecar is disabled, crashes, or is upgraded, leave no dead button.
-  const guard=setInterval(()=>{if(Date.now()-last>12500 || !life.isConnected)dispose();},2500);
+  const guard=setInterval(()=>{if(Date.now()-last>15000 || !life.isConnected)dispose();},2500);
   window.addEventListener('pagehide',dispose,{once:true});
   try {detach=mount(makeAdapter(),request,mountUpdates);} catch {dispose();return null;}
   return {
@@ -162,7 +208,7 @@ function startInWindow(origin,makeAdapter,mount,version,mountUpdates) {
       last=Date.now();
       if(!closed&&!waiting.length){
         await new Promise(resolve=>{
-          const timer=setTimeout(deliver,3000);
+          const timer=setTimeout(deliver,2500);
           wake=()=>{clearTimeout(timer);resolve();};
         });
       }
@@ -196,7 +242,10 @@ function updateChannel(updates) {
     const choice=['shown','install','later','skip'].includes(action);
     if(busy || !(read || choice) || (choice && (!offer || version!==offer)) ||
        (read && version!==undefined))return {ok:false};
-    if(choice && installedVersion()!==runtimeVersion)return {ok:false};
+    if(choice && installedVersion()!==runtimeVersion){
+      offer='';
+      return {ok:false,state:'unsupported',latest:installedVersion(),current:runtimeVersion,prompt:false,muted:true,enabled:false,canRetry:false};
+    }
     busy=true;
     try {
       const result=await updates.handle(read?{action}:{action,version});
@@ -218,13 +267,14 @@ function openWindow(port,target,root,receive,active,onChange,entries,updates=nul
   const socket=new WebSocket('ws://127.0.0.1:'+port+'/devtools/page/'+target.id);
   const sender=randomUUID();
   const update=typeof updates?.handle==='function' ? updateChannel(updates) : null;
-  let count=0,objectId,stopping=false,listening='';
+  const controller=new AbortController();
+  let count=0,objectId,stopping=false,listening='',pollController=null;
   const pending=new Map();
   // This function is private. Only fixed methods and function bodies below
   // can be sent. In particular, quoted text is always passed as a data value.
-  function send(method,params,timeout=5500){
+  function send(method,params,timeout=5500,force=false){
     return new Promise((resolve,reject)=>{
-      if(socket.readyState!==1||pending.size>=22){reject(Error('closed'));return;}
+      if(socket.readyState!==1||(!force && pending.size>=24)){reject(Error('closed'));return;}
       const id=++count;
       const timer=setTimeout(()=>{pending.delete(id);reject(Error('timeout'));},timeout);
       pending.set(id,(error,value)=>{clearTimeout(timer);error?reject(error):resolve(value);});
@@ -237,11 +287,19 @@ function openWindow(port,target,root,receive,active,onChange,entries,updates=nul
     if(reply.exceptionDetails)throw Error('window changed');
     return reply.result?.value;
   };
+  const callTimed=async(timeout,force,fn,...args)=>{
+    const reply=await send('Runtime.callFunctionOn',{objectId,functionDeclaration:fn.toString(),
+      arguments:args.map(value=>({value})),returnByValue:true,awaitPromise:true,silent:true},timeout,force);
+    if(reply.exceptionDetails)throw Error('window changed');
+    return reply.result?.value;
+  };
   function close(){
     if(stopping)return;
     stopping=true;
+    controller.abort();
+    pollController?.abort();
     if(objectId&&socket.readyState===1){
-      call(function(){this.dispose();}).catch(()=>{}).finally(()=>socket.close());
+      callTimed(800,true,function(){this.dispose();}).catch(()=>{}).finally(()=>socket.close());
     }else socket.close();
   }
   async function respond(item) {
@@ -249,13 +307,22 @@ function openWindow(port,target,root,receive,active,onChange,entries,updates=nul
     const {key,method,conversationId,nonce,level,model}=item;
     let value={ok:false};
     if(method==='recap.status'){
-      if(conversationId==='' || isValidConversationId(conversationId))listening=conversationId;
+      if(conversationId==='' || isValidConversationId(conversationId)){
+        if(listening && listening!==conversationId)pollController?.abort();
+        listening=conversationId;
+      }
       value={ok:true,enabled:true};
     }
     else if(method==='recap.update' && update)value=await update(item);
     else if((method==='recap.next' && isValidConversationId(conversationId)) ||
        (['recap.ack','recap.release'].includes(method) && typeof nonce==='string'&&nonce.length===36)) {
-      try { value=await receive(root,sender,{method,conversationId,nonce,level,model}); }
+      let reqSignal=controller.signal;
+      if(method==='recap.next'){
+        pollController?.abort();
+        pollController=new AbortController();
+        reqSignal=AbortSignal.any([controller.signal,pollController.signal]);
+      }
+      try { value=await receive(root,sender,{method,conversationId,nonce,level,model},reqSignal); }
       catch { value={ok:false}; }
     }
     // The old receiver can wake after a detach, while a replacement is
@@ -301,18 +368,23 @@ function openWindow(port,target,root,receive,active,onChange,entries,updates=nul
       const expression='('+startInWindow+')('+JSON.stringify(target.origin)+','+createTurnAdapter+','+attachRecap+','+JSON.stringify(runtimeVersion)+','+(update?attachUpdates:'null')+')';
       const result=await send('Runtime.evaluate',{expression,silent:true});
       objectId=result.result?.objectId;
-      if(result.exceptionDetails||!objectId||result.result?.type!=='object'||stopping)return;
+      if(result.exceptionDetails||!objectId||result.result?.type!=='object')return;
+      if(stopping){
+        if(socket.readyState===1)await callTimed(800,true,function(){this.dispose();}).catch(()=>{});
+        return;
+      }
       clearTimeout(initial);
       onChange(true);
       while(active()&&!stopping){
-        const items=await call(function(){return this.pull();});
-        if(!Array.isArray(items)||items.length>12)break;
+        // Allow generous timeout over the 2.5s renderer pull interval to survive background timer throttling.
+        const items=await callTimed(11000,false,function(){return this.pull();});
+        if(!Array.isArray(items)||items.length>24)break;
         for(const item of items)void respond(item).catch(close);
       }
     }catch{}finally{close();}
   });
   return {close,origin:target.origin,listening:id=>!stopping && !!id && listening===id,
-    pane:()=>stopping || !objectId ? null : call(function(){return this.pane();})};
+    pane:()=>stopping || !objectId ? null : callTimed(600,false,function(){return this.pane();})};
 }
 
 // Keep the authenticated port check in connectDesktop. Track active panes
@@ -375,9 +447,10 @@ export function connectDesktop(root,updates=null) {
     candidate='';
     try{
       let latest='';
-      try{const s=lstatSync(join(profile(),'DevToolsActivePort'));latest=s.ino+'-'+s.mtimeMs;}catch{}
+      try{const s=lstatSync(portFile());latest=s.ino+'-'+s.mtimeMs;}catch{}
       if(!latest || latest!==stamp || Date.now()-lastCheck>30000 || !current){
-        const next=latest?macPort():0;
+        const next=latest?await macPortAsync():0;
+        if(stopped)return;
         if(next!==current||stamp!==latest)tracker.clear();
         current=next;stamp=latest;lastCheck=Date.now();
       }
@@ -402,6 +475,16 @@ export function connectDesktop(root,updates=null) {
     tracker.clear();
   }
   if(process.platform==='darwin')void renew();
-  return {status:id=>retired?{available:false,connected:false,retiredVersion:runtimeVersion}:
-    {available:!!current,connected:tracker.connected(id)},renew,dispose};
+  return {
+    status:id=>retired?{available:false,connected:false,retiredVersion:runtimeVersion}:
+      {available:!!current,connected:tracker.connected(id)},
+    reason:id=>{
+      if(retired)return 'retired';
+      if(process.platform!=='darwin')return 'unsupported_platform';
+      if(!current)return 'no_devtools_port';
+      if(tracker.connected(id))return 'ok';
+      return tracker.connected()?'pane_not_open':'attaching';
+    },
+    renew,dispose
+  };
 }

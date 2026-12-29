@@ -68,10 +68,10 @@ export function attachRecap(adapter, request, mountUpdates=null) {
   };
   const unique = list => list.length===1 ? list[0] : null;
   const labels = n => ['aria-label','title'].map(k=>n.getAttribute(k)).concat(n.textContent).filter(Boolean).map(x=>x.trim());
-  const closeName = label => isBrand(label.match(/^(?:关闭\s*|Close\s+)[“"‘「']?([^”"’」'\s]+)[”"’」']?(?:\s+tab)?$/i)?.[1]);
+  const closeName = label => isBrand(label.match(/^(?:关闭\s*|關閉\s*|Close\s+|閉じる\s*|닫기\s*)[“"‘「']?([^”"’」'\s]+)[”"’」']?(?:\s+(?:tab|タブ|탭|标签|標籤))?$/i)?.[1]);
   // Only remove real keyboard shortcuts. A name such as "ThreadWarp (Beta)"
   // belongs to a different plugin and must never pass as an exact match.
-  const openVerb=/^(?:(?:打开|切换|显示)\s*|(?:Toggle|Open|Show)\s+)/i;
+  const openVerb=/^(?:(?:打开|打開|切换|切換|显示|顯示|開く|切替|열기|전환)\s*|(?:Toggle|Open|Show)\s+)/i;
   const shortcutName = label => isBrand(label.trim()
     .replace(openVerb,'')
     .replace(/\s*\((?:[⌘⇧⌥⌃]+|(?:(?:Cmd|Ctrl|Alt|Shift|Meta)\+)+)[A-Z0-9]\)$/i,''));
@@ -156,11 +156,27 @@ export function attachRecap(adapter, request, mountUpdates=null) {
   }
   const fields='[data-testid="model-selector-trigger"]';
   function* parents(el){
-    const key=Object.keys(el).find(name=>name.startsWith('__reactFiber$'));
-    for(let n=key&&el[key],depth=0;n&&depth<96;n=n.return,depth++){
+    if(!el)return;
+    let host;
+    for(const name of Object.keys(el)){
+      const prop=Object.getOwnPropertyDescriptor(el,name)?.value;
+      if(prop?.stateNode===el && 'memoizedProps' in prop){host=prop;break;}
+    }
+    for(let n=host,depth=0;n&&depth<96;n=n.return,depth++){
       const props=n.memoizedProps;
       if(props)yield props;
     }
+  }
+  function visibleLabelText(el){
+    const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+    const out=[];
+    for(let n;(n=walker.nextNode());){
+      const p=n.parentElement;
+      if(!n.nodeValue || !p || p.closest('[aria-hidden="true"],svg,style,script,[data-badge]'))continue;
+      if(p.checkVisibility?.({opacityProperty:true,visibilityProperty:true})===false)continue;
+      out.push(n.nodeValue);
+    }
+    return out.join(' ').replace(/\s+/gu,' ').trim() || String(el.innerText || el.textContent || '').replace(/\s+/gu,' ').trim();
   }
   function owner(el) {
     const node=el.closest('[data-cascade-id],[data-conversation-id]');
@@ -176,7 +192,7 @@ export function attachRecap(adapter, request, mountUpdates=null) {
     const id=conversation();
     if(!id)return;
     const candidates=Array.from(document.querySelectorAll(fields)).filter(n=>shown(n)&&!n.closest(secondary)&&
-      !n.closest('[data-testid="user-input-step"],[data-testid="agent-response"]')&&n.closest('.surface-composer-card,[data-testid="conversation-view"]'));
+      !n.closest('[data-testid="user-input-step"],[data-testid="agent-response"]')&&n.closest('.surface-composer-card,[data-testid="conversation-view"],[data-testid*="composer"],form'));
     const matches=candidates.filter(n=>owner(n)===id);
     if(matches.length===1)return matches[0];
     if(candidates.length===1&&!owner(candidates[0])&&!location.pathname.split('/')[2].includes('+'))return candidates[0];
@@ -186,14 +202,18 @@ export function attachRecap(adapter, request, mountUpdates=null) {
     if(!el)return '';
     // The accessibility label can carry the effort when the button shows
     // just the model name. It may also lag a visible model change.
-    const accessible=(el.getAttribute('aria-label')||'').match(/(?:当前(?:模型)?|current(?:ly(?: selected)?| model)?)\s*[:：]\s*([^\n]+)$/iu)?.[1];
-    const effort={'非常に高い':'XHigh','高い':'High','中程度':'Medium','低い':'Low'};
+    const accessible=(el.getAttribute('aria-label')||'').match(/(?:(?:当前|當前|选择|選擇)?(?:模型)|current(?:ly(?: selected)?| model)?|model|モデル|모델)\s*[:：]\s*([^\n]+)$/iu)?.[1];
+    const effort={'非常に高い':'XHigh','高い':'High','中程度':'Medium','低い':'Low','極高':'XHigh','极高':'XHigh','中等':'Medium','매우 높음':'XHigh','높음':'High','보통':'Medium','낮음':'Low','Extra High':'XHigh'};
     const normalize=s=>String(s||'').replace(/\s+/gu,' ').trim()
-      .replace(/[（(]\s*(非常に高い|高い|中程度|低い)\s*[)）]$/u,(_,tier)=>'('+effort[tier]+')');
-    const key=s=>String(s||'').toLowerCase().replace(/极高/g,'xhigh').replace(/高/g,'high')
-      .replace(/中等?/g,'medium').replace(/低/g,'low').replace(/[\s(（)）_•-]/g,'');
-    const text=normalize(el.innerText || el.textContent), aria=normalize(accessible);
-    const baseName=s=>s.replace(/\s*[（(](?:xhigh|high|medium|low|极高|高|中等?|低)[)）]$/i,'');
+      .replace(/[（(]\s*(非常に高い|高い|中程度|低い|極高|极高|中等|매우 높음|높음|보통|낮음|Extra High)\s*[)）]$/iu,(_,tier)=>'('+(effort[tier]||effort[Object.keys(effort).find(k=>k.toLowerCase()===tier.toLowerCase())]||tier)+')');
+    const key=s=>String(s||'').toLowerCase()
+      .replace(/[（(]\s*(极高|極高|xhigh|extra\s*high)\s*[)）]$/u,'xhigh')
+      .replace(/[（(]\s*(高|high)\s*[)）]$/u,'high')
+      .replace(/[（(]\s*(中等?|medium)\s*[)）]$/u,'medium')
+      .replace(/[（(]\s*(低|low)\s*[)）]$/u,'low')
+      .replace(/[\s(（)）_•-]/g,'');
+    const text=normalize(visibleLabelText(el)), aria=normalize(accessible);
+    const baseName=s=>s.replace(/\s*[（(](?:xhigh|extra\s*high|high|medium|low|极高|極高|高|中等?|低)[)）]$/i,'');
     const display=!text || key(text)===key(baseName(aria)) ? aria : text;
     for(const props of parents(el)){
       const context=props.value?.cascadeContext?.state;
@@ -214,7 +234,7 @@ export function attachRecap(adapter, request, mountUpdates=null) {
   const sizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(()=>schedule()):null;
   function positionComposer(id) {
     const model=id?selector():null;
-    const card=model?.closest('.surface-composer-card');
+    const card=model?.closest('.surface-composer-card') || model?.closest('[data-testid*="composer"],form');
     if(watching!==card){
       sizeObserver?.disconnect();
       if(card)sizeObserver?.observe(card);
@@ -264,7 +284,7 @@ export function attachRecap(adapter, request, mountUpdates=null) {
     placement={card,row,before:rowItem,version,dock};
   }
   const findTrigger = () => unique(Array.from(document.querySelectorAll('[data-testid="overview-panel"] button,[data-testid="overview-panel-host"] button[aria-haspopup],[data-testid="aux-pane-split"] [aria-haspopup=menu]'))
-    .filter(n => nativeControl(n) && labels(n).some(t => /^(?:插件|Plugins|UI Plugins)$/i.test(t))));
+    .filter(n => nativeControl(n) && labels(n).some(t => /^(?:插件|外掛|Plugins|UI Plugins|プラグイン|플러그인)$/i.test(t))));
   const menuSelector='[role="menu"],[role="listbox"]';
   const duplicateChoice=Symbol('duplicate menu item');
   function menuChoice(trigger,before){
@@ -300,16 +320,20 @@ export function attachRecap(adapter, request, mountUpdates=null) {
       try{
         const answer=await request('recap.status',{},2400);
         if(disposed)return false;
-        const next=answer?.enabled===true;
-        if(next!==available){available=next;schedule();}
+        // Only disable mounted UI on an explicit server response; transient local
+        // timeout or pool contention must not tear down the active entry points.
+        if(!answer || answer.ok!==true)return available;
+        const next=answer.enabled===true;
+        if(next!==available){available=next;scheduleNow();}
         return next;
-      }catch{return false;}
+      }catch{return available;}
       finally{checking=null;}
     })();
     return checking;
   }
   function onResume(){if(!disposed && !document.hidden)void checkEnabled();}
   function flash(text) {
+    if(disposed)return;
     notice.textContent = text;
     if (!notice.isConnected) document.body.append(notice);
     clearTimeout(timer);
@@ -356,7 +380,7 @@ export function attachRecap(adapter, request, mountUpdates=null) {
       // Use the native menu command. A tab query alone can leave Overview open.
       let trigger = findTrigger();
       if (!trigger) {
-        if (!document.querySelector('[data-testid="overview-panel"]')) {
+        if (!shown(document.querySelector('[data-testid="overview-panel"]'))) {
           unique(Array.from(document.querySelectorAll('[data-testid="toggle-overview-panel"]')).filter(nativeControl))?.click();
         }
         trigger = await until(findTrigger,id,540);
@@ -432,10 +456,16 @@ export function attachRecap(adapter, request, mountUpdates=null) {
       list.find(n=>!isUser(n)&&getStep(n,id)!==null);
     if(!source) return;
     if(adapter.navigateTurn({stepIndexStart:step,conversationId:id,source})) return;
-    // A paged view may only index its mounted turns. Reach its leading edge,
-    // then re-resolve the target step after the native history load.
+    // A paged view may only index its mounted turns. Reach its leading or
+    // trailing edge, then re-resolve the target step after native history load.
     const first=getStep(source,id);
-    if(first===undefined || first>step) source.scrollIntoView({block:'start',behavior:'instant'});
+    if(first===undefined || first>step) {
+      source.scrollIntoView({block:'start',behavior:'instant'});
+      return;
+    }
+    const tail=[...list].reverse().find(n=>isUser(n)&&getStep(n,id)!==null);
+    const last=tail?getStep(tail,id):undefined;
+    if(last!==undefined && last<step) list.at(-1)?.scrollIntoView({block:'end',behavior:'instant'});
   }
   // Antigravity renders Markdown markers, numbered lists and link destinations
   // as layout. Normalize both sides without confusing a version with a list.
@@ -447,30 +477,39 @@ export function attachRecap(adapter, request, mountUpdates=null) {
       .replace(/&(?:amp|lt|gt|quot|#39);/g,x=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&#39;':"'"}[x]));
     return Array.from(src,normalizeChar).join('');
   }
-  function indexText(node) {
+  function indexText(node,id) {
     const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
     const chars=[],spans=[];
     for(let n;(n=walker.nextNode());) {
       const parent=n.parentElement;
       if(!n.nodeValue||!parent||parent.closest(excluded+',style,script,[aria-hidden=true],textarea,svg')) continue;
-      if(parent.closest('button') && !parent.closest('[data-markdown-root],[data-testid="user-message-bubble"]')) continue;
+      // Exclude embedded buttons inside Markdown (e.g. code Copy buttons) and foreign subagent cards.
+      const btnAncestor=parent.closest('button,[role=button]');
+      if(btnAncestor && !btnAncestor.matches('[data-testid="user-message-bubble"]')) continue;
+      const scoped=id && parent.closest('[data-cascade-id],[data-conversation-id]');
+      const foreignId=scoped?.dataset.cascadeId||scoped?.dataset.conversationId;
+      if(foreignId && foreignId!==id) continue;
       if(!parent.getClientRects().length || parent.checkVisibility?.({opacityProperty:true,visibilityProperty:true})===false) continue;
       const text=n.nodeValue;
-      for(let i=0;i<text.length && spans.length<200000;i++) {
-        const ch=normalizeChar(text[i]);
+      for(let i=0;i<text.length && spans.length<200000;) {
+        const cp=text.codePointAt(i);
+        const step=cp>0xffff?2:1;
+        const rawCh=text.slice(i,i+step);
+        const ch=normalizeChar(rawCh);
         if(ch) {
           chars.push(ch);
-          for(let k=0;k<ch.length;k++) spans.push([n,i]);
+          for(let k=0;k<ch.length;k++) spans.push([n,i,i+step]);
         }
+        i+=step;
       }
       if(spans.length>=200000) break;
     }
     return {node,line:chars.join(''),spans};
   }
-  function quoteRange(nodes,job) {
+  function quoteRange(nodes,job,id) {
     const term=normalized(job.quote,true), raw=normalized(job.quote);
     if(!term) return null;
-    const indexed=nodes.map(indexText);
+    const indexed=nodes.map(n=>indexText(n,id));
     const before=normalized(job.before,true).slice(-20), after=normalized(job.after,true).slice(0,20);
     const select=(needle,level)=>{
       const hits=[];
@@ -481,7 +520,7 @@ export function attachRecap(adapter, request, mountUpdates=null) {
           if(!start || !finish) continue;
           const range=document.createRange();
           range.setStart(start[0],start[1]);
-          range.setEnd(finish[0],finish[1]+1);
+          range.setEnd(finish[0],finish[2]);
           if(!range.getBoundingClientRect().height) continue;
           let score=0;
           for(let k=1;k<=before.length&&line[i-k]===before[before.length-k];k++)score++;
@@ -490,8 +529,11 @@ export function attachRecap(adapter, request, mountUpdates=null) {
         }
       }
       if(hits.length<=1) return hits[0];
-      const top=hits.sort((a,b)=>b.score-a.score);
-      return level==='quote' && top[0].score>=4 && top[0].score>top[1].score+1?top[0]:null;
+      const top=[...hits].sort((a,b)=>b.score-a.score);
+      if(level==='quote' && top[0].score>=4 && top[0].score>top[1].score+1)return top[0];
+      if(level==='quote' && Number.isInteger(job.occurrence) && job.occurrence>=0 && job.occurrence<hits.length &&
+         top[0].score===top[1].score) return hits[job.occurrence];
+      return null;
     };
     const exact=select(raw,'quote');
     if(exact!==undefined) return exact;
@@ -517,9 +559,9 @@ export function attachRecap(adapter, request, mountUpdates=null) {
         if(best && best.node!==node) return null;
         if(!best || length>best.length) {
           const range=document.createRange();
-          range.setStart(...spans[i-left]);
-          const last=spans[i+right-1];
-          range.setEnd(last[0],last[1]+1);
+          const first=spans[i-left], last=spans[i+right-1];
+          range.setStart(first[0],first[1]);
+          range.setEnd(last[0],last[2]);
           best={node,range,length,level:'fragment',points:spans.slice(i-left,i+right),text:piece};
         }
       }
@@ -536,33 +578,41 @@ export function attachRecap(adapter, request, mountUpdates=null) {
       if(at<0)return null;
       points=points.slice(at,at+keyword.length);
     }
-    const [last,end]=points.at(-1), range=document.createRange();
-    range.setStart(...points[0]);range.setEnd(last,end+1);
+    const [last, , end]=points.at(-1), range=document.createRange();
+    range.setStart(points[0][0],points[0][1]);range.setEnd(last,end);
     // Element boxes inside a Range can include hidden text and empty space.
-    // Check the glyphs of each text node, including split Markdown emphasis.
+    // Check whole code points so Emoji surrogate pairs are never split.
     const parts=[];
-    for(const [node,offset] of points) {
+    for(const [node,offset,finish] of points) {
       let part=parts.at(-1);
       if(keyword || part?.startContainer!==node || offset!==part.endOffset) {
         part=document.createRange();
         part.setStart(node,offset);parts.push(part);
       }
-      part.setEnd(node,offset+1);
+      part.setEnd(node,finish);
     }
-    return {range,parts};
+    return {range,parts,isKeyword:Boolean(keyword)};
   }
-  function visibleText(part,mark,retry) {
+  function visibleText(part,mark,retry,allowPartialViewport=false) {
     const owner=part.startContainer.parentElement;
     if(!shown(owner)||part.collapsed)return false;
-    const boxes=Array.from(part.getClientRects()).filter(r=>r.width&&r.height);
-    return boxes.length>0 && boxes.every(r=>{
+    const allBoxes=Array.from(part.getClientRects()).filter(r=>r.width&&r.height);
+    if(!allBoxes.length)return false;
+    // For tall multi-line full quotes, verify the visible opening lines rather
+    // than discarding a valid highlight just because its tail extends below viewport.
+    const boxes=allowPartialViewport && allBoxes.length>2 ? allBoxes.slice(0,2) : allBoxes;
+    const ownerPointerNone=getComputedStyle(owner).pointerEvents==='none';
+    return boxes.every(r=>{
       const y=r.top+r.height/2;
+      if(y<0 || y>innerHeight)return false;
       // Stay inside the glyph run, away from punctuation edges that can
       // overlap a transient native scrollbar on an otherwise readable line.
       const xs=r.width<=24?[r.left+r.width/2]:[r.left+12,r.left+r.width/2,r.right-12];
       return xs.every(x=>{
+        if(x<0 || x>innerWidth)return false;
         const top=document.elementFromPoint(x,y);
-        if(top!==owner) {
+        const ownerHit=top===owner || (ownerPointerNone && top?.contains(owner));
+        if(!ownerHit) {
           // An overlay scrollbar may intercept a point near a scrollport
           // edge. This is a reason to wait, never proof of visibility.
           if(top?.contains(owner)) {
@@ -635,7 +685,7 @@ export function attachRecap(adapter, request, mountUpdates=null) {
       const forId=el.getAttribute('aria-controls');
       if(forId&&forId!==field.id)return false;
       const names=['aria-label','title','data-agy-original-aria-label'].map(k=>el.getAttribute(k)?.trim()).filter(Boolean);
-      return names.length>0&&names.every(s=>/^(?:展开消息|Expand message)$/i.test(s));
+      return names.length>0&&names.every(s=>/^(?:展开消息|展開訊息|Expand message|メッセージを展開|메시지 펼치기)$/i.test(s));
     }));
   }
   function removeHighlight() {
@@ -678,12 +728,13 @@ export function attachRecap(adapter, request, mountUpdates=null) {
       const vertical=p.scrollHeight>p.clientHeight+2 && /auto|scroll/.test(style.overflowY);
       const horizontal=p.scrollWidth>p.clientWidth+2 && /auto|scroll/.test(style.overflowX);
       if(!vertical && !horizontal) continue;
-      const v=p.getBoundingClientRect();
+      const isRootScroller=p===document.scrollingElement || p===document.documentElement;
+      const v=isRootScroller?{left:0,right:innerWidth,top:0,bottom:innerHeight}:p.getBoundingClientRect();
       const bounds=range.getBoundingClientRect();
       const r=bounds.width<=p.clientWidth&&bounds.height<=p.clientHeight?bounds:
         Array.from(range.getClientRects()).find(r=>r.width&&r.height)||bounds;
       const dx=horizontal && (r.left<v.left||r.right>v.right) ? r.left-v.left-12 : 0;
-      const dy=vertical ? r.top-v.top-p.clientHeight*.35 : 0;
+      const dy=vertical ? r.top-v.top-(isRootScroller?innerHeight:p.clientHeight)*.35 : 0;
       p.scrollBy({left:dx,top:dy,behavior:'instant'});
     }
   }
@@ -697,8 +748,8 @@ export function attachRecap(adapter, request, mountUpdates=null) {
     // valid word may be missing from a truncated preview until it expands.
     const key=job.keyword;
     const keyword=key===undefined?'':typeof key==='string'&&key.length<=80&&job.quote.includes(key)
-      ? normalized(key)||null : null;
-    let lastLoad = 0, readyAt=0, opened=false, attempt=0;
+      ? (normalized(key,true)||normalized(key)||null) : null;
+    let lastLoad = 0, readyAt=0, opened=0, attempt=0;
     // A turn anchor is available before the Markdown of its answer is mounted.
     // Wait for that second render. Don't confuse the initial skeleton with a
     // genuine absence of the quote, or jump into a neighbouring turn.
@@ -717,12 +768,12 @@ export function attachRecap(adapter, request, mountUpdates=null) {
       }
       if(!readyAt) readyAt=Date.now();
       const nodes=job.speaker==='user'?[current.user]:current.answers;
-      const hit=quoteRange(nodes,job);
+      const hit=quoteRange(nodes,job,id);
       const focus=focusTarget(hit,keyword);
-      if(!opened && keyword!==null) {
+      if(opened<2 && keyword!==null) {
         const toggle=expandControl({node:hit?.node||unique(nodes),id,job,hit,focus,list});
         if(toggle){
-          opened=true;
+          opened++;
           // This host ignores clicks during text selection. Send its own
           // keyboard action directly, without focusing or clearing anything.
           if(toggle.matches(questionContent)&&document.getSelection()?.isCollapsed===false){
@@ -756,7 +807,8 @@ export function attachRecap(adapter, request, mountUpdates=null) {
         pending=false;
         if(!focus || !node.contains(hit.range.startContainer) || hit.range.collapsed ||
            hit.range.toString()!==original)break;
-        if(!focus.parts.every(part=>visibleText(part,mark,retry))) {
+        const checkParts=focus.isKeyword?focus.parts:focus.parts.slice(0,2);
+        if(!checkParts.every(part=>visibleText(part,mark,retry,!focus.isKeyword))) {
           if(!pending || Date.now()>=settleBy)break;
           await delay(75);
           continue;
@@ -806,15 +858,27 @@ export function attachRecap(adapter, request, mountUpdates=null) {
         return;
       }
       if(!canReceive(id)) return await request('recap.release',{nonce:job.nonce},3000);
-      let level = 'changed', model = '';
-      try {
-        if (job.op === 'model') {
-          const current = readLiveModel();
-          model = String(current || '').slice(0,120);
-          level = 'model';
-        } else level = await navigate(id,job,generation);
-      } catch { level = 'missing'; }
-      await request('recap.ack',{nonce:job.nonce,level,model},3000);
+      if (job.op === 'model') {
+        // Never block model reads behind a long jump navigation, and retry briefly across React commits.
+        void (async () => {
+          let current = '';
+          try {
+            for (let i = 0; i < 4 && !current && canReceive(id); i++) {
+              current = readLiveModel();
+              if (!current && i < 3) await delay(65);
+            }
+          } catch {}
+          await request('recap.ack',{nonce:job.nonce,level:'model',model:String(current || '').slice(0,120)},3000).catch(()=>{});
+        })();
+        return;
+      }
+      // Preempt any earlier in-flight jump so back-to-back clicks feel immediate.
+      const ticket = ++generation;
+      void (async () => {
+        let level = 'changed';
+        try { level = await navigate(id,job,ticket); } catch { level = 'missing'; }
+        await request('recap.ack',{nonce:job.nonce,level,model:''},3000).catch(()=>{});
+      })();
     } catch { await delay(1100); }
   }
   const canOffer=(active,id)=>!disposed && available && !active && !!id && !document.hidden &&
@@ -870,32 +934,52 @@ export function attachRecap(adapter, request, mountUpdates=null) {
       if (key) void listen(key,generation);
     }
   }
-  function schedule() { if (!frame && !disposed) frame = requestAnimationFrame(sync); }
-  const observer = new MutationObserver(schedule);
+  function scheduleNow() {
+    if (!frame && !disposed) frame = requestAnimationFrame(sync);
+  }
+  function schedule() {
+    if (!frame && !disposed) frame = requestAnimationFrame(sync);
+  }
+  const ignoreStreamTarget = '[data-testid="agent-response"],[data-testid="user-input-step"],[data-agy-ext-root]';
+  const observer = new MutationObserver(records => {
+    for (const r of records) {
+      const t = r.target?.nodeType === 1 ? r.target : r.target?.parentElement;
+      if (!t || !t.closest(ignoreStreamTarget)) { schedule(); return; }
+    }
+  });
   observer.observe(document.body, {childList:true,subtree:true,attributes:true,
     attributeFilter:['src','hidden','aria-pressed','aria-selected','aria-hidden','inert','data-state','aria-controls','aria-checked','aria-expanded','aria-labelledby','open','aria-modal']});
-  const events = ['visibilitychange','resize','popstate','focus'];
-  for (const type of events) window.addEventListener(type,schedule);
-  document.addEventListener('visibilitychange',schedule);
+  const events = ['resize','popstate','focus'];
+  for (const type of events) window.addEventListener(type,scheduleNow);
+  document.addEventListener('visibilitychange',scheduleNow);
   window.addEventListener('focus',onResume);
   document.addEventListener('visibilitychange',onResume);
+  // Clear transient highlight immediately when user manually scrolls or clicks inside the chat.
+  const clearOnManual = e => {
+    if (clearFocus && e.target?.closest?.('[data-testid="conversation-view"]')) removeHighlight();
+  };
+  window.addEventListener('wheel', clearOnManual, {passive:true});
+  window.addEventListener('pointerdown', clearOnManual, {passive:true});
   const checkTimer=setInterval(onResume,15000);
   // History navigation and CSS transitions need not add DOM nodes. Check
   // only the current route and pane state while the window is visible.
   const paneTimer=setInterval(()=>{
     if(disposed || document.hidden || !available)return;
-    if(lastPath!==location.pathname || listening!==(isOpen()?conversation():''))schedule();
+    if(lastPath!==location.pathname || listening!==(isOpen()?conversation():''))scheduleNow();
   },1000);
-  schedule();
+  scheduleNow();
+  if(!available)void checkEnabled();
   function detach() {
     disposed = true;
     generation++;
     observer.disconnect();sizeObserver?.disconnect();
     updates?.dispose();
-    for (const type of events) window.removeEventListener(type,schedule);
-    document.removeEventListener('visibilitychange',schedule);
+    for (const type of events) window.removeEventListener(type,scheduleNow);
+    document.removeEventListener('visibilitychange',scheduleNow);
     window.removeEventListener('focus',onResume);
     document.removeEventListener('visibilitychange',onResume);
+    window.removeEventListener('wheel', clearOnManual);
+    window.removeEventListener('pointerdown', clearOnManual);
     clearInterval(checkTimer);clearInterval(paneTimer);
     cancelAnimationFrame(frame);
     clearTimeout(timer);
@@ -962,7 +1046,8 @@ export function attachUpdates(request,eligible) {
     if(action==='later')control.title='24 小时后再提醒';
     control.addEventListener('click',event=>{
       event.stopPropagation();
-      if(trusted(event) && event.button===0 && control.parentNode===actions)choose(action);
+      // Keyboard Enter/Space on buttons fires PointerEvent('click') with button === -1 in Chromium.
+      if(trusted(event) && event.button<=0 && control.parentNode===actions)choose(action);
     });
     actions.append(control);
   }
@@ -1003,6 +1088,7 @@ export function attachUpdates(request,eligible) {
     }
   });
   function refresh() {
+    if(busy)return;
     // A suspended window must not reuse an unseen card after another window
     // could have acquired the service's 90-second reservation.
     if(needsReceipt && view?.state==='available' && Date.now()-reservedAt>=90000) {
@@ -1059,17 +1145,18 @@ export function attachUpdates(request,eligible) {
     if(action==='poll') {
       if(reply?.prompt===true){view=reply;needsReceipt=true;}
     } else if(action==='skip'||action==='later') {
-      view=reply?.ok?null:{...view,state:'error',canRetry:false};
+      view=reply?.ok || reply?.state==='unsupported' ? null : {...(view||{}),state:'error',canRetry:false};
     } else if(reply?.state==='installed' || reply?.state==='installing') {
-      view={...view,state:reply.state,latest:reply.latest||view.latest};
+      view={...(view||{}),state:reply.state,latest:reply.latest||view?.latest||''};
+    } else if(reply?.state==='unsupported' || reply?.muted || reply?.enabled===false ||
+              ['current','idle'].includes(reply?.state) ||
+              (reply?.state==='available' && view && reply.latest!==view.latest)) {
+      view=null;
     } else if(reply?.state==='error' || !reply?.ok) {
       // A background network failure must not replace an untouched offer
       // with an unsolicited error. Installation failures remain actionable.
-      if(view.state!=='available' || reply?.canRetry)
+      if(view && (view.state!=='available' || reply?.canRetry))
         view={...view,state:'error',canRetry:reply?.canRetry===true && reply.latest===view.latest};
-    } else if(reply.muted || !reply.enabled || ['current','idle','unsupported'].includes(reply.state) ||
-              (reply.state==='available' && reply.latest!==view.latest)) {
-      view=null;
     }
     const pending=queued;
     queued=null;

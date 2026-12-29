@@ -18,9 +18,8 @@
  *    `attachments`, `quotedReferences`, and `subagentMerges` in `turnFingerprint` / `prefixHash`.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import { resolveTranscriptFiles } from './paths.mjs';
+import { readSafeFileUtf8, resolveTranscriptFiles } from './paths.mjs';
 import { hashBlockText } from './anchor.mjs';
 
 const sha16 = (s) => createHash('sha256').update(String(s ?? ''), 'utf8').digest('hex').slice(0, 16);
@@ -339,6 +338,12 @@ export function parseTranscriptText(
         }
 
         const countsMatch = genericResults.length === o.tool_calls.length;
+        const usedGeneric = new Set();
+        const resultById = new Map();
+        for (let g = 0; g < genericResults.length; g++) {
+          const rid = genericResults[g].row.tool_call_id || genericResults[g].row.call_id || genericResults[g].row.id;
+          if (typeof rid === 'string' && rid && !resultById.has(rid)) resultById.set(rid, g);
+        }
         for (let k = 0; k < o.tool_calls.length; k++) {
           const tc = o.tool_calls[k];
           const name = tc?.name || 'unknown';
@@ -351,7 +356,28 @@ export function parseTranscriptText(
           const args = tc?.args || {};
           const cat = classifyToolStrict(name, args);
           const targetPaths = extractTargetNames(name, args);
-          const paired = countsMatch ? genericResults[k] : null;
+          const callId = tc?.id || tc?.tool_call_id || tc?.call_id || '';
+          let paired = null;
+          let pairingMode = 'unpaired_or_ambiguous';
+          if (callId && resultById.has(callId) && !usedGeneric.has(resultById.get(callId))) {
+            const idxG = resultById.get(callId);
+            usedGeneric.add(idxG);
+            paired = genericResults[idxG];
+            pairingMode = 'paired_id_verified';
+          } else if (countsMatch && !usedGeneric.has(k)) {
+            usedGeneric.add(k);
+            paired = genericResults[k];
+            pairingMode = 'paired_positional_verified';
+          } else if (name !== 'ask_question') {
+            const avail = genericResults
+              .map((entry, idxG) => ({ entry, idxG }))
+              .filter(({ entry, idxG }) => !usedGeneric.has(idxG) && isCompatibleToolResult(name, entry.row.content));
+            if (avail.length === 1) {
+              usedGeneric.add(avail[0].idxG);
+              paired = avail[0].entry;
+              pairingMode = 'paired_compatible_verified';
+            }
+          }
           const compatible = paired ? isCompatibleToolResult(name, paired.row.content) : false;
 
           // ONLY record ask_question user answers when STRICTLY paired with an ask_question tool_call!
@@ -381,7 +407,7 @@ export function parseTranscriptText(
           let resultLine = null;
 
           if (paired && compatible) {
-            pairingStatus = 'paired_positional_verified';
+            pairingStatus = pairingMode;
             resultLine = paired.lineNum;
             truncatedUpstream = /truncated due to being too long/i.test(String(paired.row.content || ''));
             const out = classifyResultOutcome(name, paired.row);
@@ -607,22 +633,31 @@ export function loadConversationTranscript(appDataDir, conversationId) {
   }
 
   const { path: filePath, stat } = resolved.transcript;
+  const cacheSlot = `${appDataDir}|${conversationId}`;
   const cacheKey = `${filePath}|${stat.dev}|${stat.ino}|${stat.size}|${stat.mtimeMs}`;
-  const hit = parseCache.get(conversationId);
+  const hit = parseCache.get(cacheSlot);
   if (hit && hit.cacheKey === cacheKey) {
     return { ok: true, state: hit.data.turns.length ? 'ready' : 'empty_conversation', ...hit.data };
   }
 
-  const rawText = readFileSync(filePath, 'utf8');
-  const parsed = parseTranscriptText(rawText, {
+  const read = readSafeFileUtf8(filePath, stat);
+  if (!read.ok) {
+    return {
+      ok: false,
+      state: read.reason === 'transcript_too_large' ? 'too_large' : 'not_found',
+      reason: read.reason,
+      conversationId,
+    };
+  }
+  const parsed = parseTranscriptText(read.text, {
     conversationId,
     logSource: resolved.logSource,
-    fileSize: stat.size,
-    mtimeMs: stat.mtimeMs,
+    fileSize: read.stat.size,
+    mtimeMs: read.stat.mtimeMs,
   });
 
-  parseCache.delete(conversationId);
-  parseCache.set(conversationId, { cacheKey, data: parsed });
+  parseCache.delete(cacheSlot);
+  parseCache.set(cacheSlot, { cacheKey, data: parsed });
   if (parseCache.size > MAX_PARSE_CACHE) {
     parseCache.delete(parseCache.keys().next().value);
   }

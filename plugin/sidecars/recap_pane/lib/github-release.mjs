@@ -21,9 +21,10 @@ export function isNewer(version,current){
 }
 
 export class ReleaseError extends Error {
-  constructor(message,retryAfter=0){
+  constructor(message,retryAfter=0,retryable=false){
     super(message);
     this.retryAfter=retryAfter;
+    this.retryable=Boolean(retryable);
   }
 }
 function requireRelease(ok){
@@ -47,32 +48,43 @@ function requestOptions(signal,metadata){
   return {method:'GET',redirect:'manual',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal,
     headers:{'User-Agent':'ThreadWarp-Update','Accept':metadata?'application/vnd.github+json':'application/octet-stream'}};
 }
-async function readBytes(res,limit) {
+async function cancelBody(res) {
+  try { await res?.body?.cancel?.(); } catch {}
+}
+async function readBytes(res,limit,retryable=false) {
   const size=res.headers.get('content-length');
-  const tooBig=()=>new ReleaseError('更新文件大小异常，已停止下载。');
+  const tooBig=()=>new ReleaseError('更新文件大小异常，已停止下载。',0,retryable);
   if(size!==null && (!/^\d+$/.test(size) || Number(size)>limit)){
-    await res.body?.cancel();
+    await cancelBody(res);
     throw tooBig();
   }
+  if(!res.body)throw new ReleaseError('更新服务返回了空内容，请稍后重试。',0,retryable);
   const chunks=[];
   let total=0;
   for await (const part of res.body) {
     total+=part.byteLength;
-    if(total>limit)throw tooBig();
+    if(total>limit){await cancelBody(res);throw tooBig();}
     chunks.push(part);
   }
   return Buffer.concat(chunks,total);
 }
-async function responseError(res){
-  await res.body?.cancel();
+function parseRetryAfter(header) {
+  if(!header)return 0;
+  const trimmed=String(header).trim();
+  if(/^\d+(?:\.\d+)?$/.test(trimmed))return Number(trimmed)*1000;
+  const at=Date.parse(trimmed);
+  return Number.isFinite(at)?Math.max(0,at-Date.now()):0;
+}
+async function responseError(res,isDownload=false){
+  await cancelBody(res);
   if(res.status===429 || res.status===403){
-    const retry=Number(res.headers.get('retry-after'))*1000;
+    const retry=parseRetryAfter(res.headers.get('retry-after'));
     const reset=Number(res.headers.get('x-ratelimit-reset'))*1000-Date.now();
     const wait=retry>0?retry:reset>0?reset:15*60_000;
-    throw new ReleaseError('GitHub 暂时限制了请求次数，请稍后再试。',Math.max(60_000,Math.min(wait,60*60_000)));
+    throw new ReleaseError('GitHub 暂时限制了请求次数，请稍后再试。',Math.max(60_000,Math.min(wait,60*60_000)),isDownload);
   }
-  if(res.status===404)throw new ReleaseError('暂时没有可下载的正式版，请稍后再检查。');
-  throw new ReleaseError('暂时无法获取 GitHub 上的正式版，请稍后重试。');
+  if(res.status===404)throw new ReleaseError('暂时没有可下载的正式版，请稍后再检查。',0,false);
+  throw new ReleaseError('暂时无法获取 GitHub 上的正式版，请稍后重试。',0,isDownload || res.status>=500);
 }
 export async function latestRelease(request=fetch){
   const res=await request(endpoint,requestOptions(AbortSignal.timeout(12_000),true));
@@ -90,7 +102,7 @@ export async function downloadRelease(info,request=fetch){
   for(let hops=0;hops<=3;hops++){
     const res=await request(url,requestOptions(signal,false));
     if([301,302,303,307,308].includes(res.status)){
-      await res.body?.cancel();
+      await cancelBody(res);
       const location=res.headers.get('location');
       let target;
       try{target=new URL(location);}catch{}
@@ -99,10 +111,10 @@ export async function downloadRelease(info,request=fetch){
       url=target.href;
       continue;
     }
-    if(res.status!==200)await responseError(res);
-    const bytes=await readBytes(res,info.size);
+    if(res.status!==200)await responseError(res,true);
+    const bytes=await readBytes(res,info.size,true);
     if(bytes.length!==info.size || createHash('sha256').update(bytes).digest('hex')!==info.sha256)
-      throw new ReleaseError('安装包与 GitHub 公布的校验值不符，已停止安装。');
+      throw new ReleaseError('安装包与 GitHub 公布的校验值不符，已停止安装。',0,true);
     return bytes;
   }
   throw new ReleaseError('下载地址跳转次数过多，已停止安装。');

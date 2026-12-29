@@ -11,8 +11,8 @@ import {fileURLToPath} from 'node:url';
 const root=fs.realpathSync(fileURLToPath(new URL('../',import.meta.url)));
 const cli='scripts/prepare-next.mjs', manager='scripts/manage.mjs', list='scripts/plugin-files.json';
 const manifest='plugin/plugin.json', pane='plugin/sidecars/recap_pane/package.json';
-const guide='安装说明.md', readme='README.md', pluginDoc='plugin/README.md';
-const targets=[manifest,pane,manager,readme,pluginDoc,guide].sort();
+const guide='安装说明.md', readme='README.md', readmeEn='README_EN.md', agentGuide='docs/INSTALL_AGENT.md', pluginDoc='plugin/README.md';
+const targets=[manifest,pane,manager,readme,readmeEn,agentGuide,pluginDoc,guide].sort();
 const hash=data=>createHash('sha256').update(data).digest('hex');
 
 function run(temp) {
@@ -38,7 +38,7 @@ function run(temp) {
     fs.mkdirSync(dirname(path(name)),{recursive:true});
     fs.copyFileSync(source,path(name),fs.constants.COPYFILE_EXCL);
   }
-  for(const name of [list,cli,manager,'scripts/release.mjs',readme,guide])copy(name);
+  for(const name of [list,cli,manager,'scripts/release.mjs',readme,readmeEn,agentGuide,guide])copy(name);
   const inventory=json(list);
   assert.deepEqual(inventory,[...new Set(inventory)].sort());
   for(const file of inventory) {
@@ -72,7 +72,7 @@ function run(temp) {
   save(pluginDoc,'# '+priorName+' '+activeDoc.slice(title.length));
   git('init','-q','--template='+empty);
   assert.equal(fs.realpathSync(git('rev-parse','--show-toplevel')),cwd);
-  git('add','--','plugin','scripts',readme,guide);
+  git('add','--','plugin','scripts',readme,readmeEn,agentGuide,guide);
   git('commit','-qm','Release '+current);
 
   function snapshot() {
@@ -167,6 +167,8 @@ function run(temp) {
     assert.equal(read(guide).split(/\r?\n/)[0],title+to+' · Mac 安装说明');
     assert(read(guide).includes('conversation-recap-mac-v'+to+'.zip'));
     assert(read(readme).startsWith(title+to+'\n'+links(to)) && read(readme).endsWith(history));
+    assert(read(readmeEn).includes('Current version '+to) && read(readmeEn).includes('conversation-recap-mac-v'+to+'.zip'));
+    assert(read(agentGuide).includes('conversation-recap-mac-v'+to+'.zip') && read(agentGuide).includes('ThreadWarp '+to));
     const id='release_'+from.replaceAll('.','_');
     const declaration="export const "+id+"='"+expected+"';";
     const updated=read(manager);
@@ -175,7 +177,7 @@ function run(temp) {
     // Removing only the new record must restore every byte of the previous manager.
     const eol=original.includes('\r\n')?'\r\n':'\n';
     assert.equal(updated.replace(declaration+eol,'').replace(','+id+']);',']);'),original);
-    console.log('✓ '+from+' → '+to+' 仅改六份版本文件，保留历史记录、工作改动和暂存区');
+    console.log('✓ '+from+' → '+to+' 仅改八份版本文件，保留历史记录、工作改动和暂存区');
   }
   upgrade(current,first,published);
   refuse(second,/可追溯/);

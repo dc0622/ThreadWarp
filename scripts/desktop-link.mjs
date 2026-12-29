@@ -72,7 +72,7 @@ function atomic(path,data,check) {
   const tmp = path + '.recap-' + randomUUID() + '.mjs';
   try {
     fs.writeFileSync(tmp,data,{flag:'wx',mode:fs.lstatSync(path).mode & 0o777,flush:true});
-    execFileSync(process.execPath,['--check',tmp],{stdio:'pipe'});
+    execFileSync(process.execPath,['--check',tmp],{stdio:'pipe',timeout:15000,env:{PATH:process.env.PATH}});
     check();
     if (read(tmp)!==data) throw Error('暂存文件被改写。');
     fs.renameSync(tmp,path);
@@ -90,7 +90,10 @@ export function linkDesktop({action='status',plugins,backupRoot,expectedVersion,
   if (!fs.existsSync(pt))return null;
   folder(plugins);folder(pt);
   if(!fs.existsSync(meta))return null;
-  const manifestText=read(meta),{name,version}=JSON.parse(manifestText);
+  const manifestText=read(meta);
+  let parsedMeta;
+  try{parsedMeta=JSON.parse(manifestText);}catch{return null;}
+  const {name,version}=parsedMeta||{};
   if(name!==ptName || typeof version!=='string' || !Object.hasOwn(compatible,version) ||
     (expectedVersion!==undefined && version!==expectedVersion))return null;
   const file=join(dir,'native-host.mjs');

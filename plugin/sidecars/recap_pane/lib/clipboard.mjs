@@ -67,6 +67,7 @@ export async function copyLightQuoteWithVerify(text, deps = {}) {
     let mountRoot = null;
     let ta = null;
     let onCopy = null;
+    const prevFocus = doc.activeElement && typeof doc.activeElement.focus === 'function' ? doc.activeElement : null;
     try {
       mountRoot =
         deps.container ||
@@ -127,6 +128,9 @@ export async function copyLightQuoteWithVerify(text, deps = {}) {
       if (ta && mountRoot && typeof mountRoot.removeChild === 'function') {
         try { mountRoot.removeChild(ta); } catch {}
       }
+      if (prevFocus && prevFocus !== ta && prevFocus.isConnected) {
+        try { prevFocus.focus({ preventScroll: true }); } catch {}
+      }
     }
   }
 
@@ -147,7 +151,7 @@ export async function copyLightQuoteWithVerify(text, deps = {}) {
         };
       }
       if (bRes?.error === 'clipboard_readback_mismatch') {
-        return {ok:false, method:'manual_fallback', verifiedByReadback:false, bytesWritten:0, error:bRes.error};
+        return {ok:false, method:'manual_fallback', verifiedByReadback:false, bytesWritten:0, error:bRes.error, fallbackTextSelected:true};
       }
       if (bRes?.error) {
         primaryError = primaryError ? `${primaryError}; backend:${bRes.error}` : `backend:${bRes.error}`;

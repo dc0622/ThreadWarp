@@ -23,10 +23,12 @@ function splitsNumber(term,before,after){
 function withoutMetadata(text) {
   if (!text.includes('<')) return text;
   const marker='[已隐藏元数据]', stack=[], visible=[];
-  const tags=/<\s*(\/?)\s*(system|developer|additional_metadata|context_summary|thinking|tool_result|tool_call|tool_response|internal_thought|analysis)(?=[\s/>]|$)/giu;
+  // Avoid clobbering TypeScript generics (Array<Analysis>) or bare comparisons (a < system && x).
+  const tags=/<(\/?)(system(?:_message)?|user_request|developer|additional_metadata|context_summary|thinking|tool_result|tool_call|tool_response|internal_thought|analysis)(?=[\s/>]|$)/giu;
   let from=0, m;
   while ((m=tags.exec(text))) {
     const name=m[2].toLowerCase();
+    if (!stack.length && !m[1] && m.index>0 && /[A-Za-z0-9_$]/.test(text[m.index-1])) continue;
     if (!stack.length) visible.push(text.slice(from,m.index),marker);
     let pos=tags.lastIndex, quote='';
     for (;pos<text.length;pos++) {
@@ -49,11 +51,11 @@ function withoutMetadata(text) {
 
 export function redact(value) {
   return withoutMetadata(String(value || ''))
-    .replace(/-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|$)/gi,'[已隐藏密钥]')
-    .replace(/(?:\b(?:[\w-]{1,80}[-_])?(?:authorization|set-cookie|cookie|api[-_ ]?key|(?:access|auth|refresh|session|id|bearer|csrf)[-_ ]?token|(?:client|app|api)[-_ ]?secret|secret[-_ ]?(?:access[-_ ]?)?key|password|passwd|secret|session[_-]?id|token)\b|密钥|令牌|密码|验证码)["']?\s*(?:[:=：]|\bis\b|是|为)\s*[^\r\n]+/gi,'[已隐藏凭据]')
-    .replace(/\b(?:[Bb]earer\s+\S+|(?:sk-|ghp_|github_pat_|AIza|xox[bpsa]-|AKIA)[A-Za-z0-9_-]{10,}|eyJ[\w-]{6,}\.[\w-]+\.[\w-]+)\b/g,'[已隐藏密钥]')
-    .replace(/(?:https?|file|plugin):\/\/[^\s)）\]\u3000-\u9fff]+/gi,'[已隐藏链接]')
-    .replace(/(?:\/(?:Users|home)\/|[A-Za-z]:\\Users\\)[^\s，。；,;)\]）]+/g,'[本机路径]')
+    .replace(/-----BEGIN [^-\n]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY(?: BLOCK)?-----|$)/gi,'[已隐藏密钥]')
+    .replace(/(?:[`*'"]?(?:\b(?:[\w-]{1,80}[-_])?(?:authorization|set-cookie|cookie|api[-_ ]?key|(?:access|auth|refresh|session|id|bearer|csrf)[-_ ]?token|(?:client|app|api)[-_ ]?secret|secret[-_ ]?(?:access[-_ ]?)?key|[\w-]{1,40}_(?:key|pass|pwd)|password|passwd|secret|session[_-]?id)\b|密钥|令牌|密码|验证码)[`*'"]?\s*(?:[:=：]|\bis\b|是|为)\s*[^\r\n]+|\b[`*'"]?token[`*'"]?\s*(?:[:=：]\s*[^\r\n]+|(?:\bis\b|是|为)[ \t]*(?!\s*[\d.,]+(?:\s*(?:个|次|条|[kKMB万]))?(?:\s*[，。；,;！!？?]|$))\S[^\r\n]*))/gi,'[已隐藏凭据]')
+    .replace(/\b(?:(?:[Bb]earer|[Bb]asic)\s+\S+|(?:sk[-_](?:live|test)_|rk[-_](?:live|test)_|sk-|gh[pousr]_|github_pat_|glpat-|hf_|npm_|AIza|xox[bpsa]-|AKIA|ASIA)[A-Za-z0-9_-]{10,}|eyJ[\w-]{6,}\.[\w-]+\.[\w-]+)\b/g,'[已隐藏密钥]')
+    .replace(/(?:https?|file|plugin|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?|amqps?|s?ftp|ssh):\/\/[^\s)）\]\u3000-\u9fff]+/gi,'[已隐藏链接]')
+    .replace(/(?:\/(?:Users|home)\/|[A-Za-z]:\\Users\\)(?:[^\s，。；,;)\]）]| (?=[\w.-]))+/gi,'[本机路径]')
     .replace(/\b[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}\b|(?<!\d)1[3-9]\d{9}(?!\d)|(?<!\d)\d{17}[\dXx](?!\d)/g,'[联系方式]')
     .replace(/\b[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\b/gi,'[已隐藏标识]')
     .replace(/\b[A-Za-z0-9_+/=-]{64,}\b/g,'[已隐藏长串]');
@@ -368,12 +370,13 @@ function phraseSpans(text,min=3,segments) {
 // Prefer a complete before/after measurement to an isolated numeric token.
 // The numeric form preserves string length, so full-width and signed values
 // keep their original offsets in the actual summary and its source.
-const quantity=String.raw`[+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|％|万元|美元|元|倍|微秒|纳秒|毫秒|分钟|分|小时|秒|ms|s|项|个(?:百分点)?|次|天|轮|页|岁|人|样本|例|mmHg|px|pt|kg|mg|cm|km|[kmgtp]i?b)?`;
-const changeRange=new RegExp(quantity+String.raw`\s*(?:(?:升|降|增|减|回升|上升|下降|下调|调低|调高|上调|降低|缩短|减少|延长|提升|增加|提高|扩大|收窄|回落|调|增长|减小|压缩|优化|调整|改善|变更|更改|改)(?:至|到|为)|→|->|到|至)\s*`+quantity,'giu');
+// Bounded whitespace and non-overlapping segment quantifiers prevent ReDoS on pathological logs.
+const quantity=String.raw`[+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[ \t]{0,3}(?:%|％|万元|美元|元|倍|微秒|纳秒|毫秒|分钟|分|小时|秒|ms|s|项|个(?:百分点)?|次|天|轮|页|岁|人|样本|例|mmHg|px|pt|kg|mg|cm|km|[kmgtp]i?b))?`;
+const changeRange=new RegExp(quantity+String.raw`[ \t]{0,4}(?:(?:升|降|增|减|回升|上升|下降|下调|调低|调高|上调|降低|缩短|减少|延长|提升|增加|提高|扩大|收窄|回落|调|增长|减小|压缩|优化|调整|改善|变更|更改|改)(?:至|到|为)|→|->|到|至)[ \t]{0,4}`+quantity,'giu');
 // Protect whole identifiers and paths before ranking individual words. Use
 // literal offsets so a blocked path never suppresses the same term elsewhere.
-const localFile=/(?:[\p{L}\d_.+-]+[\\\/])*[\p{L}\d_.+-]+\.(?:tsv|csv|docx?|xlsx?|pptx?|pdf|patch|diff|mjs|cjs|tsx?|jsx?|py|jsonl?|yaml|yml|md|css|html|lock|log|txt|env|zip|svg|png|jpe?g|webp|sh|command)\b/giu;
-const skipSpan=/(?:https?|file|plugin):\/\/[^\s，。；、）)]+|(?:\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b|\b(?=[a-f\d]*\d)(?=[a-f\d]*[a-f])[a-f\d]{8,}\b)|(?:^|(?<![\w.]))(?:[A-Za-z]:\\|[.~]?[\/\\]|(?=[\w.-]*[a-z])[\w.-]+[\/\\])[\w.+@~-]+(?:[\/\\][\w.+@~-]+)*|\b[\w.-]+\.(?:mjs|cjs|jsx?|tsx?|css|html|py|md|jsonl?|log|txt|sh|zsh|swift|java|yml|yaml|go|cpp|patch|diff|command|lock|env|zip|png|jpe?g|svg)\b|\[(?:已隐藏[^\]]*|本机路径|联系方式)\]/giu;
+const localFile=/(?:[\p{L}\d_+-]{1,64}(?:\.[\p{L}\d_+-]{1,32}){0,4}[\\\/]){0,10}[\p{L}\d_+-]{1,64}(?:\.[\p{L}\d_+-]{1,32}){0,4}\.(?:tsv|csv|docx?|xlsx?|pptx?|pdf|patch|diff|mjs|cjs|tsx?|jsx?|py|jsonl?|yaml|yml|md|css|html|lock|log|txt|env|zip|svg|png|jpe?g|webp|sh|command)\b/giu;
+const skipSpan=/(?:https?|file|plugin):\/\/[^\s，。；、）)]{1,512}|(?:\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b|\b(?=[a-f\d]{0,63}\d)(?=[a-f\d]{0,63}[a-f])[a-f\d]{8,64}\b)|(?:^|(?<![\w.]))(?:[A-Za-z]:\\|[.~]?[\/\\]|[\w-]{1,64}[\/\\])[\w.+@~-]{1,128}(?:[\/\\][\w.+@~-]{1,128}){0,12}|\b[\w-]{1,64}(?:\.[\w-]{1,32}){0,4}\.(?:mjs|cjs|jsx?|tsx?|css|html|py|md|jsonl?|log|txt|sh|zsh|swift|java|yml|yaml|go|cpp|patch|diff|command|lock|env|zip|png|jpe?g|svg)\b|\[(?:已隐藏[^\]]{0,64}|本机路径|联系方式)\]/giu;
 const versionToken=/(?<![\w.])v?\d+(?:\.\d+){2,}(?:-[a-z\d-]+(?:\.[a-z\d-]+)*)?(?:\+[a-z\d-]+(?:\.[a-z\d-]+)*)?(?![\w]|\.\d)/giu;
 const sequenceToken=/(?:\d+(?:\.\d+)?\s*(?:→|->)\s*){2,}(?:\d+(?:\.\d+)?|…|\.{3})/gu;
 function protectedTerms(text) {

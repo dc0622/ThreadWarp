@@ -8,9 +8,11 @@ import {tmpdir} from 'node:os';
 import {testRows} from './recap-cases.mjs';
 import {eligibleWindow} from '../plugin/bridge/host.mjs';
 import {createRecapService} from '../plugin/sidecars/recap_pane/main.mjs';
-import {promptForJump} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
+import {promptForJump,expandSummary} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
 import {parseTranscriptText} from '../plugin/sidecars/recap_pane/lib/transcript.mjs';
-import {resolveTranscriptFiles} from '../plugin/sidecars/recap_pane/lib/paths.mjs';
+import {isValidConversationId,resolveTranscriptFiles} from '../plugin/sidecars/recap_pane/lib/paths.mjs';
+import {parseModelAnswer,parseModels} from '../plugin/sidecars/recap_pane/lib/agy.mjs';
+import {RecapCache} from '../plugin/sidecars/recap_pane/lib/analyzer.mjs';
 
 const readJSON=path=>JSON.parse(readFileSync(new URL('../plugin/'+path,import.meta.url),'utf8'));
 const {version}=readJSON('plugin.json');
@@ -62,6 +64,33 @@ try {
   const hit=original.hits[0];
   assert.equal(hit.turnIndex,2);
   assert.equal(hit.speaker,'assistant');
+  assert.equal(hit.hitCount,1);
+  assert(typeof hit.contextBefore==='string' && typeof hit.contextAfter==='string' &&
+    (hit.contextBefore+hit.exactQuote+hit.contextAfter).includes('240 毫秒'));
+  const compat=service.handleCompat({conversationId});
+  assert(compat.ok && compat.version===version && compat.nodeOk && compat.storageReady);
+  const compatJson=JSON.stringify(compat);
+  assert(!compatJson.includes(home) && !compatJson.includes(conversationId));
+  // Forward-compatibility checks for Antigravity updates & model CLI output variants.
+  assert(isValidConversationId('v3/cloud/user@org/hint-1/leaf_01'));
+  assert(!isValidConversationId('v3/cloud/../leaf'));
+  assert.equal(parseModels('[{"id":"m-1","label":"Model One"}]')[0]?.id,'m-1');
+  assert.equal(parseModels('MODEL   LABEL\nm-2   Model Two\n')[0]?.id,'m-2');
+  assert.deepEqual(parseModelAnswer('```json\n{"ok":true}\n```\n```json\n{"ok":true}\n```'),{ok:true});
+  const expanded=expandSummary({turn:'2',pairs:[{u:'1',q:'问',s:'answered',a:'答',e:['1','1','1','1']}]},
+    {turn:2,u:{1:'原问'},a:{1:'原答'}});
+  assert.equal(expanded?.turn,2);
+  assert.equal(expanded?.pairs.length,1);
+  assert.equal(expanded?.pairs[0].evidence.length,3);
+  const rc=new RecapCache();
+  const parsedTwo=parseTranscriptText(testRows.slice(0,4).map(r=>JSON.stringify(r)).join('\n'),{conversationId,logSource:'transcript_compact_fallback'});
+  rc.analyze(parsedTwo);
+  const upgraded=rc.analyze({...parsedTwo,logSource:'transcript_full',fingerprint:'upgraded-fp'});
+  assert.equal(upgraded.cacheMeta.refreshMode,'metadata_refresh');
+  assert.equal(upgraded.cacheMeta.divergedAtTurn,null);
+  const truncated=rc.analyze(parseTranscriptText(testRows.slice(0,2).map(r=>JSON.stringify(r)).join('\n'),{conversationId}));
+  assert.equal(truncated.cacheMeta.refreshMode,'truncated_rollback');
+  assert.equal(truncated.cacheMeta.divergedAtTurn,null);
   const request={conversationId,turn:hit.turnIndex,speaker:hit.speaker,blockId:hit.blockId,
     quote:hit.exactQuote,offset:hit.charOffset,blockHash:hit.expectedBlockHash};
   const exact=service.handleOriginal(request);

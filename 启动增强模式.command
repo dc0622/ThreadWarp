@@ -18,7 +18,7 @@ fi
 
 exec node --input-type=module - "$@" <<'NODE'
 import {spawnSync} from 'node:child_process';
-import {accessSync, constants} from 'node:fs';
+import {accessSync,constants,realpathSync,statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -41,9 +41,15 @@ function isRunning(){
   return result.status===0;
 }
 async function coldStart(){
-  const app=['/Applications',join(homedir(),'Applications')].map(dir=>join(dir,'Antigravity.app')).find(path=>{
-    try{accessSync(join(path,'Contents/MacOS/Antigravity'),constants.X_OK);return true;}catch{return false;}
-  });
+  const bundles=['Antigravity.app','Antigravity Beta.app','Antigravity Canary.app'];
+  const app=['/Applications',join(homedir(),'Applications')]
+    .flatMap(dir=>bundles.map(name=>join(dir,name)))
+    .find(path=>{
+      const bins=[join(path,'Contents/MacOS/Antigravity'),join(path,'Contents/MacOS/Electron')];
+      return bins.some(bin=>{
+        try{accessSync(bin,constants.X_OK);return statSync(bin).isFile();}catch{return false;}
+      });
+    });
   if(!app)fail('请将 Antigravity 桌面版安装到系统或个人的“应用程序”文件夹。',2);
   const release=await import('./scripts/release.mjs').catch(()=>null);
   if(!release)fail(repair,2);
@@ -51,7 +57,10 @@ async function coldStart(){
   let entries;
   try{entries=cliFor().list().filter(item=>item.name===pluginName);}
   catch{fail('请检查 ~/.local/bin、/opt/homebrew/bin 或 /usr/local/bin 中的官方 agy 和插件安装状态。未启动调试接口。',2);}
-  if(entries.length!==1 || !entries[0].enabled || entries[0].path!==join(homedir(),'.gemini/config/plugins',pluginName)){
+  const expectedDir=join(homedir(),'.gemini/config/plugins',pluginName);
+  let realEntry='',realExpected='';
+  try{realEntry=entries[0]?.path?realpathSync(entries[0].path):'';realExpected=realpathSync(expectedDir);}catch{}
+  if(entries.length!==1 || !entries[0].enabled || (entries[0].source && entries[0].source!=='antigravity') || !realEntry || realEntry!==realExpected){
     fail('请先安装并启用“ThreadWarp”，再启动增强模式。未启动调试接口。',2);
   }
   if(isRunning())return false;

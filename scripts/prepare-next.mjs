@@ -134,10 +134,11 @@ function apply(changes,recheck) {
   }
 }
 
-function updateLinks(text,current,next) {
+function updateLinks(text,current,next,displayName='') {
   const boundary=text.search(/^#{1,6}\s*(?:历史|版本历史|版本记录|更新日志|更新记录|变更记录|发布历史|过往版本|Changelog|Previous releases)/im);
   const end=boundary<0?text.length:boundary;
-  const pattern=new RegExp('((?<![\\p{L}\\p{N}_])(?:当前)?版本[ \\t：:*]*v?|conversation-recap-(?:mac|source|sidecar)-v|/releases/(?:download|tag)/v)'+
+  const brand=displayName?displayName.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[ \\t]+|':'';
+  const pattern=new RegExp('((?<![\\p{L}\\p{N}_])(?:'+brand+'(?:当前)?版本[ \\t：:*]*|(?:Current[ \\t]+)?[Vv]ersion[ \\t:*]+)v?|conversation-recap-(?:mac|source|sidecar)-v|/releases/(?:download|tag)/v)'+
     current.replaceAll('.','\\.')+'(?=\\.zip\\b|[^.\\w+-]|$)','gu');
   return text.slice(0,end).replace(pattern,(_,prefix)=>prefix+next)+text.slice(end);
 }
@@ -174,15 +175,17 @@ function main(args) {
     if(suffix) {
       const archive='conversation-recap-mac-v'+current+'.zip';
       const count=item.after.split(archive).length;
-      item.after=updateLinks(item.after,current,next);
+      item.after=updateLinks(item.after,current,next,displayName);
       check(item.after.split(archive).length<count,'安装说明中缺少当前版本的安装包名。');
     }
   }
-  if(fs.lstatSync(join(root,'README.md'),{throwIfNoEntry:false})) {
-    const doc=load('README.md');
-    doc.after=updateLinks(doc.before,current,next);
-    for(const prefix of [title,title+'v']) {
-      if(doc.before.split(/\r?\n/)[0]===prefix+current)doc.after=prefix+next+doc.after.slice(prefix.length+current.length);
+  for(const file of ['README.md','README_EN.md','docs/INSTALL_AGENT.md']) {
+    if(fs.lstatSync(join(root,file),{throwIfNoEntry:false})) {
+      const doc=load(file);
+      doc.after=updateLinks(doc.before,current,next,displayName);
+      for(const prefix of [title,title+'v']) {
+        if(doc.after.split(/\r?\n/)[0]===prefix+current)doc.after=prefix+next+doc.after.slice(prefix.length+current.length);
+      }
     }
   }
   const recheck=()=>{

@@ -60,7 +60,11 @@ h2{font-size:17px;line-height:1.4;letter-spacing:-.025em}
 #batch-estimate{color:var(--soft);font-size:10.5px;line-height:1.35;font-variant-numeric:tabular-nums}
 .primary-btn.run svg{width:14px}
 .primary-btn.is-busy{background:var(--rail);color:var(--ink)}
-.engine-line{margin:9px 0 12px;gap:5px}
+.engine-line{margin:9px 0 12px;gap:5px;flex-wrap:wrap}
+.engine-actions{display:inline-flex;align-items:center;gap:6px;flex:none;margin-left:auto}
+.engine-tool{font-size:11.5px;color:var(--soft);padding:2px 6px;border-radius:7px;gap:4px;white-space:nowrap}
+.engine-tool svg{width:13px;height:13px}
+.engine-tool[aria-expanded=true]{background:var(--mint);color:var(--teal);font-weight:600}
 #model-label{font-size:11.5px;color:var(--soft);text-align:left;padding:2px 0;overflow-wrap:anywhere;justify-content:flex-start}
 #model-label:after{content:'';display:block;width:5px;height:5px;flex:none;border-right:1.3px solid;border-bottom:1.3px solid;transform:translateY(-1px) rotate(45deg);margin:0 5px}
 #model-label:hover{color:var(--teal);background:none}
@@ -114,9 +118,9 @@ h2{font-size:17px;line-height:1.4;letter-spacing:-.025em}
 .headline h2{font-size:clamp(18px,3.25vw,24px);font-weight:630;line-height:1.42;letter-spacing:-.022em;max-width:34em}
 .lead,.query-line{color:var(--soft);font-size:12px;font-weight:550;margin:0 0 9px}
 .headline .lead{color:var(--teal)}
-.text-link,.pending-link,.single-ai,.bookmark-btn,.face .read-source{padding:3px 0;background:none;color:var(--teal);font-size:12px}
-.text-link:hover,.pending-link:hover,.single-ai:hover,.bookmark-btn:hover,.face .read-source:hover{background:none;text-decoration:underline;color:var(--teal)}
-.text-link svg,.pending-link svg,.read-source svg,.single-ai svg,.source-tag svg,.bookmark-btn svg{width:13px;height:13px}
+.text-link,.pending-link,.single-ai,.bookmark-btn,.pin-btn,.face .read-source{padding:3px 0;background:none;color:var(--teal);font-size:12px}
+.text-link:hover,.pending-link:hover,.single-ai:hover,.bookmark-btn:hover,.pin-btn:hover,.face .read-source:hover{background:none;text-decoration:underline;color:var(--teal)}
+.text-link svg,.pending-link svg,.read-source svg,.single-ai svg,.source-tag svg,.bookmark-btn svg,.pin-btn svg{width:13px;height:13px}
 .pending-link{margin-top:0;color:var(--sub)}
 .headline-meta{display:flex;align-items:center;gap:5px 14px;flex-wrap:wrap;margin-top:13px}
 .headline-meta:empty{display:none}
@@ -147,6 +151,18 @@ h2{font-size:17px;line-height:1.4;letter-spacing:-.025em}
 .source-tag{display:inline-flex;align-items:center;color:var(--teal);gap:3px;white-space:nowrap}
 .bookmark-btn{font-size:11.5px;margin-left:auto;color:var(--soft);white-space:nowrap}
 .bookmark-btn[aria-pressed=true]{color:var(--teal)}
+.pin-btn{font-size:11.5px;color:var(--soft);white-space:nowrap;margin-left:6px}
+.pin-btn[aria-pressed=true]{color:var(--amber)}
+.pin-btn[aria-pressed=true] svg{fill:currentColor}
+.kbd-grid{display:grid;grid-template-columns:auto 1fr;gap:5px 10px;align-items:center;padding:8px 0 4px;font-size:11.5px;color:var(--sub)}
+.kbd-grid kbd{display:inline-block;padding:1px 5px;border-radius:5px;background:var(--rail);border:1px solid var(--rule);font:11px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink)}
+.compat-box{margin-top:6px;padding:8px 9px;border-radius:9px;background:var(--rail);font-size:11.5px;line-height:1.55;color:var(--sub);overflow-wrap:anywhere}
+.compat-row{display:flex;justify-content:space-between;gap:8px}
+.compat-row b{font-weight:580;color:var(--ink)}
+.compat-ok{color:light-dark(#157446,#91e8b6)}
+.compat-warn{color:var(--amber)}
+.tray .fold{margin-top:10px;border-top:1px solid var(--rule);padding-top:8px}
+.turn.kbd-focus{box-shadow:0 0 0 2px color-mix(in srgb,var(--teal) 55%,transparent),var(--shadow)}
 .turn .pair{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:start;margin:0;padding:16px 0;gap:clamp(14px,3.6vw,36px)}
 .turn .pair+.pair{border-top:1px solid var(--rule)}
 .turn .pair>.talk{background:transparent;border-radius:0;min-width:0;padding:0;font-size:14px}
@@ -519,9 +535,9 @@ dialog::backdrop { background: rgb(14 27 25 / 0.38); }
   :root{--tools:46px;--gap:9px}
   .brand-mark{display:none}
   .turn{padding:0 11px}
-  .source-tag svg,.bookmark-btn span{display:none}
-  .bookmark-btn{width:24px;min-height:26px}
-  .bookmark-btn svg{width:15px;height:15px}
+  .source-tag svg,.bookmark-btn span,.pin-btn span{display:none}
+  .bookmark-btn,.pin-btn{width:24px;min-height:26px}
+  .bookmark-btn svg,.pin-btn svg{width:15px;height:15px}
   .run svg{display:none}
   .app{padding-top:12px}
   h1{font-size:19px}

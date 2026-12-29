@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {testRows} from './recap-cases.mjs';
 import {parseTranscriptText} from '../plugin/sidecars/recap_pane/lib/transcript.mjs';
 import {summaryBatches,summaryInput,semanticBatches} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
-import {redact} from '../plugin/sidecars/recap_pane/lib/evidence.mjs';
+import {redact,sourceLabels} from '../plugin/sidecars/recap_pane/lib/evidence.mjs';
 import {agyStats} from '../plugin/sidecars/recap_pane/lib/agy.mjs';
 
 const marker='RECAP_PRIVATE_SENTINEL';
@@ -74,6 +74,12 @@ for(const field of ['token','api_key','access_token','auth_token','client_secret
 }
 verify('quoted-field',JSON.stringify({client_secret:marker}));
 verify('credential-on-next-line','token:\n'+marker);
+verify('postgres-dsn','postgres://root:'+marker+'@10.0.0.5:5432/app');
+verify('redis-dsn','redis://:'+marker+'@127.0.0.1:6379/0');
+verify('pgp-private-key','-----BEGIN PGP PRIVATE KEY BLOCK-----\n'+marker+'\n-----END PGP PRIVATE KEY BLOCK-----');
+verify('backtick-api-key','`api_key`: '+marker);
+verify('db-pass','DB_PASS='+marker);
+verify('windows-path-lowercase','c:\\users\\alice\\'+marker+'\\secret.env');
 
 // Metadata, tool outputs and attachment names are never message text. A real
 // attachment-only turn is still represented by a flag in the summary input.
@@ -91,6 +97,13 @@ check('attachment-only',summary.length===1 && summary[0].hasAttachment===true &&
 check('attachment-answer',Object.values(summary[0]?.a||{}).includes(answer));
 check('metadata-and-tools',!JSON.stringify({summary,search}).includes(marker));
 check('normal-language',redact('令牌桶每秒允许 30 次请求，检查密码长度。')==='令牌桶每秒允许 30 次请求，检查密码长度。');
+check('preserve-ts-generics',redact('我们把 Array<Analysis> 改成了 Map，延迟降了 50%')==='我们把 Array<Analysis> 改成了 Map，延迟降了 50%');
+check('preserve-comparison',redact('当 score < system && x < 10 时触发告警，已修复')==='当 score < system && x < 10 时触发告警，已修复');
+check('preserve-token-count',redact('这一轮消耗的 token 是 4096，耗时降到 200ms')==='这一轮消耗的 token 是 4096，耗时降到 200ms');
+const redosStart=performance.now();
+sourceLabels('100'+' '.repeat(25000)+'X',[{exactQuote:'100'}]);
+sourceLabels('a.'.repeat(8000)+'xyz',[{exactQuote:'xyz'}]);
+check('no-redos-regression',performance.now()-redosStart<200);
 check('offline',agyStats.requests===0 && agyStats.successes===0);
 console.log(JSON.stringify({cases,checks,failed:failures.length,failures,modelCalls:agyStats.requests}));
 if(failures.length)process.exitCode=1;
