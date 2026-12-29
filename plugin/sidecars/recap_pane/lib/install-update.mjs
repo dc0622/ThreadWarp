@@ -25,6 +25,7 @@ const messages={
   14:'当前插件有本地改动或无法识别，已停止覆盖。',
   15:'安装未完成，已保留原版本。请稍后重试。',
   16:'未能确认安装结果。请在最近的更新文件夹中双击「检查安装状态.command」。',
+  17:'无法启动更新程序。请从 GitHub 发布页下载 Mac 安装包，解压后双击「安装 ThreadWarp.command」。',
   75:'另一个窗口正在更新 ThreadWarp，请稍后重试。'
 };
 export const isInstallMessage=value=>Object.values(messages).includes(value);
@@ -264,22 +265,32 @@ export async function installUpdate({bytes,sha256,version,current,transactionId}
   // death, and exits 75 if another window already owns the transaction.
   // No stdout/stderr pipe can break when agy stops the old sidecar.
   const privateTmp=safeTempDir();
+  // Antigravity can run the sidecar under its Electron Helper. Invoking
+  // that same binary without Node mode exits 64 before this file loads.
+  // Keep an explicit environment and use real files for the install checks.
+  const env={HOME:homedir(),PATH:'/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin',LANG:'en_US.UTF-8'};
+  if(privateTmp)env.TMPDIR=privateTmp;
+  if(process.versions.electron)Object.assign(env,{ELECTRON_RUN_AS_NODE:'1',ELECTRON_NO_ASAR:'1'});
   const code=await new Promise(resolve=>{
     let child;
     try{
       const args=['-k','-s','-t','0',lock,process.execPath,self,'--apply',version,current,sha256];
       if(transactionId)args.push(transactionId);
       child=spawn('/usr/bin/lockf',args,{
-        cwd:homedir(),detached:true,stdio:['pipe','ignore','ignore'],
-        env:{HOME:homedir(),PATH:'/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin',LANG:'en_US.UTF-8',...(privateTmp?{TMPDIR:privateTmp}:{})}
+        cwd:homedir(),detached:true,stdio:['pipe','ignore','ignore'],env
       });
-    }catch{resolve(12);return;}
-    child.once('error',()=>resolve(12));
+    }catch{resolve(17);return;}
+    child.once('error',()=>resolve(17));
     child.once('close',code=>resolve(code));
     child.stdin?.on('error',()=>{ /* The worker's exit code reports refusal. */ });
     child.stdin?.end(bytes);
   });
+  if(code===64)throw Error(messages[17]);
   if(code!==0)throw Error(messages[code]||messages[16]);
+  if(transactionId){
+    const outcome=readInstallOutcome(transactionId);
+    if(!outcome?.ok || outcome.version!==version || outcome.current!==current)throw Error(messages[16]);
+  }
   return {version};
 }
 

@@ -3,8 +3,8 @@
 <p align="center"><strong>在 Antigravity 里，从结论回到原句。</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.6.0/conversation-recap-mac-v0.6.0.zip"><strong>下载 Mac 版</strong></a> ·
-  <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.6.0">当前版本 0.6.0</a> ·
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.6.1/conversation-recap-mac-v0.6.1.zip"><strong>下载 Mac 版</strong></a> ·
+  <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.6.1">当前版本 0.6.1</a> ·
   <a href="README_EN.md">English</a>
 </p>
 
@@ -16,11 +16,13 @@
 
 需要 macOS、Antigravity 桌面端、官方命令行工具 `agy` 和 [Node.js](https://nodejs.org/) 22.4 以上，推荐 24 LTS。桌面适配以 Antigravity 2.43.1 为基准。
 
-1. [下载 Mac 安装包](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.0/conversation-recap-mac-v0.6.0.zip)，解压到长期保留的文件夹。升级备份也会存放在这里。
+1. [下载 Mac 安装包](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.1/conversation-recap-mac-v0.6.1.zip)，解压到长期保留的文件夹。升级备份也会存放在这里。
 2. 双击 **安装 ThreadWarp.command**，等待终端确认安装成功。
 3. 打开已有对话，点顶部 **ThreadWarp** 图标。找不到时从 **概览 → 插件** 打开。
 
-[SHA-256](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.0/SHA256SUMS) · [Agent 安装](docs/INSTALL_AGENT.md) · [插件包](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.0/conversation-recap-sidecar-v0.6.0.zip) · [安装与恢复](安装说明.md)
+**旧版提示「更新未完成」？** 请按上面前两步手动升级一次，无需先卸载。保存草稿并等回复结束后，按 ⌘Q 完全退出，再打开 Antigravity。
+
+[SHA-256](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.1/SHA256SUMS) · [Agent 安装](docs/INSTALL_AGENT.md) · [插件包](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.1/conversation-recap-sidecar-v0.6.1.zip) · [安装与恢复](安装说明.md)
 
 ## 从长对话里找答案
 

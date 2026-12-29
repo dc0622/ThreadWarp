@@ -233,6 +233,26 @@ async function uniquePane(port,entries,cid){
   if(!states.every(s=>s==='' || s===cid) || states.filter(s=>s===cid).length!==1)return false;
   return targets[states.indexOf(cid)].id;
 }
+// Journal messages can come from an older updater. Only recognized categories
+// travel to the chat window, never the message, worker output or a local path.
+const updateProblems=new Map([
+  ['未能连接到 GitHub，请检查网络后重试。','network'],
+  ['暂时无法获取 GitHub 上的正式版，请稍后重试。','network'],
+  ['GitHub 暂时限制了请求次数，请稍后再试。','limited'],
+  ['更新信息已变化，请重新检查更新。','refresh'],
+  ['没有找到可核验的正式版安装包，请稍后再检查。','refresh'],
+  ['更新包校验失败，请重新检查更新。','integrity'],
+  ['安装包与 GitHub 公布的校验值不符，已停止安装。','integrity'],
+  ['这个版本的安装包已被替换，已停止安装。请等待下一正式版。','replaced'],
+  ['无法读取更新设置，请检查本机 ThreadWarp 文件夹的权限和可用空间。','storage'],
+  ['无法使用更新目录。请检查磁盘空间和文件夹权限。','storage'],
+  ['请确认已用官方 agy 安装并启用了当前版本的 ThreadWarp，再重新检查更新。','disabled'],
+  ['当前插件有本地改动或无法识别，已停止覆盖。','modified'],
+  ['安装未完成，已保留原版本。请稍后重试。','restored'],
+  ['无法启动更新程序。请从 GitHub 发布页下载 Mac 安装包，解压后双击「安装 ThreadWarp.command」。','startup'],
+  ['另一个窗口正在更新 ThreadWarp，请稍后重试。','busy'],
+]);
+
 // A short-lived offer belongs only to this window. Nothing from the chat,
 // a page-supplied path, URL or service internals crosses this boundary.
 function updateChannel(updates) {
@@ -257,7 +277,9 @@ function updateChannel(updates) {
       if(prompt)offer=latest;
       if((['later','skip'].includes(action) && result.ok) || result.muted ||
         (state==='available' && latest!==offer) || state==='installed' || state==='current')offer='';
+      const problem=state==='error' && updateProblems.get(result.error);
       return {ok:result.ok===true,state,latest:validVersion(latest)?latest:'',current:runtimeVersion,prompt,
+        ...(problem?{problem}:{}),
         muted:result.muted===true,enabled:result.enabled===true,canRetry:result.canRetry===true && !!offer && latest===offer};
     } catch {return {ok:false};}
     finally {busy=false;}

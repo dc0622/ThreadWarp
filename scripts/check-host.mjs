@@ -70,6 +70,14 @@ function updateFixture(current,installedVersion) {
       finish(result);
       await until(async()=>(await service.handle({action:'status'})).state===result,'installer result');
     },
+    // Exercise the real journal reader with messages written by other versions.
+    replaceIssue(message){
+      const journal=join(home,'Library','Application Support','ThreadWarp','update-state.json');
+      const saved=JSON.parse(readFileSync(journal,'utf8'));
+      assert(saved.issue?.install && saved.release.version===release.version);
+      saved.issue.message=message;
+      writeFileSync(journal,JSON.stringify(saved));
+    },
     async hold(){
       barrier=Promise.withResolvers();
       await until(()=>barrier.waiting,'pending status read');
@@ -126,6 +134,13 @@ async function bridgeWorker(){
     }
     if(op==='offer')return updates.offer(id);
     if(op==='finish'){await updates.finish(id);return true;}
+    if(op==='issue'){
+      updates.replaceIssue(id);
+      const status=await updateChannel(updates)({action:'status'});
+      assert.equal(status.state,'error');
+      assert(!Object.hasOwn(status,'error') && !JSON.stringify(status).includes('private-detail'));
+      return true;
+    }
     if(op==='hold'){await updates.hold();return true;}
     if(op==='resume'){updates.resume();return true;}
     if(op==='calls')return updates.calls;
@@ -387,8 +402,29 @@ async function checkUpdates(host,first,second,current) {
   await toggle(true);await gone();
   await host.send('finish','error');
   await toggle(false);
-  await contains(info=>info.actions.includes('重试'));
+  const failure=await contains(info=>info.actions.includes('重试'));
+  const recovery=/检查安装状态\.command.*GitHub.*dc0622\/ThreadWarp.*Mac.*安装 ThreadWarp\.command/;
+  assert.match(failure.detail,recovery);
+  assert(!failure.detail.includes('安装中断'));
+  for(const [message,expected] of [
+    ['无法使用更新目录。请检查磁盘空间和文件夹权限。',/磁盘空间.*权限/],
+    ['未能连接到 GitHub，请检查网络后重试。',/GitHub.*网络/],
+    ['无法启动更新程序。请从 GitHub 发布页下载 Mac 安装包，解压后双击「安装 ThreadWarp.command」。',/无法启动更新程序.*GitHub.*安装 ThreadWarp\.command/],
+    ['未能确认安装结果。请在最近的更新文件夹中双击「检查安装状态.command」。',recovery],
+    ['无法使用更新目录。请检查磁盘空间和文件夹权限。 /private-detail/file',recovery],
+  ]){
+    await toggle(true);await gone();
+    assert(await host.send('issue',message));
+    await toggle(false);
+    const error=await contains(info=>expected.test(info.detail));
+    assert(!error.detail.includes('private-detail'));
+    assert.deepEqual(error.actions,['关闭','重试']);
+  }
+  console.log('✓ 更新失败按原因给出检查方法，兼容旧回执，未知信息仅提示核对版本和手动升级');
+  await host.send('hold');
   await updateCard(first,'重试');
+  assert.equal((await host.send('calls')).filter(c=>c.action==='install').length,1);
+  await host.send('resume');
   await contains(info=>info.busy);
   await host.send('finish','installed');
   await contains(info=>info.title.includes(installed) && info.actions.includes('知道了'));

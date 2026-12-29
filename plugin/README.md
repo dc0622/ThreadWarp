@@ -1,4 +1,4 @@
-# ThreadWarp 0.6.0
+# ThreadWarp 0.6.1
 
 打开 Antigravity 的一段聊天，从工具栏或插件菜单进入「ThreadWarp」。macOS 增强模式下也可直接点输入框旁的「ThreadWarp」或 W 图标。本插件独立运行，无需安装其他插件。
 

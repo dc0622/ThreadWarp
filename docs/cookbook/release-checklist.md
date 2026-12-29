@@ -37,7 +37,11 @@ python3 -IB scripts/check-distribution.py
 
 将 `PREVIOUS_MAC_ZIP` 设为已核对 SHA-256 的上一版 Mac ZIP 绝对路径，保留下载时的原始文件名。禁止在同一输出目录并行构建。
 
+发布时显式指定已安装且通过签名校验的 Antigravity Helper。下方使用默认位置，其他安装位置请修改路径。结果中须同时出现 Helper 的 Electron 与 Node 版本、回执和回退检查。独立 Node 测试无法覆盖宿主进程的启动方式。
+
 ```sh
+export ANTIGRAVITY_HELPER_BIN="/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper"
+test -x "$ANTIGRAVITY_HELPER_BIN" &&
 test -f "${PREVIOUS_MAC_ZIP:?请设置上版 Mac ZIP 路径}" &&
 node scripts/build.mjs &&
 python3 -IB scripts/package-mac.py &&

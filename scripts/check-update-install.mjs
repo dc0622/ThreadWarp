@@ -35,9 +35,9 @@ const trusted=v=>history['release_'+v.replaceAll('.','_')];
 const args=process.argv.slice(2);
 const callerPrefix='threadwarp-更新 测试-';
 
-// Reproduce the host closing the old sidecar *after* its worker has received
-// the bytes. Never enter this branch with the ordinary user's HOME.
-if(args[0]==='--disconnect'){
+// The parent runs under standalone Node. Both child entry points are only
+// for the isolated installation it created, never the ordinary user's HOME.
+if(args[0]==='--disconnect' || args[0]==='--helper'){
   const home=homedir();
   assert.equal(home,process.cwd());
   assert.equal(fs.realpathSync(tmpdir()),home);
@@ -46,6 +46,14 @@ if(args[0]==='--disconnect'){
   const original=tree(registered);
   assert.equal(original.version,args[1]);
   assert.equal(original.digest,trusted(args[1]));
+  if(args[0]==='--helper'){
+    // Run the candidate updater, not the unpatched copy in the old package.
+    assert(process.versions.electron && process.env.ELECTRON_RUN_AS_NODE==='1');
+    assert.deepEqual(await installUpdate({version,bytes,sha256,current:args[1],transactionId:args[2]}),{version});
+    console.log(JSON.stringify({electron:process.versions.electron,node:process.versions.node}));
+    process.exit(0);
+  }
+  // Reproduce the host closing the old sidecar after it sends the bytes.
   // Exercise self-replacement once the previous version supports it. For
   // earlier releases only the new updater exists, so run it from source.
   const start=Object.hasOwn(original.files,updater)?
@@ -69,7 +77,7 @@ const home=fs.mkdtempSync(join(fs.realpathSync(tmpdir()),callerPrefix));
 const local=join(home,'.local/bin'),source=join(home,'original');
 const live=join(home,'.gemini/config/plugins',pluginName);
 const options={cwd:home,stdio:'pipe',encoding:'utf8',timeout:120000,
-  env:{HOME:home,PATH:local+':/usr/bin:/bin',LANG:'en_US.UTF-8',TMPDIR:home+'/'}};
+  env:{HOME:home,PATH:local+':/usr/bin:/bin',LANG:'en_US.UTF-8',TMPDIR:home+'/',RECAP_DISABLE_OS_CLIPBOARD:'1'}};
 const checks=[];
 const check=(label,condition=true)=>{assert(condition,label);checks.push(label);};
 const payload={version,current,bytes,sha256};
@@ -278,6 +286,24 @@ try{
     restore(second[0]);
     check('rollback after caller exit');
     assert.equal(kits(home).length,2);
+    const helper=process.env.ANTIGRAVITY_HELPER_BIN ??
+      '/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper';
+    if(process.env.ANTIGRAVITY_HELPER_BIN!==undefined || fs.existsSync(helper)){
+      assert(helper.startsWith('/') && basename(helper)==='Antigravity Helper','请提供 Antigravity Helper 的绝对路径');
+      execFileSync('/usr/bin/codesign',['--verify','--strict',helper],options);
+      const id=randomUUID(),prior=kits(home);
+      const runtime=JSON.parse(execFileSync(helper,[self,'--helper',current,id],{
+        ...options,env:{...options.env,ELECTRON_RUN_AS_NODE:'1'},
+      }));
+      assert(runtime.electron && runtime.node);
+      assert.deepEqual(readInstallOutcome(id),{ok:true,version,current});
+      verify(release);
+      check('candidate updater via Antigravity Helper (Electron '+runtime.electron+', Node '+runtime.node+') with receipt');
+      const fresh=kits(home).filter(name=>!prior.includes(name));
+      assert.equal(fresh.length,1);
+      restore(fresh[0]);
+      check('rollback after Antigravity Helper upgrade');
+    }
   }
   verify(original);
   cli.run('uninstall',pluginName);

@@ -1033,6 +1033,23 @@ export function attachUpdates(request,eligible) {
     </section>`;
   const title=root.querySelector('strong'),description=root.querySelector('p');
   const progress=root.querySelector('progress'),actions=root.querySelector('footer');
+  const manual='从 GitHub 的 dc0622/ThreadWarp 发布页下载 Mac 安装包，解压到新文件夹，双击「安装 ThreadWarp.command」。';
+  const check='点侧栏底部的版本号，重新检查更新。';
+  const hints={
+    network:'无法访问 GitHub。请检查网络连接后重试。',
+    limited:'GitHub 暂时限制了请求次数。请等待限流解除后再检查更新。',
+    refresh:'未能确认可用的正式版。请'+check,
+    integrity:'安装包校验失败，已停止安装。请'+check,
+    replaced:'同版本安装包已被替换。请等待下一正式版，勿安装此包。',
+    storage:'无法使用更新目录。请检查磁盘空间和文件夹权限后重试。',
+    disabled:'请确认已用官方 agy 安装 ThreadWarp，并在「概览 → 插件」启用它，再检查更新。',
+    modified:'当前插件有本地改动或无法识别。已停止覆盖，请先备份改动并核对安装来源。',
+    restored:'已保留原版本。若重试仍失败，请'+manual,
+    startup:'无法启动更新程序。请'+manual,
+    busy:'另一个窗口正在更新 ThreadWarp。请等它完成，再核对安装版本。',
+    reminder:'未能保存提醒设置。请'+check,
+    unknown:'先用「检查安装状态.command」核对版本。若缺少此工具或仍是旧版，请'+manual,
+  };
   let active=false,disposed=false,busy='',queued=null,view=null,timer,step=0;
   let needsReceipt=false,reservedAt=0,paint=0;
   function trusted(event) {
@@ -1053,8 +1070,8 @@ export function attachUpdates(request,eligible) {
   }
   function render() {
     if(!active || !view || !eligible()){host.remove();return;}
-    const {state,latest,current,canRetry}=view;
-    const key=[state,latest,current,canRetry].join('|');
+    const {state,latest,current,canRetry,problem}=view;
+    const key=[state,latest,current,canRetry,problem].join('|');
     if(key!==title.dataset.view) {
       title.dataset.view=key;
       progress.hidden=state!=='installing';
@@ -1073,8 +1090,8 @@ export function attachUpdates(request,eligible) {
         description.textContent='请保存草稿，完全退出并重新打开 Antigravity。';
         button('知道了','close','primary');
       } else {
-        title.textContent='ThreadWarp 更新未完成';
-        description.textContent=canRetry?'未能安装 '+latest+'，请稍后重试。':'请点 ThreadWarp 侧栏底部的版本号，重新检查更新。';
+        title.textContent='ThreadWarp '+(latest?latest+' ':'')+'更新未完成';
+        description.textContent=hints[problem];
         button('关闭','close');
         if(canRetry)button('重试','install','primary');
       }
@@ -1128,6 +1145,14 @@ export function attachUpdates(request,eligible) {
     if(action==='close'){view=null;render();schedule();return;}
     void run(action);
   }
+  function failed(reply) {
+    // Older bridges omit the category. Never display unrecognized response text.
+    const problem=Object.hasOwn(hints,reply?.problem)?reply.problem:'unknown';
+    const canRetry=reply?.canRetry===true && reply.latest===view.latest && !reply.muted && reply.enabled!==false;
+    // An unchanged status read must not discard a queued click on the same offer.
+    if(view.state!=='error' || view.problem!==problem || view.canRetry!==canRetry)
+      view={...view,state:'error',problem,canRetry};
+  }
   async function run(action) {
     if(disposed || busy || !active)return;
     if(!eligible()){sync(false);return;}
@@ -1145,9 +1170,11 @@ export function attachUpdates(request,eligible) {
     if(action==='poll') {
       if(reply?.prompt===true){view=reply;needsReceipt=true;}
     } else if(action==='skip'||action==='later') {
-      view=reply?.ok || reply?.state==='unsupported' ? null : {...(view||{}),state:'error',canRetry:false};
+      view=reply?.ok || reply?.state==='unsupported' ? null : {...view,state:'error',canRetry:false,problem:'reminder'};
     } else if(reply?.state==='installed' || reply?.state==='installing') {
       view={...(view||{}),state:reply.state,latest:reply.latest||view?.latest||''};
+    } else if(view?.state==='installing' && reply?.state==='error') {
+      failed(reply);
     } else if(reply?.state==='unsupported' || reply?.muted || reply?.enabled===false ||
               ['current','idle'].includes(reply?.state) ||
               (reply?.state==='available' && view && reply.latest!==view.latest)) {
@@ -1155,8 +1182,7 @@ export function attachUpdates(request,eligible) {
     } else if(reply?.state==='error' || !reply?.ok) {
       // A background network failure must not replace an untouched offer
       // with an unsolicited error. Installation failures remain actionable.
-      if(view && (view.state!=='available' || reply?.canRetry))
-        view={...view,state:'error',canRetry:reply?.canRetry===true && reply.latest===view.latest};
+      if(view && (view.state!=='available' || reply?.canRetry))failed(reply);
     }
     const pending=queued;
     queued=null;
