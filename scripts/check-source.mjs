@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {linkSync,mkdirSync,mkdtempSync,readFileSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {tmpdir} from 'node:os';
+import {homedir,tmpdir} from 'node:os';
 import {testRows} from './recap-cases.mjs';
-import {eligibleWindow} from '../plugin/bridge/host.mjs';
+import {eligibleWindow,isTrustedAntigravityExecutable} from '../plugin/bridge/host.mjs';
 import {createRecapService} from '../plugin/sidecars/recap_pane/main.mjs';
 import {promptForJump,expandSummary} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
 import {parseTranscriptText} from '../plugin/sidecars/recap_pane/lib/transcript.mjs';
@@ -62,6 +62,18 @@ const home=mkdtempSync(join(tmpdir(),'recap-check-'));
 try {
   const conversationId=randomUUID();
   // Exercise only the local target filter. No desktop or HTTP calls.
+  for(const dir of ['/Applications',join(homedir(),'Applications')]){
+    for(const channel of ['',' Beta',' Canary',' Next',' Insiders']){
+      for(const binary of ['Antigravity','Electron']){
+        const app='Antigravity'+channel+'.app/Contents/MacOS/'+binary;
+        assert(isTrustedAntigravityExecutable(dir+'/'+app));
+        for(const prefix of ['', '-copy/', '/Other/', '/../', '//'])
+          assert(!isTrustedAntigravityExecutable(dir+prefix+app));
+      }
+    }
+    for(const suffix of ['Antigravity Helper','Antigravity/other','Electron Canary'])
+      assert(!isTrustedAntigravityExecutable(dir+'/Antigravity.app/Contents/MacOS/'+suffix));
+  }
   const target={id:randomUUID().replaceAll('-',''),type:'page',title:'Antigravity',
     url:'http://127.0.0.1:4321/c/'+conversationId};
   assert(eligibleWindow(target));

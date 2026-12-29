@@ -3,8 +3,8 @@
 <p align="center"><strong>Review Antigravity chats and trace each answer to its source.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.6.1/conversation-recap-mac-v0.6.1.zip"><strong>Mac download</strong></a> ·
-  <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.6.1">Current version 0.6.1</a> ·
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.6.2/conversation-recap-mac-v0.6.2.zip"><strong>Mac download</strong></a> ·
+  <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.6.2">Current version 0.6.2</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
@@ -16,13 +16,13 @@
 
 You need the Antigravity desktop app, its official `agy` CLI and [Node.js](https://nodejs.org/) 22.4 or later. We recommend Node 24 LTS. Desktop integration targets Antigravity 2.43.1. The plugin UI is in Chinese.
 
-1. [Download the Mac kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.1/conversation-recap-mac-v0.6.1.zip). Unzip it into a folder you can keep. It also holds rollback backups.
+1. [Download the Mac kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.2/conversation-recap-mac-v0.6.2.zip). Unzip it into a folder you can keep. It also holds rollback backups.
 2. Double-click **安装 ThreadWarp.command** and wait for Terminal to confirm the installation.
 3. Open an existing conversation and click **ThreadWarp** in the top toolbar or under **Overview → Plugins**.
 
 **Stuck on “更新未完成” (update incomplete)?** Follow steps 1 and 2 once to upgrade in place. Save drafts, wait for replies to finish, then quit Antigravity with ⌘Q and reopen it.
 
-[SHA-256 checksums](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.1/SHA256SUMS) · [Agent installation](docs/INSTALL_AGENT.md) · [Plugin only](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.1/conversation-recap-sidecar-v0.6.1.zip) · [Troubleshooting (中文)](安装说明.md)
+[SHA-256 checksums](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.2/SHA256SUMS) · [Agent installation](docs/INSTALL_AGENT.md) · [Plugin only](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.2/conversation-recap-sidecar-v0.6.2.zip) · [Troubleshooting (中文)](安装说明.md)
 
 ## Find the answer in a long chat
 

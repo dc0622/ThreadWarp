@@ -6,7 +6,7 @@
 
 [启动脚本](../../启动增强模式.command)在系统或个人的应用程序目录查找正式版、Beta 或 Canary。冷启动时指定本机回环地址与随机调试端口。`--check` 只检查连接。其他同机程序也可能访问调试接口，使用条件见[安全说明](../../SECURITY.md)。
 
-[host.mjs](../../plugin/bridge/host.mjs) 从 `DevToolsActivePort` 读取端口。可用 `ANTIGRAVITY_USER_DATA_DIR` 指定用户数据目录，或用 `ANTIGRAVITY_CDP_PORT_FILE` 直接指定端口文件。连接前检查目录和文件权限，异步执行 `lsof`、`ps` 核对监听地址、进程和应用路径。进程识别也接受 Next、Insiders 的路径，这两种渠道不在启动脚本的查找范围内。
+[host.mjs](../../plugin/bridge/host.mjs) 从 `DevToolsActivePort` 读取端口。可用 `ANTIGRAVITY_USER_DATA_DIR` 指定用户数据目录，或用 `ANTIGRAVITY_CDP_PORT_FILE` 直接指定端口文件。连接前检查目录和文件权限，按完整目录和应用路径匹配进程，异步执行 `lsof`、`ps` 核对监听地址、进程和应用路径。进程识别也接受 Next、Insiders 的路径，这两种渠道不在启动脚本的查找范围内。
 
 桥接通过本机 Chrome DevTools Protocol（CDP）连接候选页面。窗口必须属于本机，且目标会话只能由一个可确认的侧栏接收。多个窗口同时打开同一会话时，拒绝有歧义的模型读取和跳转。
 

@@ -50,10 +50,11 @@ function portFile(){
   if(typeof explicit==='string' && explicit.trim())return resolve(explicit.trim());
   return join(profile(),'DevToolsActivePort');
 }
-function isTrustedAntigravityExecutable(executable){
+export function isTrustedAntigravityExecutable(executable){
   // Resilient across Antigravity desktop updates (stable/beta/canary/Electron binary names)
   // while strictly confining verification to owned macOS Applications bundles.
-  const roots=[join('/Applications',''),join(homedir(),'Applications','')];
+  // join(dir, '') strips the separator. Include it in the prefix explicitly.
+  const roots=['/Applications/',join(homedir(),'Applications')+'/'];
   return roots.some(base=>executable.startsWith(base) &&
     /^Antigravity(?: (?:Beta|Canary|Next|Insiders))?\.app\/Contents\/MacOS\/(?:Antigravity|Electron)$/.test(executable.slice(base.length)));
 }
