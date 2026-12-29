@@ -48,6 +48,7 @@ public sealed class ThreadWarpSaveDialog {
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetClassName(IntPtr h, StringBuilder value, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]
@@ -141,9 +142,17 @@ public sealed class ThreadWarpSaveDialog {
             else if (value.Length==0) return "empty-name";
             else return filled ? "waiting-target" : "waiting-suggestion";
         }
-        if (!Own(dlg,pid,tid) || !Own(accept,pid,tid) || !Own(reject,pid,tid) || !Own(name,pid,tid) ||
-            !IsChild(dlg,name) || !IsChild(dlg,accept) || !IsChild(dlg,reject) ||
-            !IsWindowEnabled(dlg) || !IsWindowVisible(dlg) || browser.HasExited) return "waiting-owner";
+        if (tree.Length<360) tree.Append(SuffixHidden ? " stem" : " full");
+        if (!Own(dlg,pid,tid) || !Own(accept,pid,tid) || !Own(reject,pid,tid) || !Own(name,pid,tid))
+            return "waiting-owner";
+        if (!IsChild(dlg,name) || !IsChild(dlg,accept) || !IsChild(dlg,reject)) return "waiting-child";
+        if (browser.HasExited || !IsWindowVisible(dlg)) return "waiting-visibility";
+        if (!IsWindowEnabled(dlg)) {
+            // Never dismiss a nested Shell notice. A blocked dialog is a
+            // different failure from a control in another process.
+            IntPtr popup=GetWindow(dlg,6); // GW_ENABLEDPOPUP
+            return popup!=dlg && Own(popup,pid,tid) ? "waiting-owned-popup" : "waiting-enabled-dialog";
+        }
         if (!cancel && !filled) {
             if (SetName(name,12,IntPtr.Zero,target,2,400,out result)==IntPtr.Zero || result==IntPtr.Zero)
                 return "waiting-set-name";
@@ -236,6 +245,9 @@ function New-ThreadWarpChildInfo([string]$Exe,[string[]]$Options) {
     }
     foreach ($key in @('TEMP','TMP','TMPDIR')) { $info.Environment[$key] = Join-Path $work 'tmp' }
     foreach ($key in @('HOME','USERPROFILE')) { $info.Environment[$key] = Join-Path $work 'home' }
+    $homePath = Join-Path $work 'home'
+    $info.Environment['HOMEDRIVE'] = $homePath.Substring(0,2)
+    $info.Environment['HOMEPATH'] = $homePath.Substring(2)
     $info.Environment['APPDATA'] = Join-Path $work 'home/roaming'
     $info.Environment['LOCALAPPDATA'] = Join-Path $work 'home/local'
     $info.Environment['PATH'] = Join-Path $env:SystemRoot 'System32'
@@ -327,7 +339,10 @@ try {
         '4b1329067f1aff5e187ddee67383f26281951f6435569cd5129659b7b429d521') {
         throw 'Chrome for Testing binary digest mismatch.'
     }
-    foreach ($path in @('home/local','home/roaming','tmp','profile/Default','downloads')) {
+    # The Shell may resolve known folders while it populates the Save As
+    # view, before it switches to the destination proposed by the browser.
+    foreach ($path in @('home/local','home/roaming','home/Desktop','home/Documents','home/Downloads',
+        'home/Pictures','home/Music','home/Videos','home/Links','home/Favorites','tmp','profile/Default','downloads')) {
         $null = [IO.Directory]::CreateDirectory((Join-Path $work $path))
     }
     # Equivalent to enabling "Ask where to save each file" in this fresh
