@@ -5,23 +5,23 @@
 ## 从日志到决定清单
 
 1. [路径解析](../../plugin/sidecars/recap_pane/lib/paths.mjs)在宿主内依次检查 `ANTIGRAVITY_SIDECAR_APP_DATA_DIR`、`ANTIGRAVITY_EXECUTABLE_DATA_DIR`、`ANTIGRAVITY_APP_DATA_DIR`、宿主 `sidecar_data` 上级和默认目录中的 `brain/`。会话 ID 可用 UUID、十六进制标识或受限的 `v1` 至 `v9` 分层路径。
-2. 在会话的 `.system_generated/logs/` 中优先读取 `transcript_full.jsonl`，备选 `transcript.jsonl`。拒绝符号链接，打开后复核文件身份，只接受链接数为 1、大小不超过 96 MiB 的普通文件。支持用户 ID 的系统还核对所有者。
-3. [日志解析](../../plugin/sidecars/recap_pane/lib/transcript.mjs)在同批工具调用中优先核对唯一 ID，归属不明保留未知。答复分为已答、仅有进度、已中断和未答。轮询与读取按数据目录、会话及文件元数据复用解析结果。
+2. 在会话的 `.system_generated/logs/` 中优先读取 `transcript_full.jsonl`，备选 `transcript.jsonl`。只读无符号链接、链接数为 1、至多 96 MiB 的普通文件。打开后复核身份，支持用户 ID 时核对所有者。先验 UTF-8，末行字符未写完时侧栏提示并仅读取完整行。
+3. [日志解析](../../plugin/sidecars/recap_pane/lib/transcript.mjs)按唯一 ID 匹配同批工具调用，归属不明标为未知。答复分为已答、仅有进度、已中断和未答。按数据目录、会话及文件元数据缓存。
 4. [本地分析](../../plugin/sidecars/recap_pane/lib/analyzer.mjs)区分生效、执行、验证与用户认可。仅有 AI 自述成功仍显示「未见执行证据」和「未验证」。状态追问保留在对话和演变中。日志不完整时，结论只覆盖可读部分。
 
-[单文件阅读器](../../scripts/windows/reader.mjs)将手选文件绑定到临时会话，禁用轮询和模型。手动刷新先同步快照，重读时核对文件身份，解析与分析成功才替换。[会话管理](../../plugin/sidecars/recap_pane/web/session.js)在变化后重查检索和引用。标记默认限本页。
+[单文件阅读器](../../scripts/windows/reader.mjs)绑定手选文件，禁用轮询和模型。刷新先同步快照，核对原件、解析和分析成功才替换。[会话管理](../../plugin/sidecars/recap_pane/web/session.js)在变化后重查检索和引用。标记默认限本页。
 
-[进度工具](../../plugin/sidecars/recap_pane/web/progress-panel.js)凭临时编号和随机盐向本机核对文件身份。[读写与合并](../../plugin/sidecars/recap_pane/web/progress.js)核对已读前缀和收藏。确认后才合并，取较晚读点。刷新取消预览。[服务到期](../../plugin/sidecars/recap_pane/web/reader-time.js)后保留已核对的预览和导出。
+[进度工具](../../plugin/sidecars/recap_pane/web/progress-panel.js)凭临时编号和随机盐向本机核对文件身份。[读写与合并](../../plugin/sidecars/recap_pane/web/progress.js)核对已读前缀和收藏。确认合并时保留较晚的已读位置。刷新取消预览。[服务到期](../../plugin/sidecars/recap_pane/web/reader-time.js)后保留已核对的预览和导出。
 
 ## 从已读位置继续
 
-[续读区](../../plugin/sidecars/recap_pane/web/resume.js)展示新增问答、决定与简报。`b` 标记或取消已读，`r` 续读，`p` 收藏，`o` 打开原文。已读位置仅手动推进。指纹和标记仍匹配时可撤销「标到最新」。
+[续读区](../../plugin/sidecars/recap_pane/web/resume.js)展示新增问答、决定与简报。`b` 标记或取消已读，`r` 续读，`p` 收藏，`o` 打开原文。已读位置仅手动推进。指纹和标记匹配时可撤销「标到最新」。
 
 | 显示值 | 计算方式 |
 | --- | --- |
 | 未读轮数 | 已读轮之后的所有轮次，含进度和未答 |
 | 可复盘轮数 | 有最终答复，且有可见提问或附件的新增轮次 |
-| 预计批数 | 排除缓存命中项。长答复可能分多批 |
+| 预计批数 | 排除缓存命中项。长答复可能拆批 |
 
 [阅读状态](../../plugin/sidecars/recap_pane/web/marks.js)在原生侧栏保存最多 64 个会话的已读位置和收藏。分叉或截断时只保留前缀指纹能核对的进度。原问指纹仍匹配的补答重新列入未读。收藏按轮号和内容核验。
 

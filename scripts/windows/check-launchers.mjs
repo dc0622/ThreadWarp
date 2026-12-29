@@ -111,6 +111,7 @@ async function longSnapshot({url,send,js,wait,frames,click,key,routes,errors,ext
   const {nodeId}=await send('DOM.querySelector',{nodeId:root.nodeId,selector:'#turn-'+(count-1)+' [data-bookmark]'});
   const {nodes}=await send('Accessibility.getPartialAXTree',{nodeId,fetchRelatives:false});
   assert(!nodes[0]?.ignored && nodes[0]?.role?.value==='button' && nodes[0]?.name?.value.includes('标记已读'));
+  assert.equal(nodes[0].name.value,'标记已读 第 '+(count-1)+' 轮');
   const markStart=performance.now();
   await click('#turn-'+middle+' [data-bookmark]');
   await frames();
@@ -509,6 +510,15 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
         assert(help.includes(item),item);
       assert(await js("document.documentElement.scrollWidth<=innerWidth && document.querySelector('#example-note').open"));
       await screenshot('guide');
+      for (const path of ['%USERPROFILE%\\.gemini\\antigravity\\brain','.system_generated\\logs\\transcript_full.jsonl']) {
+        await key('Tab','Tab',9);
+        await key('Enter','Enter',13);
+        assert(await js("document.activeElement.matches('#example-paths button')"));
+        assert.equal(await js("window.getSelection().toString()"),path);
+      }
+      await key('Tab','Tab',9,8);
+      await key('Tab','Tab',9,8);
+      assert(await js("document.activeElement.matches('#example-note summary')"));
       await key('Enter','Enter',13);
       assert(await js("!document.querySelector('#example-note').open"));
       // Open the sample's P99 menu while its scroll event is still queued.
@@ -533,7 +543,7 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
       assert(!routes.includes('/api/assist') && !routes.includes('/api/copy'));
       assert.deepEqual(errors,[]);
       assert.deepEqual(external,[]);
-      console.log(JSON.stringify({previewTurns:7,fileHelp:true,keyboardTools:true,keywordTurn:6,externalRequests:external.length}));
+      console.log(JSON.stringify({previewTurns:7,fileHelp:true,selectablePaths:2,keyboardTools:true,keywordTurn:6,externalRequests:external.length}));
       return;
     }
     if(refresh) {
@@ -592,6 +602,20 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
     const progress="document.querySelector('#resume-panel [role=progressbar][aria-valuenow=\"4\"][aria-valuemax=\"7\"]')";
     await wait(progress);
     await wait("document.querySelector('#turn-6 [data-pin][aria-pressed=true]')");
+    // In a narrow reader the star is icon-only. It still needs its turn,
+    // updated action and shortcut in the browser's accessibility tree.
+    await size(280,310);
+    await frames();
+    const {root:doc}=await send('DOM.getDocument',{depth:0});
+    for (const [selector,name,key] of [['#turn-4','第 04 轮'],
+      ['#turn-4 [data-bookmark]','已读至此 第 04 轮','b'],['#turn-6 [data-pin]','已收藏 第 06 轮','p']]) {
+      const {nodeId}=await send('DOM.querySelector',{nodeId:doc.nodeId,selector});
+      const {nodes:[item]}=await send('Accessibility.getPartialAXTree',{nodeId,fetchRelatives:false});
+      assert(!item.ignored && item.role.value===(key?'button':'article'));
+      assert.equal(item.name.value,name);
+      if (key) assert(item.properties.some(p=>p.name==='keyshortcuts' && p.value.value===key));
+    }
+    await size(390);
     for(const kind of ['bookmark','pins']) {
       const key=JSON.stringify('recap:v1:'+id+':'+kind);
       assert(await js('sessionStorage.getItem('+key+') && !localStorage.getItem('+key+')'));
@@ -812,6 +836,11 @@ async function testRefresh(startReader,rows,file) {
       assert.equal((await request('recap')).recap.fingerprint,fingerprint);
     };
     const rest=rows.slice(2).map(line).join('');
+    // Damaged UTF-8 in a syntactically complete row must leave the last
+    // snapshot intact, just like a partial row at the end of a write.
+    fs.appendFileSync(file,splitCharacterRow(rows[2]));
+    await unchanged('snapshot_unavailable');
+    fs.writeFileSync(file,first);
     fs.appendFileSync(file,rest.slice(0,-4));
     await unchanged('snapshot_incomplete');
     fs.appendFileSync(file,rest.slice(-4));
@@ -921,6 +950,14 @@ async function commandView(kit,file='') {
   } catch(error) {await close();throw error;}
 }
 
+function splitCharacterRow(row) {
+  // A missing fourth byte is replaced by three UTF-8 bytes on decoding.
+  // Comparing byte counts after the fact cannot detect this case.
+  const valid=Buffer.from(JSON.stringify({...row,content:'缺少一个字节 🖨。'})+'\r\n');
+  const end=valid.indexOf(Buffer.from('🖨'))+3;
+  return Buffer.concat([valid.subarray(0,end),valid.subarray(end+1)]);
+}
+
 export async function testReader(kit) {
   const {startReader}=await import(pathToFileURL(join(kit,'scripts/windows/reader.mjs')));
   const {walkthroughRows}=await import(pathToFileURL(join(kit,'scripts/preview.mjs')));
@@ -941,6 +978,21 @@ export async function testReader(kit) {
   await invalid(file,/对话轮次/);
   fs.truncateSync(file,96*1024*1024+1);
   await invalid(file,/96 MiB/);
+  const sample=row=>JSON.stringify(row)+'\r\n';
+  const literal=sample({...walkthroughRows[0],content:'保留原件中的 \ufffd 字符。'});
+  for (const invalidBytes of [Buffer.from(rows,'utf16le'), Buffer.from(sample({type:'USER_INPUT',content:'hello'}),'utf16le'),
+      splitCharacterRow(walkthroughRows[0])]) {
+    fs.writeFileSync(file,invalidBytes);
+    await invalid(file,/UTF-8/);
+  }
+  fs.writeFileSync(other,literal+'{"type":');
+  const legacy=await startReader(other);
+  try {
+    const {recap}=await session(legacy.url).request('recap');
+    assert.equal(recap.stats.malformedLines,1);
+    assert(recap.warnings.some(line=>line.includes('跳过 1 行')));
+    assert(recap.turnSummaries[0].userSide.medium.includes('\ufffd'));
+  } finally {await legacy.close();fs.unlinkSync(other);}
   fs.writeFileSync(file,rows);
   fs.linkSync(file,other);
   await invalid(other,/jsonl/);
@@ -1021,7 +1073,7 @@ export async function testReader(kit) {
     const health=await request('health');
     assert(health.readOnly && !health.inferenceEnabled && health.networkCallsMade===0);
     console.log(JSON.stringify({platform:process.platform,snapshotTurns:7,reopenedTurns:1,verifiedTurn:6,
-      unanswered:7,invalidFiles:7,modelCalls:health.networkCallsMade,crossSessionBlocked:true}));
+      unanswered:7,invalidFiles:10,encodingChecks:4,modelCalls:health.networkCallsMade,crossSessionBlocked:true}));
   } finally {await view.close();}
   await testRefresh(startReader,walkthroughRows,file);
   fs.writeFileSync(file,rows,{flag:'wx'});

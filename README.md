@@ -91,13 +91,17 @@ node scripts/preview.mjs
 </details>
 
 <details>
-<summary><strong>收藏与导出</strong>　只带走第 3、6、7 轮</summary>
+<summary><strong>收藏与导出</strong>　选几轮带走，或留一份可打印的离线简报</summary>
 
 按 `P` 收藏当前轮，或在「自选轮次」输入 `3, 6-7`。导出支持完整复盘、仅收藏、自选轮次、决定清单、增量简报和交接简报。可切换预览和 Markdown 源码。
 
-**Windows 浏览器阅读器** 选好范围后点「下载离线网页」。双击 `.html` 就能读，点带下划线的 `T6` 跳到第 6 轮，按 `Ctrl+P` 打印。追问草稿只提供 Markdown。隐藏会话编号只影响标题和文件名，分享前仍需检查正文。
-
 <p align="center"><img src="docs/images/export.png" width="322" alt="自选轮次、隐藏会话编号和 Markdown 预览" /></p>
+
+**在 Windows 上留一份能跳转的简报**　标记第 4 轮后，选「增量简报 → 下载离线网页」。关掉阅读器，双击 `.html` 仍能看。点「需要跟进」里的 **T6** 跳到第 6 轮，按 `Ctrl+P` 打印。
+
+<p align="center"><img src="docs/images/windows-report.png" width="720" alt="下载的离线增量简报，可从目录跳到第 5、6、7 轮，也可从待验证事项回到第 6 轮" /></p>
+
+追问草稿只提供 Markdown。隐藏会话编号只影响标题和文件名，分享前仍需检查正文。
 
 </details>
 
@@ -125,7 +129,12 @@ node scripts/preview.mjs
 
 上图里，续读区的 **2 轮待跟进** 只算第 4 轮之后。下方的 **待跟进 3** 还包括第 1 轮的审计日志。点 **只看新增**，两处就会对齐。
 
-**明天从第 5 轮接着读**　用 `Read.cmd` 打开日志，在第 4 轮按 `B`。点「阅读进度 → 保存进度」，在浏览器下载列表确认 `threadwarp-progress.json` 已保存。下次打开同一份原日志，点「恢复进度」，选这个文件，核对已读与收藏后点「合并到本页」。按 `R` 继续。旧内容有改动时，先从变化处看起。
+**明天从第 5 轮接着读**
+
+1. 用 `Read.cmd` 打开日志，第 4 轮按 `B` 标记已读，第 6 轮按 `P` 收藏。点 **阅读进度 → 保存进度**，到浏览器下载列表确认 `threadwarp-progress.json` 已保存。
+2. 下次打开同一份原日志，点 **阅读进度 → 恢复进度**，选这个 JSON 文件。核对预览里的第 4 轮和 1 个收藏，点 **合并到本页**。按 `R` 继续。旧内容有改动时，从变化处看起。
+
+<p align="center"><img src="docs/images/windows-save.png" width="313" alt="阅读进度显示第 4 轮和 1 个收藏，提供保存进度、恢复进度" /> <img src="docs/images/windows-restore.png" width="313" alt="合并预览提示恢复至第 4 轮并新增 1 个收藏，确认前可取消" /></p>
 
 进度默认只留在本页。服务最长运行 30 分钟，最后 5 分钟会提醒保存。到时后保留当前页面，仍可下载 Markdown 和离线网页。点「只读快照」核对日志类型，换文件或原文件被替换后重新运行 `Read.cmd`。Windows 预览不调用模型，也不提供 Mac 的增强模式和应用内更新。
 

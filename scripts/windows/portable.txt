@@ -7,6 +7,13 @@ ThreadWarp  |  Windows x64 便携阅读器  /  Portable Reader
   Read.cmd     选择一份本地 Antigravity JSONL，建议用 transcript_full.jsonl。
                上限 96 MiB。点「刷新文件」重读原文件，文件被替换时重新选择。
 
+找日志
+  双击 Read.cmd。在选择器地址栏粘贴默认位置，或进入你设置的数据目录。
+  %USERPROFILE%\.gemini\antigravity\brain
+  进入目标会话文件夹。在「文件名」粘贴下一行并打开。
+  .system_generated\logs\transcript_full.jsonl
+  只有 transcript.jsonl 时可手动选它，早期记录可能不全。
+
 可选命令行模式（只打印本机地址，按回车停止）
   Preview.cmd --no-open
   Read.cmd --no-open "D:\记录\transcript_full.jsonl"
@@ -27,6 +34,12 @@ Extract the entire ZIP into a new local folder. The Windows x64 Node.js runtime 
 Use a local browser. The picker needs Windows PowerShell and an interactive desktop.
 Preview.cmd opens seven public sample turns. Read.cmd opens one local Antigravity JSONL
 (up to 96 MiB). Refresh to read new turns in the same file. Reselect a replaced file.
+
+To find a log, run Read.cmd and go to the configured folder or the default address below.
+%USERPROFILE%\.gemini\antigravity\brain
+Open the folder for one conversation. Paste the next line in File name and choose Open.
+.system_generated\logs\transcript_full.jsonl
+If only transcript.jsonl is present, you can select it. Earlier messages may be missing.
 
 Progress stays in the tab by default. When using Read.cmd, choose 阅读进度 → 保存进度
 while the server is running. Check Downloads for threadwarp-progress.json. To resume,

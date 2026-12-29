@@ -8,6 +8,7 @@
  *  - Strictly read-only on conversation directories; zero writes to host or session logs.
  */
 import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isUtf8 } from 'node:buffer';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath, sep } from 'node:path';
 
@@ -153,7 +154,7 @@ export const MAX_TRANSCRIPT_BYTES = 96 * 1024 * 1024;
  * Atomically opens a validated conversation file without following symlinks or blocking on FIFOs,
  * verifying dev/ino/uid/nlink and an upper size bound before decoding UTF-8.
  */
-export function readSafeFileUtf8(filePath, expectedStat, maxBytes = MAX_TRANSCRIPT_BYTES) {
+export function readSafeFileUtf8(filePath, expectedStat, maxBytes = MAX_TRANSCRIPT_BYTES, { allowPartialLine = false } = {}) {
   let fd;
   try {
     const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0) | (fsConstants.O_NONBLOCK || 0);
@@ -169,7 +170,22 @@ export function readSafeFileUtf8(filePath, expectedStat, maxBytes = MAX_TRANSCRI
     if (st.size > maxBytes) {
       return { ok: false, reason: 'transcript_too_large', text: '', stat: st };
     }
-    return { ok: true, reason: null, text: readFileSync(fd, 'utf8'), stat: st };
+    const data = readFileSync(fd);
+    if (data.length > maxBytes) return { ok: false, reason: 'transcript_too_large', text: '', stat: st };
+    // A literal U+FFFD is valid and can have the same byte count as a damaged
+    // character. A literal NUL, common in UTF-16, is never valid in JSONL.
+    const invalid = { ok: false, reason: 'invalid_utf8', text: '' };
+    if (data.includes(0)) return invalid;
+    if (isUtf8(data)) return { ok: true, reason: null, text: data.toString('utf8'), stat: st };
+    if (!allowPartialLine) return invalid;
+    // Only the last code point of an actively appended, unterminated line
+    // can be pending. Never pass replacement characters to the parser.
+    const end = data.lastIndexOf(10) + 1;
+    if (!end || end === data.length || !isUtf8(data.subarray(0, end))) return invalid;
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(end), { stream: true });
+    } catch { return invalid; }
+    return { ok: true, reason: null, text: data.toString('utf8', 0, end), stat: st, partialLine: true };
   } catch {
     return { ok: false, reason: 'conversation_unreadable', text: '' };
   } finally {

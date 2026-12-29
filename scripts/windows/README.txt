@@ -9,6 +9,13 @@ https://nodejs.org/  无需 npm install 或管理员权限。
                 只读此文件，最大 96 MiB。点「刷新文件」查看新回复，失败时保留原内容。
                 不会自动重读。换文件或原文件被替换时请重新运行 Read.cmd。
 
+找日志
+  双击 Read.cmd。在选择器地址栏粘贴默认位置，或进入你设置的数据目录。
+  %USERPROFILE%\.gemini\antigravity\brain
+  进入目标会话文件夹。在「文件名」粘贴下一行并打开。
+  .system_generated\logs\transcript_full.jsonl
+  只有 transcript.jsonl 时可手动选它，早期记录可能不全。
+
 可选命令行模式（只打印本机地址，按回车停止）
   Preview.cmd --no-open
   Read.cmd --no-open "D:\记录\transcript_full.jsonl"
@@ -43,6 +50,12 @@ Stop with Ctrl+C. The server closes after 30 minutes.
 Under 导出, select a scope and choose 下载离线网页. Open the .html file offline.
 Press Ctrl+P to print. Check the text before sharing it.
 No AI or in-app updates.
+
+To find a log, run Read.cmd and go to the configured folder or the default address below.
+%USERPROFILE%\.gemini\antigravity\brain
+Open the folder for one conversation. Paste the next line in File name and choose Open.
+.system_generated\logs\transcript_full.jsonl
+If only transcript.jsonl is present, you can select it. Earlier messages may be missing.
 
 Progress stays in the tab by default. When using Read.cmd, choose 阅读进度 → 保存进度
 while the server is running. Check Downloads for threadwarp-progress.json. To resume,

@@ -19,7 +19,7 @@
  */
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
-import { readSafeFileUtf8, resolveTranscriptFiles } from './paths.mjs';
+import { MAX_TRANSCRIPT_BYTES, readSafeFileUtf8, resolveTranscriptFiles } from './paths.mjs';
 import { hashBlockText, sourceSlice } from './anchor.mjs';
 
 const sha16 = (s) => createHash('sha256').update(String(s ?? ''), 'utf8').digest('hex').slice(0, 16);
@@ -272,11 +272,11 @@ function extractUserContent(rawContent, rowMedia = [], tid = 'T01') {
 
 export function parseTranscriptText(
   rawText,
-  { conversationId, logSource = 'transcript_full', fileSize = null, mtimeMs = null } = {},
+  { conversationId, logSource = 'transcript_full', fileSize = null, mtimeMs = null, partialLine = false } = {},
 ) {
   const rawLines = String(rawText || '').split('\n');
   const parsedRows = [];
-  let malformedLines = 0;
+  let malformedLines = partialLine ? 1 : 0;
   let invalidStepCount = 0;
   let truncatedRowCount = 0;
   let checkpointCount = 0;
@@ -573,10 +573,13 @@ export function parseTranscriptText(
     warnings.push('仅找到精简日志 transcript.jsonl（缺少 transcript_full.jsonl），部分长回复可能被上游截断，决定清单标记为非终稿。');
   } else if (malformedLines > 0) {
     completeness = 'partial_unflushed_tail';
-    warnings.push(`检测到 ${malformedLines} 行未完整写入或损坏的日志记录，已跳过异常行，决定清单标记为非终稿。`);
   } else if (truncatedRowCount > 0) {
     completeness = 'partial_upstream_truncated';
     warnings.push(`检测到 ${truncatedRowCount} 条上游截断字段（truncated_fields），历史覆盖可能不完整，决定清单标记为非终稿。`);
+  }
+
+  if (malformedLines) {
+    warnings.push(`已跳过 ${malformedLines} 行未写完或损坏的记录，决定清单仅供参考。写入完成后可刷新。`);
   }
 
   const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
@@ -698,17 +701,18 @@ export function loadConversationTranscript(appDataDir, conversationId) {
     return { ok: true, state: data.turns.length ? 'ready' : 'empty_conversation', ...data };
   }
 
-  const read = readSafeFileUtf8(filePath, stat);
+  const read = readSafeFileUtf8(filePath, stat, MAX_TRANSCRIPT_BYTES, { allowPartialLine: true });
   if (!read.ok) {
     return {
       ok: false,
-      state: read.reason === 'transcript_too_large' ? 'too_large' : 'not_found',
+      state: read.reason === 'transcript_too_large' ? 'too_large' : read.reason === 'invalid_utf8' ? 'invalid_encoding' : 'not_found',
       reason: read.reason,
       conversationId,
     };
   }
   const parsed = parseTranscriptText(read.text, {
     conversationId,
+    partialLine: read.partialLine,
     logSource: resolved.logSource,
     fileSize: read.stat.size,
     mtimeMs: read.stat.mtimeMs,

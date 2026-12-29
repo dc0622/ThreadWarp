@@ -110,9 +110,10 @@ function markLabel(kind,on) {
 }
 function markButton(kind,num,on) {
   const {text,title}=markLabel(kind,on);
-  const bookmark=kind==='bookmark';
+  const bookmark=kind==='bookmark', label=kind+'-label-'+num;
   return '<button type="button" class="'+kind+'-btn" data-'+kind+'="'+num+'" aria-pressed="'+on+'"'+
-    (bookmark?' aria-keyshortcuts="b"':'')+' title="'+title+'">'+icon(bookmark?'ic-save':'ic-pin')+'<span>'+text+'</span></button>';
+    ' aria-keyshortcuts="'+(bookmark?'b':'p')+'" aria-labelledby="'+label+' turn-label-'+num+'" title="'+title+'">'+
+    icon(bookmark?'ic-save':'ic-pin')+'<span id="'+label+'">'+text+'</span></button>';
 }
 // Link to each original qualifier, even when the card's brief omits it.
 function followEvidence(ts) {
@@ -136,7 +137,7 @@ function renderTurn(ts,bm) {
     (enhanced.pairs.every(p=>p.source==='local'||p.status==='unchecked')?'本地摘录':'含本地摘录'):
     review?'部分待核对':'AI 复盘';
   const marker=bm===num?' at-bookmark':bm && bm+1===num?' first-unread':'';
-  const mark='<div class="marker"><span class="num">'+smallLabel(num)+'</span>'+
+  const mark='<div class="marker"><span class="num" id="turn-label-'+num+'">'+smallLabel(num)+'</span>'+
     (source?'<span class="source-tag">'+icon('ic-spark')+source+'</span>':'')+
     markButton('bookmark',num,bm===num)+markButton('pin',num,isPinned(num))+'</div>';
   const local=(obj)=>({text:obj[state.tier],links:obj.links?.[state.tier],anchors:obj.anchors});
@@ -165,7 +166,7 @@ function renderTurn(ts,bm) {
   const missing=review?'<p class="recheck">'+(enhanced?'部分要求还需核对。':'暂时无法逐问确认，保留本地摘录。')+
     refChip(a.anchors?.[0],'查看完整答复','text-link')+'</p>':'';
   const unread=marker===' first-unread' && !state.query && !smart.pendingOnly && state.chatFilter==='all' ? unreadLine:'';
-  return unread+'<article class="turn'+marker+'" id="turn-'+num+'" data-index="'+num+'">'+mark+evidence+body+missed+missing+turnFooter(ts)+'</article>';
+  return unread+'<article class="turn'+marker+'" id="turn-'+num+'" data-index="'+num+'" aria-labelledby="turn-label-'+num+'">'+mark+evidence+body+missed+missing+turnFooter(ts)+'</article>';
 }
 function needsReply(t) {
   return t.replyState!=='answered' || entryFor(t.turnIndex)?.pairs.some(p=>p.status==='missing'||p.status==='partial');

@@ -91,13 +91,17 @@ Turn 2 rejects a Redis lock in favor of SingleFlight. Turn 4 defers PDF and limi
 </details>
 
 <details>
-<summary><strong>Save only turns 3, 6 and 7</strong></summary>
+<summary><strong>Save selected turns or print an offline brief</strong></summary>
 
 Press `P` to star a turn or enter `3, 6-7` under 自选轮次. The six export options cover the full recap, starred turns, a custom selection, decisions, an incremental brief and a handoff. Switch between the formatted preview and Markdown source.
 
-**In the Windows browser reader**, choose a scope and click 下载离线网页. Open the `.html` file offline. Click an underlined `T6` to jump to turn 6, or press `Ctrl+P` to print. Follow-up drafts use Markdown only. Hiding the conversation ID changes only the heading and filename. Review the text before sharing.
-
 <p align="center"><img src="docs/images/export.png" width="322" alt="Custom range with a formatted Markdown preview and hidden conversation ID" /></p>
+
+**Keep a printable brief on Windows.** Mark turn 4 and choose **增量简报 → 下载离线网页**. Close the reader and open the saved `.html` file. Click the underlined **T6** in the follow-up list to jump to turn 6. Press `Ctrl+P` to print.
+
+<p align="center"><img src="docs/images/windows-report.png" width="720" alt="The offline brief links to turns 5, 6 and 7, with a link from the pending verification to turn 6" /></p>
+
+Follow-up drafts use Markdown only. Hiding the conversation ID changes only the heading and filename. Review the text before sharing.
 
 </details>
 
@@ -125,7 +129,12 @@ Current version 0.11.0 · [Release and SHA-256](https://github.com/dc0622/Thread
 
 In the screenshot, **2 轮待跟进** counts the follow-ups after turn 4. **待跟进 3** also includes the audit log question from turn 1. Click **只看新增** to restrict the list to the unread turns.
 
-**Pick up at turn 5 tomorrow.** Open a log with `Read.cmd`, press `B` on turn 4 and choose **阅读进度 → 保存进度**. Check your browser’s downloads for `threadwarp-progress.json`. Next time, open the same original log, choose **恢复进度** and select the saved file. Check the proposed position and stars, then click **合并到本页**. Press `R` to resume. If an earlier turn changed, you can review it first.
+**Pick up at turn 5 tomorrow**
+
+1. Open a log with `Read.cmd`. Press `B` on turn 4 and `P` to star turn 6. Choose **阅读进度 → 保存进度** and check your browser’s downloads for `threadwarp-progress.json`.
+2. Reopen the same original log. Choose **阅读进度 → 恢复进度** and select that JSON file. Check for turn 4 and one star in the preview, then click **合并到本页**. Press `R` to resume. If an earlier turn changed, review it first.
+
+<p align="center"><img src="docs/images/windows-save.png" width="313" alt="Save or restore progress at turn 4 with one star" /> <img src="docs/images/windows-restore.png" width="313" alt="Review the proposed position and one added star before merging" /></p>
 
 Progress stays in the tab unless you save it. A reminder appears five minutes before the 30-minute session ends. Keep the page open to download Markdown or offline HTML afterward. Click 只读快照 to check the log type. Refresh is manual. Run `Read.cmd` again to switch files or reopen a replaced log. The Windows preview runs locally, without AI, Mac enhanced mode or in-app updates.
 

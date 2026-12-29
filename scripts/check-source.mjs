@@ -466,6 +466,57 @@ function checkDecisionAppend(conversationId) {
   check(fork,'cached_unchanged');
 }
 
+function checkTranscriptEncoding(home) {
+  const id=randomUUID(),dir=join(home,'brain',id,'.system_generated','logs');
+  mkdirSync(dir,{recursive:true});
+  const service=createRecapService({appDataDir:home,defaultConversationId:id,
+    lockDefaultConversation:true,allowModel:false,native:false});
+  const line=(row,content)=>JSON.stringify({...row,content})+'\r\n';
+  const first=Buffer.from('\ufeff'+line(walkthroughRows[0],'正常文本中可以出现 \ufffd 和转义的 \0。'));
+  const reply=Buffer.from(line(walkthroughRows[1],'请保留 🖨 和原句。'));
+  const at=reply.indexOf(Buffer.from('🖨'));
+  assert(at>0);
+  for (const name of ['transcript.jsonl','transcript_full.jsonl']) {
+    const file=join(dir,name);
+    const replace=bytes=>writeFileSync(file,bytes,{mode:0o600});
+    replace(first);
+    const question=service.handleRecap();
+    assert.equal(question.recap.stats.turnCount,1);
+    assert.equal(question.recap.stats.malformedLines,0);
+    assert(question.recap.turnSummaries[0].userSide.medium.includes('\ufffd'));
+    for (const bytes of [1,2,3]) {
+      replace(Buffer.concat([first,reply.subarray(0,at+bytes)]));
+      const partial=service.handleRecap();
+      assert(partial.ok && partial.recap.hasRunningTurn);
+      assert.equal(partial.recap.stats.malformedLines,1);
+      assert(partial.recap.warnings.some(s=>s.includes('跳过 1 行')));
+      assert.equal(partial.recap.turnSummaries[0].contentHash,question.recap.turnSummaries[0].contentHash);
+    }
+    const good=Buffer.concat([first,reply]);
+    const missing=Buffer.concat([good.subarray(0,first.length+at+3),good.subarray(first.length+at+4)]);
+    assert.equal(Buffer.byteLength(missing.toString('utf8')),missing.length);
+    for(const bytes of [missing,Buffer.concat([first,Buffer.from([0xff])]),Buffer.from('{"type":"USER_INPUT"}','utf16le')]){
+      replace(bytes);
+      for(const result of [service.handleIndex({etag:question.recap.fingerprint}),service.handleRecap(),service.handleOriginal({turn:1})]){
+        assert.equal(result.ok,false);
+        assert.equal(result.state,'invalid_encoding');
+        assert.match(result.error,/UTF-8/);
+        assert(!JSON.stringify(result).includes(dir));
+      }
+      const copy=service.handleCopy({turn:1,mode:'raw',text:'正常文本',verifyOnly:true});
+      assert(!copy.ok && copy.state==='stale');
+      assert(readFileSync(file).equals(bytes));
+    }
+    replace(good);
+    const ready=service.handleRecap();
+    assert(ready.ok && !ready.recap.hasRunningTurn);
+    assert.equal(ready.recap.stats.malformedLines,0);
+    assert.equal(service.handleOriginal({search:'🖨',fingerprint:ready.recap.fingerprint}).hits[0].turnIndex,1);
+    assert(service.handleIndex({etag:ready.recap.fingerprint}).statOnlyHit);
+    assert(readFileSync(file).equals(good));
+  }
+}
+
 const readJSON=path=>JSON.parse(readFileSync(new URL('../plugin/'+path,import.meta.url),'utf8'));
 const {version}=readJSON('plugin.json');
 assert.equal(readJSON('sidecars/recap_pane/package.json').version,version);
@@ -541,6 +592,7 @@ try {
   checkPendingChecks(conversationId);
   checkSourceBoundaries(conversationId);
   checkSearchOccurrences(home);
+  checkTranscriptEncoding(home);
   checkDecisionQuestions(conversationId);
   checkDecisionAppend(conversationId);
   await checkLargeRecap(home);

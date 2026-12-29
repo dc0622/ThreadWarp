@@ -188,6 +188,15 @@ function Test-PickerAction([string]$Action, [string]$Language, [string]$Scenario
     if ($Scenario -ne 'fallback') {
         $initial = Join-Path $profileRoot '.gemini\antigravity\brain'
         $null = [IO.Directory]::CreateDirectory($initial)
+        if ($Scenario -eq 'relative') {
+            # Exercise the exact File name from Preview. The test directory
+            # stands in for a selected folder. Also try nested session layouts.
+            $entry = '.system_generated\logs\transcript_full.jsonl'
+            if ($Language -eq 'en-US') { $entry = 'v2\test\example\group\示例 07\' + $entry }
+            $expected = Join-Path $initial $entry
+            $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($expected))
+            [IO.File]::Copy($selected, $expected)
+        }
         if ($Scenario -eq 'default') {
             # The basename alone only resolves in the expected starting folder.
             $entry = 'transcript_full.jsonl'
@@ -266,10 +275,12 @@ try {
     Test-PickerAction 'open'   'zh-CN' 'default'
     Test-PickerAction 'open'   'en-US' 'custom'
     Test-PickerAction 'cancel' 'en-US' 'default'
+    Test-PickerAction 'open'   'zh-CN' 'relative'
+    Test-PickerAction 'open'   'en-US' 'relative'
     if ((Get-FileHash -LiteralPath $selected).Hash -cne $before) { throw 'Sample changed.' }
     [ordered]@{ platform = 'win32'; nativeDialog = 'OpenFileDialog'; unicodePathExact = $true;
         languages = @('zh-CN','en-US'); initialFolder = $true; fallback = $true; customPath = $true
-        cancelBytes = 0; sampleUnchanged = $true } | ConvertTo-Json -Compress
+        cancelBytes = 0; sampleUnchanged = $true; relativeFileName = $true } | ConvertTo-Json -Compress
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force
 }

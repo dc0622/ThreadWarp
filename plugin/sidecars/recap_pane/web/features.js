@@ -909,9 +909,15 @@ function installFeatures() {
       label.querySelector('span').textContent=english?'Sample':'公开样例';
       if (english) {
         note.lang='en';
-        note.querySelector('summary').textContent='How to use Read.cmd';
-        note.querySelector('p').textContent='Run Read.cmd in the extracted folder. Paste the default location into the file picker’s address bar.';
-        note.querySelector('p:last-child').textContent='Open your conversation folder, then .system_generated\\logs. Choose transcript_full.jsonl (up to 96 MiB).';
+        note.querySelector('summary').textContent='Read.cmd · Find my log';
+        $('example-help').textContent='Run Read.cmd. Select a path below and press Ctrl+C to copy.';
+        $('example-folder').textContent='1 · Paste this default location into the address bar.';
+        $('example-file').textContent='2 · Open your conversation folder. Paste this in File name.';
+        $('example-limit').textContent='Use your custom directory if set. You can also open transcript.jsonl, which may omit earlier turns. Up to 96 MiB.';
+      }
+      // Select only these static strings, even when browser clipboard access is unavailable.
+      for (const button of note.querySelectorAll('#example-paths button')) {
+        button.onclick=()=>window.getSelection()?.selectAllChildren(button.querySelector('code'));
       }
     }
     if (smart.snapshot) {

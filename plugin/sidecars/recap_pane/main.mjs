@@ -217,6 +217,13 @@ export function createRecapService({
     return { ok: true, conversationId: bound };
   }
 
+  function transcriptFailure({state,reason,conversationId}) {
+    const error = reason === 'invalid_utf8' ?
+      '无法按 UTF-8 读取当前日志。请等写入完成后刷新，持续失败请核对原文件的编码。' :
+      reason === 'conversation_not_found' ? '未在本机找到当前会话目录（可能尚未写入磁盘）。' : '无法读取当前会话日志。';
+    return {ok:false,state,reason,conversationId,error};
+  }
+
   function handleIndex(params = {}) {
     const idRes = resolveTargetConvId(params.conversationId);
     if (!idRes.ok) return idRes;
@@ -226,15 +233,7 @@ export function createRecapService({
       if (fastHit) return fastHit;
     }
     const parsed = readTranscript(idRes.conversationId);
-    if (!parsed.ok) {
-      return {
-        ok: false,
-        state: parsed.state,
-        reason: parsed.reason,
-        conversationId: idRes.conversationId,
-        error: parsed.reason === 'conversation_not_found' ? '未在本机找到当前会话目录（可能尚未写入磁盘）。' : '无法读取当前会话日志。',
-      };
-    }
+    if (!parsed.ok) return transcriptFailure(parsed);
     if (params.etag && params.etag === parsed.fingerprint) {
       return {
         ok: true,
@@ -253,15 +252,7 @@ export function createRecapService({
     const idRes = resolveTargetConvId(params.conversationId);
     if (!idRes.ok) return idRes;
     const parsed = readTranscript(idRes.conversationId);
-    if (!parsed.ok) {
-      return {
-        ok: false,
-        state: parsed.state,
-        reason: parsed.reason,
-        conversationId: idRes.conversationId,
-        error: parsed.reason === 'conversation_not_found' ? '未在本机找到当前会话目录（可能尚未写入磁盘）。' : '无法读取当前会话日志。',
-      };
-    }
+    if (!parsed.ok) return transcriptFailure(parsed);
     if (parsed.turns.length === 0) {
       return {
         ok: true,
@@ -323,7 +314,8 @@ export function createRecapService({
     const idRes = resolveTargetConvId(params.conversationId);
     if (!idRes.ok) return idRes;
     const parsed = readTranscript(idRes.conversationId);
-    if (!parsed.ok || parsed.turns.length === 0) {
+    if (!parsed.ok) return transcriptFailure(parsed);
+    if (parsed.turns.length === 0) {
       return { ok: false, state: parsed.state || 'empty_conversation', conversationId: idRes.conversationId, error: '当前会话无可读原文。' };
     }
 

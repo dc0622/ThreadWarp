@@ -18,7 +18,8 @@ class ReaderError extends Error {
 const invalid='请选择本机的普通 .jsonl 文件。建议使用 transcript_full.jsonl。';
 const changed='读取时日志仍在变化，请等写入完成后重试。';
 const replaced='原文件已更换，请用 Read.cmd 重新选择。';
-const incomplete='日志还没写完或含有损坏的记录，请稍后再试。';
+const encoding='无法按 UTF-8 读取日志。若仍在写入，请稍后再试。持续失败请核对文件编码，选择 UTF-8 JSONL 原件。';
+const incomplete='有未写完或损坏的记录。请稍后再试，持续失败请用 Read.cmd 重新选择原日志。';
 const noTurns='没有找到可读的 Antigravity 对话轮次。请核对所选日志的内容与格式。';
 
 function readSnapshot(input,id,expected=null) {
@@ -42,6 +43,7 @@ function readSnapshot(input,id,expected=null) {
   if(stat.size>MAX_TRANSCRIPT_BYTES)throw new ReaderError('这份日志超过 96 MiB。请改选较小的 transcript.jsonl。');
   if(!stat.size)throw new ReaderError('这份日志还是空的。请等一轮对话写完再打开。');
   const read=readSafeFileUtf8(real,stat);
+  if(read.reason==='invalid_utf8')throw new ReaderError(encoding);
   if(!read.ok || Buffer.byteLength(read.text)!==stat.size || read.stat.size!==stat.size ||
      read.stat.mtimeMs!==stat.mtimeMs || read.stat.ctimeMs!==stat.ctimeMs)
     throw new ReaderError(changed);
@@ -56,7 +58,8 @@ function readSnapshot(input,id,expected=null) {
     parsed=parseTranscriptText(read.text,{conversationId:id,
       logSource:full?'transcript_full':'transcript_compact_fallback',fileSize:stat.size,mtimeMs:stat.mtimeMs});
   } catch {throw new ReaderError(noTurns);}
-  if(expected && parsed.stats.malformedLines)throw new ReaderError(incomplete,'snapshot_incomplete');
+  const broken=parsed.stats.malformedLines;
+  if(broken && (expected || !parsed.turns.length))throw new ReaderError(incomplete,'snapshot_incomplete');
   if(!parsed.turns.length)throw new ReaderError(noTurns);
   if(!full)parsed.warnings[0]='所选文件无法确认为完整日志，部分历史可能缺失。决定清单仅供参考。';
   return {selection:{real,dev,ino,birthtimeNs,full},snapshot:{ok:true,state:'ready',...parsed}};

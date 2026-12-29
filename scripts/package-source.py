@@ -30,7 +30,7 @@ SCRIPTS = {
 }
 IMAGES = {'docs/images/' + name + '.png' for name in
           ('recap', 'search', 'dark', 'keyword-menu', 'source-highlight', 'decisions', 'entry-wide', 'entry-compact', 'update-prompt', 'workflow', 'workflow-mobile', 'windows-reader',
-           'resume', 'read-line', 'export', 'follow-up', 'enhanced')}
+           'windows-save', 'windows-restore', 'windows-report', 'resume', 'read-line', 'export', 'follow-up', 'enhanced')}
 PANE = 'plugin/sidecars/recap_pane/'
 inventory = ROOT / 'scripts/plugin-files.json'
 if inventory.resolve() != inventory or not inventory.is_file():

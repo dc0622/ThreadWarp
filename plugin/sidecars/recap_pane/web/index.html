@@ -58,10 +58,19 @@
   </div>
   </div>
   <details id="example-note" hidden>
-    <summary>如何用 Read.cmd 打开对话？</summary>
-    <p>双击解压目录里的 Read.cmd，在文件选择器地址栏粘贴默认位置</p>
-    <code>%USERPROFILE%\.gemini\antigravity\brain</code>
-    <p>打开目标会话目录，进入 <code>.system_generated\logs</code>，优先选 <code>transcript_full.jsonl</code>（最大 96 MiB）。</p>
+    <summary>Read.cmd · 我的日志在哪？</summary>
+    <p id="example-help">双击 Read.cmd。点选路径，按 Ctrl+C 复制。</p>
+    <div id="example-paths">
+      <div>
+        <p id="example-folder">1 · 在地址栏粘贴默认位置</p>
+        <button type="button" aria-describedby="example-folder example-help"><code>%USERPROFILE%\.gemini\<wbr>antigravity\brain</code></button>
+      </div>
+      <div>
+        <p id="example-file">2 · 进入会话目录，在「文件名」粘贴</p>
+        <button type="button" aria-describedby="example-file example-help"><code>.system_generated\logs\<wbr>transcript_full.jsonl</code></button>
+      </div>
+    </div>
+    <p id="example-limit">如有自定义目录，从该处找。只有 transcript.jsonl 时可选它，早期记录可能不全。上限 96 MiB。</p>
   </details>
   <div id="snapshot-note" hidden>
     <button type="button" id="refresh-file" aria-describedby="refresh-result" disabled hidden><svg aria-hidden="true"><use href="#ic-refresh"/></svg>刷新文件</button>
