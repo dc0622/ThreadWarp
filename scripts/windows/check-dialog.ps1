@@ -60,7 +60,8 @@ public static class ThreadWarpPickerTest {
     static readonly Timer timer = new Timer { Interval = 250 };
     static readonly Stopwatch elapsed = new Stopwatch();
     static uint thread;
-    static bool clicked, reported, filled;
+    static bool clicked, reported, filled, active;
+    static long firstTick;
     static string previous;
     static void Mark(string name) {
         if (name == previous) return;
@@ -130,7 +131,14 @@ public static class ThreadWarpPickerTest {
         elapsed.Start();
         timer.Tick += (sender, args) => {
             timer.Stop();
-            if (elapsed.ElapsedMilliseconds > 20000) { Mark("dialog-timeout"); Environment.Exit(2); }
+            // Cold shell startup can block the STA before it pumps a single timer.
+            // The parent bounds that startup separately. Keep a 20s interaction budget.
+            if (!active) {
+                active = true;
+                firstTick = elapsed.ElapsedMilliseconds;
+                Mark("message-loop-ms-" + firstTick);
+            }
+            if (elapsed.ElapsedMilliseconds - firstTick > 20000) { Mark("dialog-timeout"); Environment.Exit(2); }
             try { if (!clicked) Act(path, cancel); }
             catch (Exception ex) { Mark("driver-error-" + ex.GetType().Name); Environment.Exit(3); }
             timer.Start();
@@ -235,7 +243,8 @@ function Test-PickerAction([string]$Action, [string]$Language, [string]$Scenario
     try {
         $output = $process.StandardOutput.BaseStream.CopyToAsync($bytes)
         $errors = $process.StandardError.ReadToEndAsync()
-        $finished = $process.WaitForExit(40000)
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $finished = $process.WaitForExit(90000)
         if (!$finished) {
             $process.Kill()
             $null = $process.WaitForExit(3000)
@@ -243,7 +252,7 @@ function Test-PickerAction([string]$Action, [string]$Language, [string]$Scenario
         # The trace contains control IDs and fixed milestones only. Never print
         # stderr, which can contain a full path from PowerShell or a compiler.
         $stages = if (Test-Path -LiteralPath $trace) { Get-Content -LiteralPath $trace } else { 'no-start' }
-        Write-Host "Picker $case -- $($stages -join ', ')"
+        Write-Host "Picker $case -- $($stages -join ', ') ($($clock.ElapsedMilliseconds) ms)"
         if (!$finished) { throw "Native picker exceeded the time limit for $Action." }
         if (!$output.Wait(3000) -or !$errors.Wait(3000)) { throw "Picker $Action stream timeout." }
         if ($process.ExitCode -ne 0 -or $errors.Result) { throw "Picker $Action failed (exit $($process.ExitCode))." }

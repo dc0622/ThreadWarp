@@ -36,6 +36,8 @@ public sealed class ThreadWarpSaveDialog {
     private IntPtr pending;
     private uint pendingPid, pendingTid;
     private bool filled;
+    private string controls = "";
+    public string Controls { get { return controls; } }
     private delegate bool Visit(IntPtr window, IntPtr unused);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint id, Visit callback, IntPtr data);
@@ -44,6 +46,7 @@ public sealed class ThreadWarpSaveDialog {
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetClassName(IntPtr h, StringBuilder value, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]
@@ -75,34 +78,59 @@ public sealed class ThreadWarpSaveDialog {
         GetClassName(h, name, name.Capacity);
         return name.ToString();
     }
-    private static bool NameField(IntPtr h, IntPtr dialog, uint pid, uint tid) {
-        for (int i=0; i<8 && h!=dialog && h!=IntPtr.Zero && Own(h,pid,tid); i++,h=GetParent(h)) {
+    // Only print fixed categories and control IDs, never dialog captions,
+    // text from edits, file paths, process names, IDs or window handles.
+    private static bool NameField(IntPtr h, IntPtr dialog, uint pid, uint tid, StringBuilder tree) {
+        bool expected=false;
+        for (int i=0; i<16 && h!=dialog && h!=IntPtr.Zero; i++,h=GetParent(h)) {
+            if (!Own(h,pid,tid)) return false;
             int id = GetDlgCtrlID(h);
-            if (id == 1148 || id == 1152) return true;
+            if (i<5) tree.Append(i==0 ? " edit=" : "/").Append(id);
+            if (id == 1148 || id == 1152) expected=true;
         }
-        return false;
+        return expected && h==dialog;
     }
-    private string ProbeDialog(IntPtr dlg, uint pid, uint tid, bool cancel) {
+    private string ProbeDialog(IntPtr dlg, uint pid, uint tid, bool cancel, StringBuilder tree) {
         IntPtr name = IntPtr.Zero, accept = IntPtr.Zero, reject = IntPtr.Zero;
-        int fields = 0;
+        int fields=0, ok=0, back=0, own=0, others=0, hidden=0, direct=0, combos=0;
+        var sample = new StringBuilder();
         EnumChildWindows(dlg, (h,unused)=>{
-            if (!Own(h,pid,tid) || !IsWindowVisible(h)) return true;
+            if (!Own(h,pid,tid)) { others++; return true; }
+            own++;
+            if (!IsWindowVisible(h)) { hidden++; return true; }
             var type = Class(h);
-            if (type=="Edit" && NameField(h,dlg,pid,tid)) { name=h; fields++; }
-            if (type=="Button" && GetDlgCtrlID(h)==1) accept=h;
-            if (type=="Button" && GetDlgCtrlID(h)==2) reject=h;
+            if (type=="Edit" && NameField(h,dlg,pid,tid,sample)) { name=h; fields++; }
+            if (type=="DirectUIHWND") direct++;
+            if (type=="ComboBox" || type=="ComboBoxEx32") combos++;
+            if (type=="Button") {
+                int id=GetDlgCtrlID(h);
+                if (sample.Length<140) sample.Append(" button=").Append(id);
+                if (id==1) { accept=h; ok++; }
+                if (id==2) { reject=h; back++; }
+            }
             return true;
         }, IntPtr.Zero);
+        if (tree.Length<360) tree.Append(" [own=").Append(own).Append(" hidden=").Append(hidden)
+            .Append(" otherThread=").Append(others).Append(" directUI=").Append(direct)
+            .Append(" combos=").Append(combos).Append(" filenames=").Append(fields)
+            .Append(" save=").Append(ok).Append(" cancel=").Append(back)
+            .Append(sample.ToString(0,Math.Min(sample.Length,180))).Append("]");
+        if (fields!=1) return fields==0 ? "waiting-name-field" : "ambiguous-name-field";
+        if (ok!=1 || back!=1) return "waiting-buttons";
         var button=cancel ? reject : accept;
-        if (fields!=1 || accept==IntPtr.Zero || reject==IntPtr.Zero) return "waiting-controls";
         if (!Own(name,pid,tid) || !IsWindowEnabled(name) || !IsWindowEnabled(button)) return "waiting-enabled";
         // WM_GETTEXT and WM_SETTEXT, Unicode, fail if the other thread stalls.
         IntPtr result;
         var value = new StringBuilder(512);
         if (ReadName(name,13,(IntPtr)value.Capacity,value,2,400,out result)==IntPtr.Zero) return "waiting-text";
-        if (value.ToString()!=(filled ? target : suggested)) return filled ? "waiting-target" : "waiting-suggestion";
-        if (!Own(dlg,pid,tid) || !Own(button,pid,tid) || !Own(name,pid,tid) ||
-            !IsWindowVisible(dlg) || browser.HasExited) return "waiting-owner";
+        if (value.ToString()!=(filled ? target : suggested)) {
+            if (!filled && value.ToString()==Path.GetFileNameWithoutExtension(suggested)) return "hidden-extension";
+            if (value.Length==0) return "empty-name";
+            return filled ? "waiting-target" : "waiting-suggestion";
+        }
+        if (!Own(dlg,pid,tid) || !Own(accept,pid,tid) || !Own(reject,pid,tid) || !Own(name,pid,tid) ||
+            !IsChild(dlg,name) || !IsChild(dlg,accept) || !IsChild(dlg,reject) ||
+            !IsWindowEnabled(dlg) || !IsWindowVisible(dlg) || browser.HasExited) return "waiting-owner";
         if (!cancel && !filled) {
             if (SetName(name,12,IntPtr.Zero,target,2,400,out result)==IntPtr.Zero || result==IntPtr.Zero)
                 return "waiting-set-name";
@@ -122,6 +150,8 @@ public sealed class ThreadWarpSaveDialog {
     public string Probe(int[] ids, bool cancel) {
         if (browser.HasExited || Array.IndexOf(ids,browser.Id)<0) return "lost-browser";
         string stage="waiting-dialog";
+        controls="";
+        var tree=new StringBuilder();
         foreach (int id in ids) {
             try {
                 using (Process process=Process.GetProcessById(id)) {
@@ -131,8 +161,11 @@ public sealed class ThreadWarpSaveDialog {
                         EnumThreadWindows(tid,(h,state)=>{
                             if (!Own(h,(uint)id,tid) || !IsWindowVisible(h) || Class(h)!="#32770") return true;
                             if (filled && h!=pending) return true;
-                            stage=ProbeDialog(h,(uint)id,tid,cancel);
-                            return false;
+                            stage=ProbeDialog(h,(uint)id,tid,cancel,tree);
+                            // Hosted Windows can add a separate shell helper
+                            // dialog. A non-match must not hide another owned
+                            // Save As dialog on this same browser thread.
+                            return stage!="named" && !stage.EndsWith("-click") && stage!="changed-target";
                         },IntPtr.Zero);
                         if (stage=="named" || stage.EndsWith("-click") || stage=="changed-target") return stage;
                     }
@@ -141,6 +174,7 @@ public sealed class ThreadWarpSaveDialog {
             } catch (InvalidOperationException) {
             } catch (Win32Exception) { } // A renderer may disappear between polls.
         }
+        controls=tree.ToString();
         return stage;
     }
 }
@@ -211,9 +245,12 @@ function Test-ThreadWarpDialog {
     $pendingClick = $false
     $last = ''
     $proof = $null
-    while ($timer.Elapsed.TotalSeconds -lt 95) {
+    $priorTree = ''
+    $lastHeartbeat = 0
+    $treeCount = 0
+    while ($timer.Elapsed.TotalSeconds -lt 200) {
         $next = $clientProcess.StandardOutput.ReadLineAsync()
-        if (!$next.Wait(26000)) { throw 'Reader operation timed out.' }
+        if (!$next.Wait(55000)) { throw 'Reader operation timed out.' }
         if ($null -eq $next.Result) { break }
         $row = $next.Result | ConvertFrom-Json
         if ($index -eq 2) {
@@ -230,6 +267,11 @@ function Test-ThreadWarpDialog {
         $reply = 'wait'
         if (!$pendingClick) {
             $mark = $ui.Probe([int[]]$row.pids,($index -eq 0))
+            if ($ui.Controls -and $ui.Controls -cne $priorTree -and $treeCount -lt 12) {
+                Write-Host "Save As $($row.action) controls --$($ui.Controls)"
+                $treeCount++
+                $priorTree = $ui.Controls
+            }
             $pendingClick = $mark -ceq ($row.action + '-click')
             if ($mark -in 'changed-target','lost-browser') { throw 'The expected native dialog changed.' }
         } elseif ($ui.Closed()) {
@@ -240,9 +282,11 @@ function Test-ThreadWarpDialog {
             $reply = $mark = 'dismissed'
             $pendingClick = $false
         } else { $mark = 'waiting-close' }
-        if ($last -cne $mark) {
-            Write-Host "Save As $($row.action) -- $mark"
+        $elapsed = [int]$timer.Elapsed.TotalSeconds
+        if ($last -cne $mark -or $elapsed -ge $lastHeartbeat + 12) {
+            Write-Host "Save As $($row.action) -- $mark (+$elapsed s)"
             $last = $mark
+            $lastHeartbeat = $elapsed
         }
         $clientProcess.StandardInput.WriteLine($reply)
         $clientProcess.StandardInput.Flush()

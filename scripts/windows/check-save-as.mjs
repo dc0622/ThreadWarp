@@ -110,7 +110,7 @@ async function native() {
   assert(Number.isInteger(pid) && pid>0);
   stage='startup';
   const file=join(dir,'profile','DevToolsActivePort');
-  for (let i=0;i<160 && !fs.existsSync(file);i++)await delay(100);
+  for (let i=0;i<300 && !fs.existsSync(file);i++)await delay(100);
   const [port,path]=fs.readFileSync(file,'utf8').split(/\r?\n/);
   assert.match(port,/^\d{1,5}$/);
   assert.match(path,/^\/devtools\/browser\/[a-f0-9-]+$/);
@@ -134,7 +134,10 @@ async function native() {
     const evidence=await exercise(browser,view.url,join(dir,'downloads'),async (action,click)=>{
       stage=action;
       await click();
-      for(let i=0;i<88;i++){
+      // Creating the Shell namespace on a cold Windows runner can take
+      // much longer than the subsequent Save As dialog. Require both.
+      const deadline=performance.now()+75000;
+      while(performance.now()<deadline){
         await delay(250);
         console.log(JSON.stringify({action,pids:await ids()}));
         const {value,done}=await replies.next();
