@@ -7,8 +7,8 @@ function readingReport(rows) {
   const ref=n=>included.has(n) && Number.isSafeInteger(n) ?
     '<a href="#turn-'+n+'">T'+n+'</a>' : 'T'+esc(n);
   const contents=[], body=[];
-  for (const row of rows) {
-    const {kind,text,turn,label}=row;
+  for (let i=0;i<rows.length;i++) {
+    const row=rows[i],{kind,text,turn,label}=row;
     if (kind==='section') {
       const id='section-'+(contents.length+1);
       contents.push('<a href="#'+id+'">'+esc(text)+'</a>');
@@ -20,9 +20,14 @@ function readingReport(rows) {
         ref(turn)+' <b>'+esc(label)+'</b>';
       body.push('<article class="'+kind+'"><p class="meta">'+summary+'</p><p>'+esc(text)+'</p></article>');
     } else if (kind==='turn') {
-      body.push('<h3 id="turn-'+esc(turn)+'" tabindex="-1">'+esc(text)+'</h3>');
-    } else if (kind==='pair') {
-      body.push('<div class="pair"><p><b>问</b>'+esc(row.ask)+'</p><p><b>答</b>'+esc(row.answer)+'</p></div>');
+      // A link to a sticky heading can leave the first question off screen.
+      const title=esc(text);
+      body.push('<div id="turn-'+esc(turn)+'" tabindex="-1" role="group" aria-label="'+title+'"><h3>'+title+'</h3>');
+      while (rows[i+1]?.kind==='pair') {
+        const {ask,answer}=rows[++i];
+        body.push('<div class="pair"><p><b>问</b>'+esc(ask)+'</p><p><b>答</b>'+esc(answer)+'</p></div>');
+      }
+      body.push('</div>');
     }
   }
   const index=[];
@@ -97,8 +102,14 @@ summary{cursor:pointer;min-height:32px;scroll-margin-bottom:130px;font-variant-n
 .numbers a{padding:4px 9px;text-align:center;min-width:40px;border-radius:7px;background:var(--tint)}
 details[open]{margin-bottom:12px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-h2:target,h3:target{color:var(--accent);background:var(--tint);box-shadow:-6px 0 var(--tint),-9px 0 var(--accent)}
+h2:target,[role=group]:target h3{color:var(--accent);background:var(--tint);box-shadow:-6px 0 var(--tint),-9px 0 var(--accent)}
+[role=group]:focus-visible h3{box-shadow:none}
 footer{border-top:1px solid var(--line);padding-top:16px;margin-top:38px}
+@media screen and (min-height:300px){
+  [role=group]{scroll-margin-top:5px}
+  h3{position:sticky;top:0;background:var(--paper)}
+  .pair,.pair p{scroll-margin-top:44px}
+}
 /* Leave space to reveal the last group's links when the index is scrolled to its end. */
 @media screen and (min-width:811px){
   nav:has(details):not(:has(details[open])){max-height:max(120px,calc(100vh - 152px))}
@@ -126,14 +137,19 @@ footer{border-top:1px solid var(--line);padding-top:16px;margin-top:38px}
   .layout{display:block;margin-top:10pt}
   .brand{float:right;font-size:12pt;line-height:24pt;margin-left:10pt}
   h1{font-size:18pt;margin:0 0 4pt}
-  h2{font-size:13pt;margin:11pt 0 4pt}
-  h3{font-size:10pt;padding:5pt 0 0;margin:8pt 0 0}
-  :focus-visible,h2:target,h3:target{outline:none;background:none;box-shadow:none}
+  h2{font-size:13pt;margin:9pt 0 4pt}
+  /* Keep up to three pairs together. Repeat the same heading on long turns. */
+  [role=group]{display:table;table-layout:fixed;width:100%;margin:8pt 0 0;border-top:1px solid var(--line);padding-top:5pt}
+  [role=group]:not(:has(.pair:nth-of-type(4))){break-inside:avoid}
+  h3{display:table-header-group;break-inside:avoid;font-size:10pt;border:none;padding:0;margin:0}
+  .pair{display:table-row-group}
+  .pair p:first-child{padding-top:2pt}
+  :focus-visible,h2:target,[role=group]:target h3{outline:none;background:none;box-shadow:none}
   header{padding-bottom:7pt;break-inside:avoid}
   header p{clear:both}
   header p,.meta,.pair b{font-size:9pt}
-  article,.follow{background:none;padding:3pt 0;margin:0}
-  .meta + p,.pair,.pair p+p{margin-top:2pt}
+  article,.follow{background:none;padding:2pt 0;margin:0}
+  .meta + p,.pair p+p{margin-top:2pt}
   .pair p{display:block}
   .pair b{margin-right:8pt;line-height:inherit}
   h1,h2,h3,.meta,.pair p:first-child{break-after:avoid}

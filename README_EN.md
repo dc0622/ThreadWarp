@@ -109,7 +109,7 @@ Press `P` to star a turn or enter `3, 6-7` under 自选轮次. The six export op
 
 <p align="center"><img src="docs/images/export.png" width="322" alt="Custom range with a formatted Markdown preview and hidden conversation ID" /></p>
 
-**Keep a printable brief on Windows.** Mark turn 4 and choose **增量简报 → 下载离线网页**. Close the reader and open the saved `.html` file. Click the underlined **T6** in the follow-up list to jump to turn 6. Press `Ctrl+P` to print.
+**Keep a printable brief on Windows.** Mark turn 4 and choose **增量简报 → 下载离线网页**. Close the reader and open the saved `.html` file. Click **T6** in the follow-up list to jump to turn 6. The turn number and star stay in view as you scroll. Press `Ctrl+P` to print. Long turns repeat their heading on subsequent pages.
 
 <p align="center"><img src="docs/images/windows-report.png" width="720" alt="The offline brief links to turns 5, 6 and 7, with a link from the pending verification to turn 6" /></p>
 

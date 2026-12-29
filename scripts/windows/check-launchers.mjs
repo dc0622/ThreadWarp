@@ -868,11 +868,31 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
     await js("document.querySelector('.follow a').focus();true");
     await key('Enter','Enter',13);
     await wait("document.activeElement.id==='turn-6' && document.querySelector(':target').id==='turn-6'");
+    for (const width of [280,830]) {
+      await size(width,320);
+      await js("document.getElementById('turn-6').scrollIntoView();scrollBy(0,80);true");
+      await frames();
+      assert(await js(`(()=>{
+        const turn=document.getElementById('turn-6'),title=turn.querySelector('h3');
+        if(!title || title.textContent!=='第 06 轮 ★' || turn.getAttribute('aria-label')!==title.textContent)return false;
+        const {x,y,width,height}=title.getBoundingClientRect();
+        return turn.getBoundingClientRect().top<0 && Math.abs(y)<1 && document.elementFromPoint(x+width/2,y+height/2)===title &&
+          turn.querySelectorAll('.pair').length===2 && turn.lastElementChild.textContent.includes('生产环境尚未验证');
+      })()`),'滚动问答时须能核对当前轮号和收藏');
+      await js(`document.querySelector('.numbers [href="#turn-6"]').focus({preventScroll:true});true`);
+      await key('Enter','Enter',13);
+      await wait("document.activeElement.id==='turn-6' && document.activeElement.getBoundingClientRect().top>=0");
+      assert(await js("document.querySelector('#turn-6 .pair').getBoundingClientRect().top<innerHeight"));
+    }
+    await send('Emulation.setEmulatedMedia',{media:'print'});
+    assert(await js(`getComputedStyle(document.querySelector('#turn-6 h3')).display==='table-header-group' &&
+      getComputedStyle(document.querySelector('#turn-6')).breakInside==='avoid' &&
+      getComputedStyle(document.querySelector('nav')).display==='none'`));
     assert.equal(routes.length,beforeReport);
     const pdf=await send('Page.printToPDF',{preferCSSPageSize:true,paperWidth:8.27,paperHeight:11.69});
     const printed=Buffer.from(pdf.data,'base64');
     assert(printed.length>10000 && printed.subarray(0,5).toString()==='%PDF-' && printed.includes('%%EOF'));
-    console.log(JSON.stringify({offlineReportBytes:report.length,keyboardTurn:6,skipLink:true,selected:[5,6,7],pdfBytes:printed.length}));
+    console.log(JSON.stringify({offlineReportBytes:report.length,keyboardTurn:6,skipLink:true,selected:[5,6,7],retainedTurn:6,printHeading:true,pdfBytes:printed.length}));
     assert(!routes.includes('/api/assist'));
     assert.deepEqual(errors,[]);
     assert.deepEqual(external,[]);

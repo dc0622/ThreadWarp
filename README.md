@@ -109,7 +109,7 @@ node scripts/preview.mjs
 
 <p align="center"><img src="docs/images/export.png" width="322" alt="自选轮次、隐藏会话编号和 Markdown 预览" /></p>
 
-**在 Windows 上留一份能跳转的简报**　标记第 4 轮后，选「增量简报 → 下载离线网页」。关掉阅读器，双击 `.html` 仍能看。点「需要跟进」里的 **T6** 跳到第 6 轮，按 `Ctrl+P` 打印。
+**在 Windows 上留一份能跳转的简报**　标记第 4 轮后，选「增量简报 → 下载离线网页」。关掉阅读器，双击 `.html` 仍能看。点「需要跟进」里的 **T6** 跳到第 6 轮。滚动时轮号和星标会留在上方。按 `Ctrl+P` 打印，长轮次会在续页重复轮号。
 
 <p align="center"><img src="docs/images/windows-report.png" width="720" alt="下载的离线增量简报，可从目录跳到第 5、6、7 轮，也可从待验证事项回到第 6 轮" /></p>
 
