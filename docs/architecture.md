@@ -7,7 +7,8 @@ flowchart TB
   Logs["会话日志"] -->|只读| Service["侧栏服务"]
   View["复盘侧栏"] <-->|sidecar_sdk| Service
   Service -->|主动提交| AI["agy 模型推理"]
-  File["手选 JSONL"] -->|内存快照| Service
+  File["手选 JSONL"] -->|打开或手动刷新| Snapshot["只读快照"]
+  Snapshot --> Service
   Preview["独立预览"] <-->|本机 HTTP| Service
   Service <-->|Mac Unix 套接字| Bridge["增强桥接"]
   Bridge <-->|本机 CDP| Chat["主聊天窗口"]
@@ -36,7 +37,8 @@ flowchart TB
 ## 从哪里开始修改
 
 - **[侧栏与解析](subsystems/recap-pane.md)**　从 `brain/<会话 ID>/.system_generated/logs/` 到逐轮摘要、引文校验、搜索和导出。
-- **阅读与导出**　[原文搜索](../plugin/sidecars/recap_pane/lib/search.mjs)按轮次和发言方返回已核对的命中位置。[续读面板](../plugin/sidecars/recap_pane/web/resume.js)根据手动标记展示未读轮次与决定变化。[Markdown 导出](../plugin/sidecars/recap_pane/web/export.js)按所选范围生成预览、复制文本和下载文件。
+- **读取与续读**　[会话管理](../plugin/sidecars/recap_pane/web/session.js)处理绑定、读取和刷新。[阅读标记](../plugin/sidecars/recap_pane/web/marks.js)核对进度和收藏。[续读面板](../plugin/sidecars/recap_pane/web/resume.js)展示未读轮次和决定变化。
+- **检索与导出**　[原文搜索](../plugin/sidecars/recap_pane/lib/search.mjs)定位核对过的命中。[追问草稿](../plugin/sidecars/recap_pane/web/follow-up.js)保留选中的原问与依据。[Markdown 导出](../plugin/sidecars/recap_pane/web/export.js)用同一份文本生成预览、复制和下载。
 - **[桌面桥接](subsystems/desktop-bridge.md)**　从本机窗口识别到模型跟随、跳转和定位回执。客户端升级时按[适配手册](cookbook/adapt-antigravity-upgrade.md)排查。
 - **[更新与打包](subsystems/updates-and-packaging.md)**　从 GitHub 元数据到安装与回退。正式发布按[验收清单](cookbook/release-checklist.md)核对。
 

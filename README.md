@@ -3,8 +3,8 @@
 <p align="center"><strong>在 Antigravity 里续读长对话、查原话</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-mac-v0.9.0.zip"><strong>Mac</strong></a>&ensp;
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip"><strong>Windows 预览</strong></a>&ensp;
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-mac-v0.10.0.zip"><strong>Mac</strong></a>&ensp;
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip"><strong>Windows 预览</strong></a>&ensp;
   <a href="#试用七轮样例">试用</a>&ensp;
   <a href="README_EN.md">English</a>
 </p>
@@ -24,17 +24,19 @@ ThreadWarp 只读当前会话或手动选择的日志。逐轮摘要、原文查
 这三轮里，有两件事值得接着问。
 
 - **第 6 轮有答复，还缺生产验证。** 点击这行可查看完整问答。「当时待验证」描述原话里的状态，后面的进展仍要核对。
-- **第 7 轮还没答完。** 点 **2 轮待跟进**，生成只包含这两轮的追问草稿。先看内容，再复制或下载。插件不会替你发送。
+- **第 7 轮还没答完。** 点 **2 轮待跟进 → 选问题**，取消第 7 轮。草稿里就只剩第 6 轮的生产验证问题和当时的原话。确认后可以复制或下载，插件不会替你发送。
 
-想交给同事，点 **增量简报**，带走已读线后的决定变化、待跟进问题和问答。想交接整个项目，选 **导出 → 交接简报**，还能看到较早的待核对事项和收藏。标到最新后可以撤销。翻页、跳转和复盘都不会自动推进已读位置。
+**增量简报** 保留已读线后的决定变化、全部待跟进项和问答。选 **导出 → 交接简报**，还能看到较早的待核对事项和收藏。勾选只影响这次草稿。
 
 <details>
 <summary><strong>查看已读线、深色窄栏和追问草稿</strong></summary>
 
 <p align="center"><img src="docs/images/read-line.png" width="750" alt="第 4 轮蓝色已读至此标签、卡片描边和第 5 轮前的从这里续读分界线" /></p>
-<p align="center"><img src="docs/images/dark.png" width="46%" alt="深色窄栏里的续读大纲" /> <img src="docs/images/follow-up.png" width="42%" alt="增量追问草稿只列出第 6、7 轮及未验证的原话" /></p>
+<p align="center"><img src="docs/images/dark.png" width="46%" alt="深色窄栏里的续读大纲" /> <img src="docs/images/follow-up.png" width="42%" alt="勾选第 6 轮生产验证，取消第 7 轮，草稿只保留所选问题" /></p>
 
-原生侧栏跨窗口同步保存在本机的已读位置。单文件快照中的已读与收藏只在本次标签页保留。已读部分被编辑、截断或分叉时，插件会尝试退到仍能核对的轮次并提示。点「清除已读」可移除标记。
+同一个问题有多条待核对原句时，可逐条选择。原文或已读范围变了，请按提示重新核对。关闭导出面板或切换范围会重置选择。
+
+如果已读到第 7 轮时还在等回复，刷新收到答复后，第 7 轮会重新变成未读。原生侧栏跨窗口同步进度。已读内容被改写或截断时，标记会退到仍能核对的轮次。阅读和复盘不会自动推进标记，「标到最新」可以撤销。
 
 </details>
 
@@ -53,7 +55,7 @@ Mac 原生侧栏支持按需 AI 复盘。一句话就能看明白的结果，直
 
 ## 试用七轮样例
 
-需要 [Node.js](https://nodejs.org/) 22.4 或以上，推荐 24 LTS。Windows 可以直接解压 [Windows 套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip)，双击 **Preview.cmd**。其他平台下载[源码包](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-source-v0.9.0.zip)解压，在含 `scripts` 的目录运行。
+需要 [Node.js](https://nodejs.org/) 22.4 或以上，推荐 24 LTS。Windows 可以直接解压 [Windows 套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip)，双击 **Preview.cmd**。其他平台下载[源码包](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-source-v0.10.0.zip)解压，在含 `scripts` 的目录运行。
 
 ```sh
 node scripts/preview.mjs
@@ -76,7 +78,7 @@ node scripts/preview.mjs
 <details>
 <summary><strong>精确搜索</strong>　同一轮出现两次“刷新”，定位第二处</summary>
 
-按 `⌘F` 或 `Ctrl+F`，选「精确」，可以限定「我的提问」或「AI 回复」，用 `Aa` 区分大小写。`F3` / `Shift+F3` 逐处切换。只记得轮次时，点右侧轮次编号，输入数字或提问关键词。
+打开后按 `Tab` 再按回车，可跳过正文直达工具栏。按 `⌘F` 或 `Ctrl+F`，选「精确」，可以限定「我的提问」或「AI 回复」，用 `Aa` 区分大小写。`F3` / `Shift+F3` 逐处切换。只记得轮次时，点右侧轮次编号，输入数字或提问关键词。
 
 <p align="center"><img src="docs/images/search.png" width="665" alt="搜索刷新，同一条答复有两处匹配，已切到第二处" /></p>
 
@@ -104,17 +106,17 @@ node scripts/preview.mjs
 
 ## 安装与更新
 
-当前版本 0.9.0 · [发布说明和 SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.9.0) · [Mac 安装与恢复](安装说明.md) · [Agent 安装指南](docs/INSTALL_AGENT.md)
+当前版本 0.10.0 · [发布说明和 SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.10.0) · [Mac 安装与恢复](安装说明.md) · [Agent 安装指南](docs/INSTALL_AGENT.md)
 
 **macOS**　准备 Antigravity 桌面端、官方 `agy` 和 Node.js 22.4 以上。无需管理员权限或安装 npm 依赖。
 
-1. 下载 [Mac 安装包](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-mac-v0.9.0.zip)，核对同版 `SHA256SUMS`。解压到长期保留的目录，双击 **安装 ThreadWarp.command**，保留文件夹用于恢复。
+1. 下载 [Mac 安装包](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-mac-v0.10.0.zip)，核对同版 `SHA256SUMS`。解压到长期保留的目录，双击 **安装 ThreadWarp.command**，保留文件夹用于恢复。
 2. 在 **Plugins → Installed** 查找 ThreadWarp。如需授权，核对权限后从 **⋮ → Enable** 启用。打开已有会话，从工具栏或插件菜单进入侧栏。
 3. 已安装用户可点侧栏「更新」。旧版若反复提示更新未完成，用新版 Mac 包手动升级一次。保存草稿，等回复结束，再按 `⌘Q` 完全退出并重开。
 
-**Windows**　下载 [Windows 套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip)，按[Windows 指南](docs/cookbook/windows-preview.md)核对 SHA-256 并完整解压。阅读和导出只需 Node.js 和浏览器。
+**Windows**　下载 [Windows 套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip)，按[Windows 指南](docs/cookbook/windows-preview.md)核对 SHA-256 并完整解压。阅读和导出只需 Node.js 和浏览器。
 
-- **先试，再读自己的记录**　双击 `Preview.cmd` 打开七轮样例。双击 `Read.cmd` 选择本机的 `transcript_full.jsonl`，查原句、看决定、导出交接简报。只读这份文件的快照，重开后可见新内容。
+- **先试，再读自己的记录**　双击 `Preview.cmd` 打开七轮样例。双击 `Read.cmd` 选择本机的 `transcript_full.jsonl`，查原句、看决定、导出交接简报。点 **刷新文件** 查看新回复。读取失败会保留上次内容。
 - **装进客户端**　有官方 Windows `agy` 时，用 `Status.cmd` 检查，`Install.cmd` 注册，保留目录，用 `Restore.cmd` 恢复。Windows 仍为预览版，客户端内的侧栏显示和授权流程待实测。
 
 <details>
@@ -122,7 +124,7 @@ node scripts/preview.mjs
 
 <p align="center"><img src="docs/images/windows-reader.png" width="720" alt="Windows 独立浏览器只读快照，列出三轮新增的原话、决定和待跟进内容" /></p>
 
-点左上角的「只读快照」可核对日志类型。已读和收藏只在这次标签页有效，关闭前用「导出」保存 Markdown。Windows 预览不调用模型，也不提供 Mac 的增强模式和应用内更新。
+点「只读快照」核对日志类型。阅读器不会自动重读。换文件或原文件被替换时，用 `Read.cmd` 重新选择。已读和收藏只在这个标签页有效，关闭前可导出 Markdown。Windows 预览不调用模型，也不提供 Mac 的增强模式和应用内更新。
 
 </details>
 

@@ -6,10 +6,11 @@ https://nodejs.org/  无需 npm install 或管理员权限。
 快速体验
   Preview.cmd   试读七轮公开样例。点第 6 轮的数字查看原文。
   Read.cmd      选择一份本机 Antigravity JSONL，建议用 transcript_full.jsonl。
-                不扫描其他会话。只读快照上限 96 MiB，原文件有更新时重新打开。
+                只读此文件，最大 96 MiB。点「刷新文件」查看新回复，失败时保留原内容。
+                不会自动重读。换文件或原文件被替换时请重新运行 Read.cmd。
 
 浏览器未自动打开时，复制窗口中的 127.0.0.1 地址。仅在可信电脑使用，不要共享地址。
-Ctrl+F 查原句，B 标记已读，R 继续，P 收藏。关闭前可下载 Markdown。
+Ctrl+F 查原句，B 标记已读，R 继续，P 收藏。点待跟进轮数，再点「选问题」挑出要追问的事项。
 快照的进度只在本次标签页保留。保持窗口开启，按 Ctrl+C 停止，最长运行 30 分钟。
 
 可选的 Antigravity 桌面插件
@@ -24,7 +25,9 @@ https://github.com/dc0622/ThreadWarp/blob/main/docs/cookbook/windows-preview.md
 
 Extract the whole ZIP into a new local folder. Use Node.js 22.4+ (24 LTS recommended).
 Preview.cmd opens a seven-turn example. Read.cmd opens one Antigravity JSONL file
-as a read-only snapshot (96 MiB maximum). Open the file again to see later edits.
+as a read-only snapshot (96 MiB maximum). Click 刷新文件 to check for changes.
+Updates are manual. If reading fails, your previous snapshot remains available.
+Run Read.cmd again to switch files or to reopen one that has been replaced.
 Use the printed loopback URL if your browser does not open. Keep the window open.
 Stop with Ctrl+C. The server closes after 30 minutes. Export Markdown before leaving.
 Snapshot reading progress belongs to this tab only. No AI or in-app updates.

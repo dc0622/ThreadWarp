@@ -3,8 +3,8 @@
 <p align="center"><strong>Resume long Antigravity chats and check the original wording.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-mac-v0.9.0.zip"><strong>Mac</strong></a>&ensp;
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip"><strong>Windows preview</strong></a>&ensp;
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-mac-v0.10.0.zip"><strong>Mac</strong></a>&ensp;
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip"><strong>Windows preview</strong></a>&ensp;
   <a href="#try-the-seven-turn-example">Demo</a>&ensp;
   <a href="README.md">中文</a>
 </p>
@@ -24,17 +24,19 @@ Click **标记已读** on turn 4 or press `B`. Look for the blue **已读至此*
 Three turns arrived. Two are worth following up on.
 
 - **Turn 6 has an answer.** The source says production verification was still outstanding at the time. Click the row to check the exchange and look for later evidence.
-- **Turn 7 has no final answer.** Click **2 轮待跟进** to prepare a draft covering just those two turns. Review the draft and copy or download it. ThreadWarp never sends it for you.
+- **Turn 7 has no final answer.** Click **2 轮待跟进 → 选问题** and uncheck turn 7. Your draft now contains just the production question from turn 6 and the sentence that prompted it. Review it before copying or downloading. ThreadWarp never sends it for you.
 
-Use **增量简报** to share the decisions, follow-ups and questions since your marker. Choose **导出 → 交接简报** for decisions and follow-ups across the conversation plus starred exchanges. You can undo marking everything read. Scrolling, jumping and running a recap leave the marker in place.
+**增量简报** keeps all decisions, follow-ups and exchanges since your marker. Choose **导出 → 交接简报** to include earlier open questions and starred exchanges. Your selection only affects the draft.
 
 <details>
 <summary><strong>Reading boundary, dark mode and the follow-up draft</strong></summary>
 
 <p align="center"><img src="docs/images/read-line.png" width="750" alt="Blue badge and border at turn 4, with a divider before turn 5" /></p>
-<p align="center"><img src="docs/images/dark.png" width="46%" alt="Unread outline in a narrow dark pane" /> <img src="docs/images/follow-up.png" width="42%" alt="A draft limited to the production question in turn 6 and the unanswered turn 7" /></p>
+<p align="center"><img src="docs/images/dark.png" width="46%" alt="Unread outline in a narrow dark pane" /> <img src="docs/images/follow-up.png" width="42%" alt="Only the turn 6 production question is checked for the draft. Turn 7 stays in the brief." /></p>
 
-In the native pane the marker is stored locally and shared across windows. If part of the conversation is rewritten, truncated or forked, ThreadWarp tries to return to the last matching turn and displays a notice. Use 清除已读 to clear the marker.
+If one question has several caveats, pick the individual sentences to keep. When the source or reading boundary changes, review the draft again. Closing the export panel or changing its scope resets the selection.
+
+Mark turn 7 as read while waiting for a reply. When you refresh after the answer arrives, turn 7 becomes unread again. The native pane shares progress across windows and returns to the last matching turn after edits or truncation. Reading and running a recap leave the marker in place. You can undo marking everything read.
 
 </details>
 
@@ -53,9 +55,9 @@ With **只看新增** selected, the header, right toolbar, model picker and quic
 
 ## Try the seven-turn example
 
-On Windows with Node.js installed, extract the [Windows kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip) and double-click **Preview.cmd**.
+On Windows with Node.js installed, extract the [Windows kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip) and double-click **Preview.cmd**.
 
-Use [Node.js](https://nodejs.org/) 22.4 or later. We recommend 24 LTS. Unpack the [source ZIP](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-source-v0.9.0.zip) and run this from the directory containing `scripts`.
+Use [Node.js](https://nodejs.org/) 22.4 or later. We recommend 24 LTS. Unpack the [source ZIP](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-source-v0.10.0.zip) and run this from the directory containing `scripts`.
 
 ```sh
 node scripts/preview.mjs
@@ -78,7 +80,7 @@ Wide panes show answers on the left and questions on the right. Narrow panes sta
 <details>
 <summary><strong>Find the second occurrence of a term within one reply</strong></summary>
 
-Use `⌘F` or `Ctrl+F` and choose 精确. Limit matches to your questions (我的提问) or replies (AI 回复), or enable case sensitivity with `Aa`. Use `F3` / `Shift+F3` to step through matches. To navigate by turn, click the turn counter and enter a number or part of the question.
+Press `Tab`, then `Enter` when you open the pane to jump to the toolbar. Use `⌘F` or `Ctrl+F` and choose 精确. Limit matches to your questions (我的提问) or replies (AI 回复), or enable case sensitivity with `Aa`. Use `F3` / `Shift+F3` to step through matches. To navigate by turn, click the turn counter and enter a number or part of the question.
 
 <p align="center"><img src="docs/images/search.png" width="665" alt="Exact search for 刷新, with the second of two occurrences highlighted" /></p>
 
@@ -106,17 +108,17 @@ Press `P` to star a turn or enter `3, 6-7` under 自选轮次. The six export op
 
 ## Install and update
 
-Current version 0.9.0 · [Release and SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.9.0) · [Mac installation and recovery](安装说明.md) · [Agent installation](docs/INSTALL_AGENT.md)
+Current version 0.10.0 · [Release and SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.10.0) · [Mac installation and recovery](安装说明.md) · [Agent installation](docs/INSTALL_AGENT.md)
 
 **macOS** requires the Antigravity desktop app, the official `agy` CLI and Node.js 22.4 or newer. No administrator access or npm dependencies are required.
 
-1. Download the [Mac kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-mac-v0.9.0.zip). Check it against the matching `SHA256SUMS`, unzip it to a permanent directory and double-click **安装 ThreadWarp.command**. Keep the folder for recovery.
+1. Download the [Mac kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-mac-v0.10.0.zip). Check it against the matching `SHA256SUMS`, unzip it to a permanent directory and double-click **安装 ThreadWarp.command**. Keep the folder for recovery.
 2. Look for ThreadWarp under **Plugins → Installed**. If prompted, check the permissions before choosing **⋮ → Enable**. Open an existing conversation and use the toolbar or plugin menu.
 3. For an existing installation, click 更新. If an older version keeps reporting an incomplete update, use the latest Mac kit once. Save your drafts, let replies finish, quit with `⌘Q` and reopen.
 
-**Windows**　Download the [Windows kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip), check its SHA-256 and fully extract the folder. See the [Windows guide](docs/cookbook/windows-preview.md) for details.
+**Windows**　Download the [Windows kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip), check its SHA-256 and fully extract the folder. See the [Windows guide](docs/cookbook/windows-preview.md) for details.
 
-- **Read without installing a plugin.** Run `Preview.cmd` for the example or `Read.cmd` to select a local `transcript_full.jsonl`. Search, review decisions and export a handoff in your browser. Reopen the file to see later changes. Stars and progress in a snapshot belong to the current tab.
+- **Read without installing a plugin.** Run `Preview.cmd` for the example or `Read.cmd` to select a local `transcript_full.jsonl`. Search, review decisions and export a handoff in your browser. Click **刷新文件** to check for new replies. The previous snapshot stays available if reading fails.
 - **Optional desktop integration.** With the official Windows `agy`, run `Status.cmd` to check, `Install.cmd` to register and `Restore.cmd` from the same folder to roll back. Windows remains a preview. Permission prompts and in-app display still need verification on the desktop client.
 
 <details>
@@ -124,7 +126,7 @@ Current version 0.9.0 · [Release and SHA-256](https://github.com/dc0622/ThreadW
 
 <p align="center"><img src="docs/images/windows-reader.png" width="720" alt="An offline snapshot in a Windows browser with three unread turns and two follow-ups" /></p>
 
-Click 只读快照 to check the log type. Export Markdown before closing the tab. The Windows preview runs locally, without AI, Mac enhanced mode or in-app updates.
+Click 只读快照 to check the log type. Refresh is manual. Use `Read.cmd` to select a different file or reopen a replaced file. Stars and progress belong to this tab. Export Markdown before closing it. The Windows preview runs locally, without AI, Mac enhanced mode or in-app updates.
 
 </details>
 

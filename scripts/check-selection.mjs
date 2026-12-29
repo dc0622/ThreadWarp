@@ -43,12 +43,12 @@ function createPane(sidecar,recap) {
     addEventListener(type,handler,capture){if(type==='click' && !capture)this.onClick=handler;}};
   const window=Object.assign(new EventTarget(),{sidecar,scrollTo(){}});
   let poll;
-  const context={window,document,modelKey,localStorage,computeDeltaSinceTurn,crypto,
+  const context={window,document,navigator:{language:'zh-CN'},modelKey,localStorage,computeDeltaSinceTurn,crypto,
     setInterval(...args){return poll=setInterval(...args);},DOMException,recap,AbortController,setTimeout,clearTimeout,
     Option:class {constructor(label,value){this.label=label;this.value=value;}}};
   const ui=vm.runInNewContext([
     section('const $ =','const CHANGE_LABEL'),section('function readBoundConversationId','const urlFlags'),
-    section('const state =','function reconcileBookmarkWithRecap'),section('const contains =','function renderBanners'),
+    section('const state =','const contains ='),read('marks.js'),section('const contains =','function renderBanners'),
     read('features.js'),read('conversation.js'),read('reading.js'),
     section("document.addEventListener('click', (e) => {",'// ==='),
     'state.recap=recap;state.boundConvId=readBoundConversationId();',
@@ -89,6 +89,7 @@ async function checkQuickRange(root){
   const quick=element('quick-summary'),evidence=[];
   try {
     ui.installFeatures();
+    assert.equal(element('skip-tools').hidden,false);
     ui.smart.list=testCatalog();
     const [high,low]=ui.smart.list;
     click({bookmark:'2'});

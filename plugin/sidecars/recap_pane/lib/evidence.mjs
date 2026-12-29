@@ -379,21 +379,22 @@ const localFile=/(?:[\p{L}\d_+-]{1,64}(?:\.[\p{L}\d_+-]{1,32}){0,4}[\\\/]){0,10}
 const skipSpan=/(?:https?|file|plugin):\/\/[^\s，。；、）)]{1,512}|(?:\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b|\b(?=[a-f\d]{0,63}\d)(?=[a-f\d]{0,63}[a-f])[a-f\d]{8,64}\b)|(?:^|(?<![\w.]))(?:[A-Za-z]:\\|[.~]?[\/\\]|[\w-]{1,64}[\/\\])[\w.+@~-]{1,128}(?:[\/\\][\w.+@~-]{1,128}){0,12}|\b[\w-]{1,64}(?:\.[\w-]{1,32}){0,4}\.(?:mjs|cjs|jsx?|tsx?|css|html|py|md|jsonl?|log|txt|sh|zsh|swift|java|yml|yaml|go|cpp|patch|diff|command|lock|env|zip|png|jpe?g|svg)\b|\[(?:已隐藏[^\]]{0,64}|本机路径|联系方式)\]/giu;
 const versionToken=/(?<![\w.])v?\d+(?:\.\d+){2,}(?:-[a-z\d-]+(?:\.[a-z\d-]+)*)?(?:\+[a-z\d-]+(?:\.[a-z\d-]+)*)?(?![\w]|\.\d)/giu;
 const sequenceToken=/(?:\d+(?:\.\d+)?\s*(?:→|->)\s*){2,}(?:\d+(?:\.\d+)?|…|\.{3})/gu;
-function protectedTerms(text) {
-  const numeric=numericForm(text);
+function protectedTerms(text,numeric=numericForm(text)) {
   const spans=[];
   const collect=(m,version=false)=>spans.push({start:m.index,end:m.index+m[0].length,version});
-  for(const m of numeric.matchAll(/第\s*\d+\s*[轮页]|<\/?[a-z][a-z\d:-]*(?:\s[^<>]{0,180})?\s*\/?>/giu))collect(m);
-  for(const m of text.matchAll(skipSpan))collect(m);
-  for(const m of text.matchAll(localFile))collect(m);
-  for(const m of numeric.matchAll(sequenceToken))collect(m);
-  for(const m of numeric.matchAll(versionToken))collect(m,true);
+  // Only skip a scan when a required character is absent. Paths use the
+  // literal source, whereas versions and arrows may use full-width forms.
+  if(/[第<]/.test(numeric))for(const m of numeric.matchAll(/第\s*\d+\s*[轮页]|<\/?[a-z][a-z\d:-]*(?:\s[^<>]{0,180})?\s*\/?>/giu))collect(m);
+  if(/[.\/\\[]|[a-f\d]{8}/iu.test(text))for(const m of text.matchAll(skipSpan))collect(m);
+  if(text.includes('.'))for(const m of text.matchAll(localFile))collect(m);
+  if(numeric.includes('→')||numeric.includes('->'))for(const m of numeric.matchAll(sequenceToken))collect(m);
+  if(numeric.includes('.'))for(const m of numeric.matchAll(versionToken))collect(m,true);
   return spans;
 }
 const splitsTerm=(spans,at,end)=>spans.some(s=>s.start<end&&at<s.end&&(!s.version||at!==s.start||end!==s.end));
-function contextStrength(text,offset,label,quote) {
+function contextStrength(text,offset,label,q) {
   // Compare neighbouring characters on both sides of this precise occurrence.
-  const q=normalize(quote), term=normalize(label);
+  const term=normalize(label);
   if(!term) return 0;
   const head=normalize(text.slice(0,offset)).slice(-12);
   const tail=normalize(text.slice(offset+label.length)).slice(0,12);
@@ -412,14 +413,16 @@ export function sourceLabels(text,anchors,preferred=[]) {
   if(!text||!anchors?.length) return [];
   const segments=[...segmenter.segment(text)].filter(v=>v.isWordLike), candidates=[];
   const phrases=phraseSpans(text,3,segments);
-  const spans=protectedTerms(text);
-  const metrics=[...numericForm(text).matchAll(changeRange)].filter(m=>!splitsTerm(spans,m.index,m.index+m[0].trimEnd().length));
+  const numeric=numericForm(text), summary=normalize(text);
+  const spans=protectedTerms(text,numeric);
+  const metrics=[...numeric.matchAll(changeRange)].filter(m=>!splitsTerm(spans,m.index,m.index+m[0].trimEnd().length));
   for(const [index,anchor] of anchors.entries()) {
     if(!anchor?.exactQuote)continue;
-    const quote=anchor.exactQuote;
+    const quote=anchor.exactQuote, q=quote===text?summary:normalize(quote);
     const original=quote===text?spans:protectedTerms(quote);
     const add=(label,at,rank,modelKey=false)=>{
       if(!label||label.length<2||label.length>26||at<0||text.slice(at,at+label.length)!==label) return;
+      if(!modelKey && !quote.includes(label))return;
       if(splitsTerm(spans,at,at+label.length)||weakLabel(label)||/^(?:据此|究竟|那[几一二两三四五六七八九十]+个)/.test(label)||/^(?:核心结论|最终结论|主要结论|验证结果|只有进度|当前对话|这一问|相关内容|那个问题|具体位置)$/.test(label))return;
       if(original.length&&quote!==text) {
         let pos=quote.indexOf(label);
@@ -430,11 +433,11 @@ export function sourceLabels(text,anchors,preferred=[]) {
         }
       }
       if(/^(?:px|pt|mmHg|kg|mg|cm|km|ms|[kmgpt]i?b)$/i.test(label) && /\d\s*$/.test(text.slice(0,at)))return;
-      const overlap=contextStrength(text,at,label,quote);
-      if(!modelKey && overlap<Math.min(6,normalize(text).length,normalize(quote).length) &&
+      const overlap=contextStrength(text,at,label,q);
+      if(!modelKey && overlap<Math.min(6,summary.length,q.length) &&
           !(label.length>=3 && overlap>=label.length && rank>=20 && text.indexOf(label)===text.lastIndexOf(label)) &&
           !(label.length>=3 && overlap>=label.length && /[a-zA-Z0-9]/.test(label) && text.indexOf(label)===text.lastIndexOf(label)))return;
-      if(!overlap || (!modelKey && !quote.includes(label)))return;
+      if(!overlap)return;
       candidates.push({anchor,index,label,start:at,score:rank+Math.min(17,overlap)*.36-index*.18});
     };
     // A supplied key is a hint, never authority to link to an unrelated quote.
@@ -455,19 +458,18 @@ export function sourceLabels(text,anchors,preferred=[]) {
       const label=text.slice(m.index,m.index+m[0].trimEnd().length);
       add(label,m.index,29);
     }
-    for(const m of numericForm(text).matchAll(technical)){
+    for(const m of numeric.matchAll(technical)){
       let start=m.index;
       if(/^\d/.test(m[0])){
         if(/[.．]/.test(text[start-1]||''))start--;
         if(/[+＋−－–—-]/.test(text[start-1]||''))start--;
       }
       const w=text.slice(start,m.index+m[0].length);
-      if(!quote.includes(w))continue;
       add(w,start,/[.\/%％\u4e00-\u9fff]/.test(w)?19:/(?:\d|[A-Z])/.test(w)?14:9);
     }
     for(let i=0;i<segments.length;i++){
       const {segment:w,index:pos}=segments[i];
-      if(w.length<2||/^(?:AI|之[前后]|一[些种个]|只[有能]|以上|全部|原本|未曾|本地|当时|是在|要是)$/i.test(w)||commonLabel(w)||!quote.includes(w)||/^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(w))continue;
+      if(w.length<2||!quote.includes(w)||/^(?:AI|之[前后]|一[些种个]|只[有能]|以上|全部|原本|未曾|本地|当时|是在|要是)$/i.test(w)||commonLabel(w)||/^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(w))continue;
       const single=topic.test(w);
       add(w,pos,6+Math.min(5,w.length)+(single?6:0));
       const next=segments[i+1];

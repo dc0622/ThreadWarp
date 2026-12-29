@@ -153,468 +153,6 @@ const state = {
   pollInFlight: false,
 };
 
-const storageKey = (convId) => `recap:v1:${convId}:bookmark`;
-const pinStorageKey = (convId) => `recap:v1:${convId}:pins`;
-const LRU_INDEX_KEY = 'recap:v1:lru';
-// A selected file belongs only to this tab. A reload can restore its read
-// marks, but reopening the file starts a separate snapshot and scope.
-const readingStore = () => smart.snapshot ? sessionStorage : localStorage;
-
-function touchStorageLru(convId) {
-  if (!convId || smart.snapshot) return;
-  try {
-    const raw = JSON.parse(localStorage.getItem(LRU_INDEX_KEY) || '[]');
-    const list = Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && id !== convId) : [];
-    list.push(convId);
-    while (list.length > 64) {
-      const evicted = list.shift();
-      try {
-        localStorage.removeItem(storageKey(evicted));
-        localStorage.removeItem(pinStorageKey(evicted));
-      } catch {}
-    }
-    localStorage.setItem(LRU_INDEX_KEY, JSON.stringify(list));
-  } catch {}
-}
-
-// Cache validated turn numbers in memory. Older releases only stored numbers,
-// so they can be bound to the current content once, at first successful load.
-function readPins() {
-  const raw = JSON.parse(readingStore().getItem(pinStorageKey(state.boundConvId)) || '[]');
-  if (Array.isArray(raw)) return raw.map(turn => ({turn, legacy:true}));
-  return raw?.version === 2 && Array.isArray(raw.items) ? raw.items : [];
-}
-
-function savePins(items) {
-  const key = pinStorageKey(state.boundConvId);
-  if (items.length) {
-    readingStore().setItem(key, JSON.stringify({version:2, items}));
-    touchStorageLru(state.boundConvId);
-  } else readingStore().removeItem(key);
-}
-
-function refreshPins(migrate = false) {
-  state.pins.clear();
-  const turns = state.recap?.turnSummaries || [];
-  if (!turns.length || !state.boundConvId) return;
-  try {
-    const items = readPins();
-    const valid = [];
-    for (const item of items) {
-      const n = item?.turn;
-      if (!Number.isSafeInteger(n) || n < 1 || state.pins.has(n)) continue;
-      const hash = turns[n - 1]?.contentHash;
-      if (!hash || (!item.legacy && item.hash !== hash)) continue;
-      state.pins.add(n);
-      valid.push({turn:n, hash});
-    }
-    if (migrate && items.some(item => item?.legacy)) savePins(valid);
-    if (migrate && items.length > valid.length) toast('原文已变更或截断，已隐藏不匹配的收藏。');
-  } catch {
-    if (migrate) toast('无法读取或迁移本地收藏，请检查存储空间。');
-  }
-  if (state.chatFilter === 'pinned' && !state.pins.size) state.chatFilter = 'all';
-}
-
-function isPinned(turnNum) {
-  return state.pins.has(turnNum);
-}
-
-function togglePin(turnNum) {
-  const hash = state.recap?.turnSummaries[turnNum - 1]?.contentHash;
-  if (!hash || !state.boundConvId || readBoundConversationId() !== state.boundConvId || !Number.isInteger(turnNum)) return;
-  try {
-    // An older window may have a shorter snapshot. Preserve unrelated pins.
-    const items = readPins().filter(item => Number.isSafeInteger(item?.turn) && item.turn > 0);
-    const next = items.filter(item => item.turn !== turnNum).map(item => item.legacy ?
-      {turn:item.turn, hash:state.recap.turnSummaries[item.turn - 1]?.contentHash} : item)
-      .filter(item => typeof item.hash === 'string');
-    if (!items.some(item => item.turn === turnNum && (item.legacy || item.hash === hash))) {
-      next.push({turn:turnNum, hash});
-    }
-    savePins(next.sort((a,b)=>a.turn-b.turn));
-    refreshPins();
-    retainPlace();
-  } catch {
-    toast('本地存储不可用，无法保存收藏状态。');
-  }
-}
-
-function getBookmarkRecord(convId = state.boundConvId) {
-  if (!convId) return null;
-  try {
-    const raw = readingStore().getItem(storageKey(convId));
-    if (!raw) return null;
-    if (/^\d+$/.test(raw)) {
-      const n = Number(raw);
-      return Number.isInteger(n) && n >= 1 ? { turn: n, prefixHash: '', prefixHashes: [] } : null;
-    }
-    const parsed = JSON.parse(raw);
-    if (parsed && Number.isInteger(parsed.turn) && parsed.turn >= 1) {
-      return {
-        turn: parsed.turn,
-        prefixHash: typeof parsed.prefixHash === 'string' ? parsed.prefixHash : '',
-        prefixHashes: Array.isArray(parsed.prefixHashes) ? parsed.prefixHashes : [],
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function getBookmark(convId = state.boundConvId) {
-  const record = getBookmarkRecord(convId);
-  if (!record) return 0;
-  if (state.recap && convId === state.boundConvId) {
-    const turn = state.recap.turnSummaries[record.turn - 1];
-    if (!turn || (record.prefixHash && record.prefixHash !== turn.prefixHash)) return 0;
-  }
-  return record.turn;
-}
-
-function writeBookmarkRecord(convId, record) {
-  if (!convId) return;
-  try {
-    if (record && Number.isInteger(record.turn) && record.turn >= 1) {
-      readingStore().setItem(storageKey(convId), JSON.stringify(record));
-      touchStorageLru(convId);
-    } else {
-      readingStore().removeItem(storageKey(convId));
-    }
-    return true;
-  } catch {
-    toast('本地存储不可用，无法保存已读位置。');
-    return false;
-  }
-}
-
-function setBookmark(turnNum, {undo=false}={}) {
-  if (!state.boundConvId || readBoundConversationId()!==state.boundConvId || !state.recap) return;
-  cancelPendingQuick();
-  const before=getBookmark();
-  state.bookmarkNotice = '';
-  if (turnNum > 0) {
-    const summaries = state.recap?.turnSummaries || [];
-    const prefixHashes = summaries.slice(0, turnNum).map((t) => t.prefixHash || '');
-    const prefixHash = prefixHashes[turnNum - 1] || '';
-    if (!prefixHash || !writeBookmarkRecord(state.boundConvId, { turn: turnNum, prefixHash, prefixHashes })) return;
-  } else {
-    if (!writeBookmarkRecord(state.boundConvId, null)) return;
-    state.sinceBookmark = false;
-  }
-  state.readUndo=undo ? {before,after:turnNum,fingerprint:state.recap.fingerprint} : null;
-  state.resumeExpanded=false;
-  if (turnNum>=state.recap.turnSummaries.length) state.sinceBookmark=false;
-  // Compute delta locally so toggling a bookmark never interrupts an active AI job.
-  if (state.recap) {
-    state.delta = turnNum > 0 ? computeDeltaSinceTurn(state.recap, turnNum) : null;
-    retainPlace();
-  } else {
-    render();
-  }
-}
-
-/**
- * Reconciles a persisted bookmark `{ turn, prefixHash, prefixHashes }` against the live recap.
- * If the bookmarked turn was edited, truncated, or forked (prefix mismatch or out-of-bounds),
- * rolls back to the last intact matching prefix turn (or clears) and surfaces a clear notice!
- */
-function reconcileBookmarkWithRecap(convId, recap) {
-  const rec = getBookmarkRecord(convId);
-  if (!rec) return { changed: false, effectiveTurn: 0 };
-  const summaries = recap?.turnSummaries || [];
-  const total = summaries.length;
-
-  const outOfBounds = rec.turn > total;
-  const liveAtTurn = !outOfBounds ? summaries[rec.turn - 1] : null;
-  const hashMismatch = Boolean(!outOfBounds && rec.prefixHash && liveAtTurn?.prefixHash && liveAtTurn.prefixHash !== rec.prefixHash);
-
-  if (!outOfBounds && !hashMismatch) {
-    return { changed: false, effectiveTurn: rec.turn };
-  }
-
-  // Find longest still-matching prefix before the edited/forked turn
-  let intactTurn = 0;
-  if (Array.isArray(rec.prefixHashes) && rec.prefixHashes.length > 0) {
-    const limit = Math.min(rec.prefixHashes.length, total);
-    while (intactTurn < limit && rec.prefixHashes[intactTurn] && summaries[intactTurn]?.prefixHash === rec.prefixHashes[intactTurn]) {
-      intactTurn++;
-    }
-  } else if (!outOfBounds && rec.turn > 1) {
-    intactTurn = rec.turn - 1;
-  }
-
-  if (intactTurn > 0) {
-    const newHashes = summaries.slice(0, intactTurn).map((t) => t.prefixHash || '');
-    writeBookmarkRecord(convId, { turn: intactTurn, prefixHash: newHashes[intactTurn - 1] || '', prefixHashes: newHashes });
-    state.bookmarkNotice = `原已读标记（第 ${rec.turn} 轮）所处内容已变更或分叉，已自动回退已读基准至第 ${intactTurn} 轮，以便查看后续变化。`;
-    return { changed: true, effectiveTurn: intactTurn };
-  }
-
-  writeBookmarkRecord(convId, null);
-  state.sinceBookmark = false;
-  state.bookmarkNotice = `原已读标记（第 ${rec.turn} 轮）已失效（原文变更或超界），已自动清除，当前展示全量变化。`;
-  return { changed: true, effectiveTurn: 0 };
-}
-
-window.addEventListener('storage', event => {
-  if (smart.snapshot) return;
-  const id = state.boundConvId;
-  if (!id || !state.recap || readBoundConversationId() !== id) return;
-  if (event.key !== null && ![pinStorageKey(id),storageKey(id)].includes(event.key)) return;
-  refreshPins();
-  if (event.key!==pinStorageKey(id)) cancelPendingQuick();
-  state.readUndo=null;
-  // Never move another window's bookmark back using an older snapshot.
-  const bm = getBookmark();
-  state.delta = computeDeltaSinceTurn(state.recap, bm);
-  if (!state.delta?.newTurns.length) state.sinceBookmark = false;
-  retainPlace();
-});
-
-async function sidecarGetJson(path, signal) {
-  if (!window.sidecar?.fetch) throw new Error('宿主连接尚未就绪，请重新打开 ThreadWarp。');
-  const [endpoint, query] = path.split('?');
-  const res = await window.sidecar.fetch(endpoint, {
-    method: 'POST', signal, cache: 'no-store',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(Object.fromEntries(new URLSearchParams(query))),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  if (!data.ok && data.error) throw new Error(data.error);
-  return data;
-}
-
-function resetForSessionSwitch(nextConvId) {
-  clearFeatures();
-  state.requestGen++;
-  invalidateDrawer();
-  state.copySeq++;
-  if (state.abortCtrl) {
-    try { state.abortCtrl.abort(); } catch {}
-    state.abortCtrl = null;
-  }
-  if ($('drawer').open) closeDrawer();
-  $('drawer-body').replaceChildren();
-  $('drawer-excerpt').textContent = '';
-  resetDrawerDetails();
-  for (const id of ['drawer-title','drawer-status','copy-notice']) $(id).textContent = '';
-  $('drawer-host').disabled = true;
-  $('drawer-candidates').hidden = true;
-  $('drawer-candidates').innerHTML = '';
-  $('manual-copy').hidden = true;
-  $('manual-copy').value = '';
-  $('btn-copy').disabled = true;
-  if ($('btn-copy-raw')) $('btn-copy-raw').disabled = true;
-  if ($('turn-rail')) {
-    $('turn-rail').hidden = true;
-    $('turn-rail').innerHTML = '';
-  }
-  if ($('export-status')) $('export-status').textContent = '';
-  if ($('compat-summary')) $('compat-summary').textContent = smart.offline ? '检查本机版本与日志读取状态。' : '检查本机版本、日志和增强模式状态。';
-
-  state.pins.clear();
-  state.readUndo=null;
-  state.resumeExpanded=false;
-  state.searchSpeaker = 'all';
-  state.matchCase = false;
-  resetExport();
-  state.boundConvId = nextConvId;
-  state.phase = 'boot';
-  state.index = null;
-  state.recap = null;
-  state.delta = null;
-  state.bookmarkNotice = '';
-  state.pendingNewTurns = 0;
-  state.errorText = '';
-  state.sinceBookmark = false;
-  state.chatFilter = 'all';
-  state.decisionFilter = 'active';
-  state.moduleFilter = 'all';
-  state.lastCacheNote = '';
-  state.query = '';
-  searchOriginals();
-  state.links = [];
-  state.activeQuote = '';
-  state.activeRawQuote = '';
-  state.activeQuoteAllowed = false;
-  state.activeQuoteConvId = '';
-  state.activeDrawerTurn = 0;
-  state.activeDrawerTotalTurns = 0;
-  $('search-input').value = '';
-  $('turn-find').value = '';
-  // Synchronously wipe old session DOM immediately before any async fetch!
-  $('banner-slot').innerHTML = '';
-  $('content').innerHTML = '<div class="empty">正在切换会话并加载轻量索引…</div>';
-  renderTopMeta();
-}
-
-function showEmptyConversation() {
-  // Dropping all turns also invalidates quotes and rankings, even if the
-  // same conversation is later restored with the exact same fingerprint.
-  if (state.recap) resetForSessionSwitch(state.boundConvId);
-  state.phase = 'empty';
-  render();
-}
-
-async function loadIndexAndMaybeRecap({ autoGenerate = !lazyInitMode } = {}) {
-  const convId = readBoundConversationId();
-  if (convId !== state.boundConvId) {
-    resetForSessionSwitch(convId);
-  }
-  if (!convId) {
-    state.phase = 'no_identity';
-    state.errorText = '当前侧栏未绑定有效会话 ID，已拒绝猜测或读取其他会话。请在具体会话的右侧栏打开本插件。';
-    render();
-    return;
-  }
-
-  const reqGen = ++state.requestGen;
-  if (state.abortCtrl) {
-    try { state.abortCtrl.abort(); } catch {}
-  }
-  const ctrl = new AbortController();
-  state.abortCtrl = ctrl;
-
-  try {
-    const idxRes = await sidecarGetJson(`/api/index?conversationId=${encodeURIComponent(convId)}`, ctrl.signal);
-    // Drop stale response immediately if session switched or newer request superseded
-    if (reqGen !== state.requestGen || readBoundConversationId() !== convId || idxRes.conversationId !== convId) return;
-
-    if (!idxRes.ok) {
-      state.phase = idxRes.state === 'no_identity' ? 'no_identity' : 'error';
-      state.errorText = idxRes.error || '无法读取当前会话索引。';
-      render();
-      return;
-    }
-
-    state.index = idxRes;
-    state.pendingNewTurns = 0;
-
-    if (idxRes.state === 'empty_conversation' || (idxRes.turnIndex || []).length === 0) {
-      return showEmptyConversation();
-    }
-
-    if (!autoGenerate) {
-      state.phase = 'indexed_only';
-      render();
-      return;
-    }
-
-    await refreshRecap({ force: false, reqGenOverride: reqGen });
-  } catch (err) {
-    if (err?.name === 'AbortError') return;
-    if (reqGen !== state.requestGen || readBoundConversationId() !== convId) return;
-    state.phase = 'error';
-    state.errorText = `读取当前会话索引失败：${err?.message || err}`;
-    render();
-  }
-}
-
-async function refreshRecap({ force = false, silent = false, reqGenOverride = null } = {}) {
-  const convId = readBoundConversationId();
-  if (!convId) {
-    resetForSessionSwitch('');
-    state.phase = 'no_identity';
-    render();
-    return;
-  }
-  if (convId !== state.boundConvId) {
-    resetForSessionSwitch(convId);
-  }
-
-  const reqGen = reqGenOverride ?? ++state.requestGen;
-  if (!reqGenOverride) {
-    if (state.abortCtrl) {
-      try { state.abortCtrl.abort(); } catch {}
-    }
-    state.abortCtrl = new AbortController();
-  }
-  const signal = state.abortCtrl?.signal;
-  if (!silent) $('btn-refresh').disabled = true;
-
-  try {
-    const bm = getBookmark(convId);
-    const qs = new URLSearchParams({ conversationId: convId });
-    if (force) qs.set('force', '1');
-    if (bm > 0) qs.set('sinceTurn', String(bm));
-
-    const data = await sidecarGetJson(`/api/recap?${qs.toString()}`, signal);
-    // Strict stale-async guard: drop if session or generation changed!
-    if (reqGen !== state.requestGen || readBoundConversationId() !== convId || data.conversationId !== convId) return;
-
-    if (!data.ok) {
-      state.phase = data.state === 'no_identity' ? 'no_identity' : 'error';
-      state.errorText = data.error || '生成复盘失败。';
-      render();
-      return;
-    }
-    if (data.state === 'empty_conversation' || !data.recap) {
-      return showEmptyConversation();
-    }
-
-    const previous=state.recap?.fingerprint;
-    state.recap = data.recap;
-    if (previous!==data.recap.fingerprint) state.readUndo=null;
-    refreshPins(true);
-    searchOriginals();
-    const bmSync = reconcileBookmarkWithRecap(convId, data.recap);
-    state.delta = computeDeltaSinceTurn(data.recap, bmSync.effectiveTurn);
-    if (!state.delta?.newTurns.length) state.sinceBookmark=false;
-    state.pendingNewTurns = 0;
-    state.phase = 'ready';
-
-    const cm = data.recap.cacheMeta || {};
-    if (cm.refreshMode === 'cached_unchanged') state.lastCacheNote = '缓存命中（无新增轮次）';
-    else if (cm.refreshMode === 'incremental_append') state.lastCacheNote = `增量刷新：复用 ${cm.reusedTurnCount} 轮，新增 ${cm.rebuiltTurnCount} 轮`;
-    else if (cm.refreshMode === 'fork_or_edit_rebuild') state.lastCacheNote = `分叉/编辑重建：保留前 ${cm.reusedTurnCount} 轮，从第 ${cm.divergedAtTurn} 轮起重建`;
-    else state.lastCacheNote = `本地离线已生成 ${data.recap.analyzedThroughTurn} 轮`;
-
-    retainPlace();
-    afterRecap(previous);
-  } catch (err) {
-    if (err?.name === 'AbortError') return;
-    if (reqGen !== state.requestGen || readBoundConversationId() !== convId) return;
-    state.phase = 'error';
-    state.errorText = `生成本地复盘失败：${err?.message || err}`;
-    render();
-  } finally {
-    $('btn-refresh').disabled = false;
-  }
-}
-
-async function pollIndexChanges() {
-  if (document.hidden || state.pollInFlight) return;
-  const convId = readBoundConversationId();
-  if (convId !== state.boundConvId) {
-    await loadIndexAndMaybeRecap({ autoGenerate: !lazyInitMode });
-    return;
-  }
-  if (!convId || !state.recap || smart.snapshot) return;
-  state.pollInFlight = true;
-  const expectedGen = state.requestGen;
-  try {
-    const qs = new URLSearchParams({ conversationId: convId, etag: state.recap.fingerprint });
-    const res = await sidecarGetJson(`/api/index?${qs.toString()}`);
-    if (expectedGen !== state.requestGen || readBoundConversationId() !== convId || res.conversationId !== convId) return;
-    if (res.ok && !res.unchanged && res.fingerprint !== state.recap.fingerprint) {
-      const diff = Math.max(0, (res.stats?.turnCount || 0) - (state.recap.analyzedThroughTurn || 0));
-      state.pendingNewTurns = diff > 0 ? diff : -1; // -1 means edit/fork/update on existing turns
-      cancelPendingQuick();
-      renderBanners();
-      renderTools();
-    } else if (res.ok && state.pendingNewTurns && (res.unchanged || res.fingerprint===state.recap.fingerprint)) {
-      state.pendingNewTurns=0;
-      renderBanners();
-      renderTools();
-    }
-  } catch {} finally {
-    state.pollInFlight = false;
-  }
-}
-
 // =========================================================================
 // Rendering
 // =========================================================================
@@ -736,6 +274,12 @@ function renderTopMeta(bm = getBookmark(), scope = null) {
   document.querySelectorAll('#tier-switch [data-tier]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tier === state.tier)));
   $('tier-switch').hidden = state.view !== 'chat';
 
+  renderFilters(bm,scope);
+  renderResume(bm);
+  renderTurnRail(bm);
+}
+
+function renderFilters(bm,scope) {
   const controls = [];
   if (state.view === 'chat' && state.recap && !smart.results) {
     const all = state.recap.turnSummaries || [];
@@ -776,9 +320,10 @@ function renderTopMeta(bm = getBookmark(), scope = null) {
         .join('')}</select>`,
     );
   }
-  renderResume(bm);
   $('sub-controls').innerHTML = controls.join('');
+}
 
+function renderTurnRail(bm) {
   const rail = $('turn-rail');
   if (rail) {
     const turns = state.recap?.turnSummaries || [];
@@ -789,7 +334,7 @@ function renderTopMeta(bm = getBookmark(), scope = null) {
         turns
           .map(
             (t) =>
-              `<button type="button" class="turn-pill" data-jump-turn="${t.turnIndex}" title="跳至第 ${t.turnIndex}/${turns.length} 轮"><span>${String(t.turnIndex).padStart(2, '0')}</span>${esc(shortText(t.userSide.brief,32))}${bm===t.turnIndex?'<span class="rail-bookmark">已读至此</span>':''}${isPinned(t.turnIndex)?'<span class="rail-star" aria-label="已收藏">★</span>':''}</button>`,
+              `<button type="button" class="turn-pill" data-jump-turn="${t.turnIndex}" title="跳至第 ${t.turnIndex}/${turns.length} 轮"><span>${String(t.turnIndex).padStart(2, '0')}</span>${esc(shortText(t.userSide.brief,32))}${turnBadges(t.turnIndex,bm)}</button>`,
           )
           .join('');
       if (smart.panel==='turns') filterTurnRail();
@@ -1253,6 +798,7 @@ async function performVerifiedCopy(mode = 'ref') {
   if (!isCurrent()) return;
   const request = { conversationId: curConv, turn: turnNum, mode, text: payload, anchor };
   const lockStale = () => {
+    const copying=document.activeElement?.matches('#btn-copy,#btn-copy-raw');
     invalidateDrawer();
     const message = '原文已变更，请刷新后重新定位。';
     setCopyPermission({ allowed: false, message });
@@ -1261,6 +807,7 @@ async function performVerifiedCopy(mode = 'ref') {
     $('drawer-candidates').onclick = null;
     $('drawer-body').replaceChildren();
     resetDrawerDetails();
+    if (copying) $('drawer-close').focus({preventScroll:true});
   };
 
   $('manual-copy').hidden = true;
@@ -1304,7 +851,8 @@ async function performVerifiedCopy(mode = 'ref') {
 // =========================================================================
 // Event Wiring
 // =========================================================================
-$('btn-refresh').onclick = () => refreshRecap({ force: false });
+$('btn-refresh').onclick = () => refreshRecap();
+$('refresh-file').onclick = () => refreshRecap({reloadFile:true});
 $('btn-top').onclick = () => {
   ++smart.readRevision;
   smart.readingTarget=0;
@@ -1375,6 +923,8 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.exportScope) {
+    if (state.exportScope!==d.exportScope) clearDraftChoice();
+    if (state.exportDraft) setExportSource(false);
     state.exportDraft = false;
     state.exportScope = d.exportScope;
     $('export-status').textContent = '';
@@ -1397,7 +947,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.action === 'refresh-now') return loadIndexAndMaybeRecap({ autoGenerate: true });
-  if (d.action === 'generate-now') return refreshRecap({ force: false });
+  if (d.action === 'generate-now') return refreshRecap();
   if (d.action === 'dismiss-bm-notice') {
     state.bookmarkNotice = '';
     renderBanners();
@@ -1407,7 +957,7 @@ document.addEventListener('click', (e) => {
   if (d.action === 'toggle-since') {
     cancelPendingQuick();
     state.sinceBookmark = !state.sinceBookmark;
-    render();
+    if (!toggleReadPrefix()) render();
     return;
   }
   if (d.action === 'expand-search') {
@@ -1503,6 +1053,8 @@ bindExport();
 if ($('compat-check')) {
   $('compat-check').onclick = () => void runCompatCheck();
 }
+
+window.addEventListener('storage', syncMarksFromStorage);
 
 // React cleanly to panel reopen, tab focus, or host session switch (debounced)
 let resumeDebounce;

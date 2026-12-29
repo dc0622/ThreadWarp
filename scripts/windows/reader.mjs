@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A selected log is parsed once, in memory. The random identifier in the URL
+// A selected log is only re-read on request. The random identifier in the URL
 // is new for each view and has no relationship to the original file or chat.
 import {localPathMatches} from './paths.mjs';
 import {execFileSync,spawn} from 'node:child_process';
@@ -13,12 +13,16 @@ import {MAX_TRANSCRIPT_BYTES,readSafeFileUtf8} from '../../plugin/sidecars/recap
 import {parseTranscriptText} from '../../plugin/sidecars/recap_pane/lib/transcript.mjs';
 import {startPreview} from '../preview.mjs';
 
-class ReaderError extends Error {}
+class ReaderError extends Error {
+  constructor(message,state='snapshot_unavailable') {super(message);this.state=state;}
+}
 const invalid='请选择本机的普通 .jsonl 文件。建议使用 transcript_full.jsonl。';
-const changed='文件在打开时发生变化，请等写入完成再重新选择。';
+const changed='读取时日志仍在变化，请等写入完成后重试。';
+const replaced='原文件已更换，请用 Read.cmd 重新选择。';
+const incomplete='日志还没写完或含有损坏的记录，请稍后再试。';
 const noTurns='没有找到可读的 Antigravity 对话轮次。请核对所选日志的内容与格式。';
 
-function readSnapshot(input,id) {
+function readSnapshot(input,id,expected=null) {
   if(typeof input!=='string' || !input || /^(?:[\\/]{2}|[a-z]+:\/\/)/i.test(input) ||
      extname(input).toLowerCase()!=='.jsonl')throw new ReaderError(invalid);
   const path=resolve(input);
@@ -27,29 +31,53 @@ function readSnapshot(input,id) {
   try {stat=lstatSync(path);real=realpathSync.native(path);}
   catch {throw new ReaderError('无法打开所选文件。请检查它是否还在本机，以及你是否有读取权限。');}
   if(!stat.isFile() || stat.nlink!==1 || !localPathMatches(path))throw new ReaderError(invalid);
+  // NTFS file identifiers may exceed Number.MAX_SAFE_INTEGER. Never follow a
+  // rename or silently adopt a replacement file from the same directory.
+  let identity;
+  try {identity=lstatSync(real,{bigint:true});} catch {throw new ReaderError(changed);}
+  const {dev,ino,birthtimeNs}=identity;
+  if(!identity.isFile() || identity.nlink!==1n || Number(dev)!==stat.dev || Number(ino)!==stat.ino)
+    throw new ReaderError(changed);
+  if(expected && (!ino || real!==expected.real || dev!==expected.dev || ino!==expected.ino ||
+     birthtimeNs!==expected.birthtimeNs))throw new ReaderError(replaced,'snapshot_replaced');
   if(stat.size>MAX_TRANSCRIPT_BYTES)throw new ReaderError('这份日志超过 96 MiB。请改选较小的 transcript.jsonl。');
   if(!stat.size)throw new ReaderError('这份日志还是空的。请等一轮对话写完再打开。');
   const read=readSafeFileUtf8(real,stat);
-  if(!read.ok || Buffer.byteLength(read.text)!==stat.size || read.stat.mtimeMs!==stat.mtimeMs)
+  if(!read.ok || Buffer.byteLength(read.text)!==stat.size || read.stat.size!==stat.size ||
+     read.stat.mtimeMs!==stat.mtimeMs || read.stat.ctimeMs!==stat.ctimeMs)
     throw new ReaderError(changed);
   let after;
-  try {after=lstatSync(real);} catch {throw new ReaderError(changed);}
-  if(!after.isFile() || after.nlink!==1 || ['size','mtimeMs','ctimeMs','dev','ino'].some(k=>stat[k]!==after[k]))
+  try {after=lstatSync(real,{bigint:true});} catch {throw new ReaderError(changed);}
+  if(!after.isFile() || after.nlink!==1n || !localPathMatches(real) ||
+     ['size','mtimeNs','ctimeNs','birthtimeNs','dev','ino'].some(k=>identity[k]!==after[k]))
     throw new ReaderError(changed);
-  const full=basename(path).toLowerCase()==='transcript_full.jsonl';
+  const full=expected?.full ?? (basename(path).toLowerCase()==='transcript_full.jsonl');
   let parsed;
   try {
     parsed=parseTranscriptText(read.text,{conversationId:id,
       logSource:full?'transcript_full':'transcript_compact_fallback',fileSize:stat.size,mtimeMs:stat.mtimeMs});
   } catch {throw new ReaderError(noTurns);}
+  if(expected && parsed.stats.malformedLines)throw new ReaderError(incomplete,'snapshot_incomplete');
   if(!parsed.turns.length)throw new ReaderError(noTurns);
   if(!full)parsed.warnings[0]='所选文件无法确认为完整日志，部分历史可能缺失。决定清单仅供参考。';
-  return {ok:true,state:'ready',...parsed};
+  return {selection:{real,dev,ino,birthtimeNs,full},snapshot:{ok:true,state:'ready',...parsed}};
+}
+
+// No path or ID from a browser is accepted. Keep only the original selection
+// in this closure, not the first snapshot or a copy of the transcript.
+function bindReload(selection,id) {
+  return () => {
+    try {return readSnapshot(selection.real,id,selection).snapshot;}
+    catch(error) {
+      if(error instanceof ReaderError)return {ok:false,state:error.state,error:error.message};
+      throw error;
+    }
+  };
 }
 
 export async function startReader(path) {
   const id=randomUUID();
-  const snapshot=readSnapshot(path,id);
+  const {snapshot,selection}=readSnapshot(path,id);
   const root=mkdtempSync(join(realpathSync(tmpdir()),'tw-read-'));
   let server,closed=false;
   async function close() {
@@ -59,7 +87,7 @@ export async function startReader(path) {
     finally {rmSync(root,{recursive:true,force:true,maxRetries:3});}
   }
   try {
-    server=await startStandaloneServer({snapshot,appDataDir:root,offlineReader:true,
+    server=await startStandaloneServer({snapshot,reloadSnapshot:bindReload(selection,id),appDataDir:root,offlineReader:true,
       lockDefaultConversation:true,defaultConversationId:id});
     return {url:server.baseUrl+'/?conversationId='+id,close};
   } catch(error) {await close();throw error;}
@@ -73,8 +101,19 @@ Add-Type -AssemblyName System.Windows.Forms
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $picker = [System.Windows.Forms.OpenFileDialog]::new()
 try {
-  $picker.Title = 'ThreadWarp - Open an Antigravity transcript'
-  $picker.Filter = 'Antigravity transcript (*.jsonl)|*.jsonl'
+  if ([Globalization.CultureInfo]::CurrentUICulture.Name -match '^zh-(CN|SG|Hans)(-|$)') {
+    $picker.Title = 'ThreadWarp - 打开 Antigravity 对话日志'
+    $picker.Filter = 'Antigravity 对话日志 (*.jsonl)|*.jsonl'
+  } else {
+    $picker.Title = 'ThreadWarp - Open an Antigravity transcript'
+    $picker.Filter = 'Antigravity transcript (*.jsonl)|*.jsonl'
+  }
+  # Hint only. Leave missing or redirected profiles to the system picker.
+  if ($env:USERPROFILE -match '^[a-z]:\\' -and
+      [IO.DriveInfo]::new($env:USERPROFILE.Substring(0,3)).DriveType -eq 'Fixed') {
+    $brain = [IO.Path]::Combine($env:USERPROFILE, '.gemini\antigravity\brain')
+    if ([IO.Directory]::Exists($brain)) { $picker.InitialDirectory = $brain }
+  }
   $picker.CheckFileExists = $true
   $picker.Multiselect = $false
   $picker.RestoreDirectory = $true
@@ -97,12 +136,12 @@ export async function runReader({preview=false,file='',open=true}={}) {
   process.env.RECAP_DISABLE_OS_CLIPBOARD='1';
   const path=preview?'':file||chooseLog();
   if(!preview && !path) {console.log('已取消选择。');return;}
-  const view=preview?await startPreview():await startReader(path);
+  const view=preview?await startPreview({windowsKit:true}):await startReader(path);
   const stop=()=>{clearTimeout(timer);void view.close().catch(()=>{process.exitCode=1;});};
   const timer=setTimeout(stop,30*60*1000);
   process.once('SIGINT',stop);
   process.once('SIGTERM',stop);
-  console.log(preview?'ThreadWarp · 七轮公开样例':'ThreadWarp · 只读快照。重新选择文件可读取新内容。');
+  console.log(preview?'ThreadWarp · 七轮公开样例':'ThreadWarp · 只读快照。点击「刷新文件」查看更新。');
   console.log('本机浏览器地址如下。按 Ctrl+C 关闭服务，最长运行 30 分钟。请提前下载需要保留的结果。');
   console.log(view.url);
   if(open && process.platform==='win32') {

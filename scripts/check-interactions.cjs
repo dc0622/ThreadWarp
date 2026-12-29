@@ -197,6 +197,12 @@ async function run() {
         await frames();
       };
       const at=selector=>js('document.activeElement.matches('+JSON.stringify(selector)+')');
+      await press('Tab');
+      const skip=await at('#skip-tools:focus-visible');
+      await press('Enter');
+      check('首个 Tab 与回车跳过长正文，窄窗键盘直达复盘工具',
+        skip && await at('#rail [data-view=chat]:focus-visible') && await js('scrollY===0'),
+        await js('({skip:'+skip+',active:document.activeElement.outerHTML.slice(0,110),top:scrollY})'));
       const panels=[];
       for(const opener of ['#rail [data-panel=model]','#rail [data-panel=turns]','#model-label']){
         await focus(opener);
@@ -588,6 +594,46 @@ async function run() {
       check('缺少已读基准时禁止导出，避免增量简报包含全部问答',
         controls.copy && controls.download && controls.hint.includes('已读') && !files.length,{controls,turns});
     });
+    await scenario('普通对话标记局部更新',async()=>{
+      const evidence=[];
+      try {
+        const tracked=await js(`(()=>{
+          const selector='#content .turn,#content [data-ref],#content [data-keyword],#content [data-pin],#content [data-bookmark],#turn-rail .turn-pill';
+          window.trackedMarks=[...document.querySelectorAll(selector)].map(el=>[el,JSON.stringify(el.dataset)]);
+          return trackedMarks.length;
+        })()`);
+        for (const [selector,bookmark,pin,focus] of [
+          ['#turn-2 [data-pin]',0,2],['#turn-2 [data-bookmark]',2,2],['#turn-3 [data-bookmark]',3,2],
+          ['#turn-2 [data-bookmark]',2,2],['#turn-2 [data-pin]',2,0],['#turn-2 [data-bookmark]',0,0],
+          ['#turn-1 [data-bookmark]',1,0],['[data-action=read-latest]',5,0,'[data-action=undo-read]'],
+          ['[data-action=undo-read]',1,0,'[data-action=read-latest]'],['[data-action=clear-bookmark]',0,0,'#rail [data-panel=turns]']
+        ]) {
+          await activate(selector);
+          const current=await js(`(()=>{
+            const indexes=(sel,field)=>Array.from(document.querySelectorAll(sel),e=>e.closest('[data-'+field+']').getAttribute('data-'+field)).join();
+            return {
+              kept:trackedMarks.every(([el,key])=>el.isConnected && JSON.stringify(el.dataset)===key),
+              focus:document.activeElement.matches(${JSON.stringify(focus||selector)}),
+              bookmark:indexes('.at-bookmark [data-bookmark][aria-pressed=true]','bookmark'),
+              pin:indexes('[data-pin][aria-pressed=true]','pin'),
+              marked:indexes('.rail-bookmark','jump-turn'),star:indexes('.rail-star','jump-turn'),
+              next:indexes('.unread-line+.first-unread','index'),lines:document.querySelectorAll('.unread-line').length
+            };
+          })()`);
+          const next=bookmark && bookmark<5 ? bookmark+1 : 0;
+          const ok=current.kept && current.focus && current.bookmark===String(bookmark||'') && current.marked===current.bookmark &&
+            current.pin===String(pin||'') && current.star===current.pin && current.next===String(next||'') && current.lines===Number(!!next);
+          evidence.push({selector,ok,...current});
+        }
+        await activate('#turn-2 .ai .read-source');
+        await wait("document.querySelector('#drawer').open && document.querySelector('#drawer-body mark')");
+        const original=await js("document.querySelector('#drawer-title').innerText.startsWith('第 2/5 轮') && document.querySelector('#drawer-body').innerText.includes('联合索引')");
+        check('移动或撤销已读、切换收藏均保留卡片、原文和导航节点，焦点可连续操作',
+          tracked>20 && evidence.every(item=>item.ok) && original,{tracked,original,failed:evidence.filter(item=>!item.ok)});
+      } finally {
+        await js("delete window.trackedMarks;localStorage.removeItem('recap:v1:"+id+":pins');localStorage.removeItem('recap:v1:"+id+":bookmark')");
+      }
+    },390,610);
     await scenario('收藏与已读基准',async()=>{
       await click('#turn-2 [data-pin]');
       await click('#turn-2 [data-bookmark]');
@@ -1261,6 +1307,48 @@ async function run() {
       check('隐藏编号后还原、关闭后重开或切换范围都会取消旧导出复制的后续尝试和提示',
         state.calls===0 && !state.status && !state.pending && copyRequests===offset,state);
     });
+    await scenario('旧草稿刷新失败与新的复制反馈',async()=>{
+      const file=path.join(logs,'transcript_full.jsonl'), original=fs.readFileSync(file);
+      const status=()=>js("document.querySelector('#export-status').textContent");
+      try {
+        // Keep the copy entirely in this page. No browser or system clipboard.
+        await js(`Object.defineProperty(navigator,'clipboard',{value:{
+          async writeText(text){window.lastExport=text},async readText(){return window.lastExport}
+        }});
+        Object.defineProperty(document,'execCommand',{value:()=>false});true`);
+        await activate('#turn-2 [data-bookmark]');
+        await activate('[data-action=resume-follow]');
+        fs.writeFileSync(file,original.toString().replace('生产环境尚未验证。','生产环境已验证。'));
+        await js("window.dispatchEvent(new Event('focus'))");
+        await wait("document.querySelector('#export-refresh')?.checkVisibility()");
+        // Only this case injects a 503. Wait for the app's actual /api/recap
+        // response and deliver the failure after the second export action.
+        await send('Fetch.enable',{patterns:[{urlPattern:server.baseUrl+'/api/recap',requestStage:'Response'}]});
+        hold={match:data=>data.conversationId===id && Number(data.sinceTurn)===2};
+        await activate('#export-refresh');
+        await until(()=>hold.event,'未捕获面板内的本地刷新响应');
+        const paused=hold.event;
+        await activate('[data-export-scope=full]');
+        await activate('#export-copy');
+        const copied=await status();
+        await send('Fetch.fulfillRequest',{requestId:paused.requestId,responseCode:503,
+          body:Buffer.from('Unavailable').toString('base64')});
+        hold=null;
+        await wait("!document.querySelector('#btn-refresh').disabled");
+        await frames();
+        const after=await status();
+        check('草稿刷新晚到的 503 不覆盖新范围的复制成功提示',
+          paused.responseStatusCode===200 && paused.request.url===server.baseUrl+'/api/recap' &&
+          copied.startsWith('已复制') && after===copied && !copyRequests && !agyStats.requests && !external &&
+          await js("window.lastExport.startsWith('# ThreadWarp 对话复盘') && window.lastExport===document.querySelector('#export-text').textContent"),
+          {copied,after,copyRequests});
+      } finally {
+        fs.writeFileSync(file,original);
+        await js("localStorage.removeItem('recap:v1:"+id+":bookmark')");
+        await release();
+        await intercept();
+      }
+    });
     // Separate clipboard regression. Disable browser access before loading the page.
     // Count API probes without simulating any successful clipboard operation.
     await send('Page.addScriptToEvaluateOnNewDocument',{source:`
@@ -1482,6 +1570,30 @@ async function run() {
       check('仅看未读与全部可往返切换，保留第 2 轮基准',
         filtered.turns.join()==='3,4,5' && restored.turns.join()==='1,2,3,4,5' && (await savedRead())?.turn===2,
         {filtered:filtered.turns,restored:restored.turns});
+    });
+    await resumeCase('只看新增保留原文坐标',async()=>{
+      await js(`window.prefixProbe={
+        old:document.querySelector('#turn-1'),
+        recent:document.querySelector('#turn-3 .ai .read-source'),
+        key:document.querySelector('#turn-3 .ai .read-source').dataset.ref
+      };true`);
+      const inspect=()=>js(`(()=>{
+        const source=document.querySelector('#turn-3 .ai .read-source');
+        return {old:prefixProbe.old.isConnected,recent:source===prefixProbe.recent && source.dataset.ref===prefixProbe.key,
+          focus:document.activeElement.dataset.action,first:document.querySelector('.turn').id};
+      })()`);
+      await resumeAction('toggle-since');
+      const filtered=await inspect();
+      await activate('#turn-3 .ai .read-source');
+      await wait("document.querySelector('#drawer').open && document.querySelector('#drawer-body mark')");
+      const original=await js("document.querySelector('#drawer-title').innerText.startsWith('第 3/5 轮') && document.querySelector('#drawer-body').innerText.includes('滚到最后也能切换')");
+      await activate('#drawer-close');
+      await resumeAction('toggle-since');
+      const restored=await inspect();
+      await js('delete window.prefixProbe');
+      check('只看新增会移走已读卡片，切回后恢复原节点，保留未读引用和筛选按钮焦点',
+        !filtered.old && filtered.first==='turn-3' && restored.old && restored.first==='turn-1' && original &&
+        [filtered,restored].every(s=>s.recent && s.focus==='toggle-since'),{filtered,restored,original});
     });
     await resumeCase('续读解除筛选',async()=>{
       await activate('#turn-1 [data-pin]');
@@ -1815,7 +1927,143 @@ async function run() {
         check('单问的两条待核查原句都进入草稿，跨行示例不计入，后文自述不改写历史',
           follow==='1 轮待跟进' && outline.map(t=>t.label).join()==='当时待验证,,' && draft.valid,{outline,draft});
       });
+      await resumeCase('按核对原句选择追问',async()=>{
+        const choices='#draft-items [data-question]';
+        const disabled=()=>js("document.querySelector('#export-copy').disabled && document.querySelector('#export-download').disabled");
+        await resumeAction('resume-export');
+        const brief=await readExport();
+        await activate('#export-draft');
+        const original=await readExport();
+        await activate('#export-choose');
+        const layout=await js(`(()=>{
+          const row=document.querySelector('#draft-items input').getBoundingClientRect();
+          const toggle=document.querySelector('#export-choose').getBoundingClientRect();
+          return {top:toggle.top,bottom:row.bottom,height:innerHeight,
+            count:document.querySelectorAll('#draft-items input:checked').length,
+            overflow:['tool-panel','export-choices','draft-items'].some(id=>{
+              const node=document.getElementById(id); return node.scrollWidth>node.clientWidth;
+            })};
+        })()`);
+        check('超窄短窗展开选问题，切换按钮与首个选项同时可见，一问两项默认全选',
+          layout.top>=0 && layout.bottom<=layout.height && !layout.overflow && layout.count===2 &&
+          original.md.includes('生产环境尚未验证。 审计日志还需单独核对。'),layout);
+        await activate('#draft-all');
+        const empty=await readExport();
+        await activate('#export-choose');
+        check('清空选项后不保留旧源码，预览给出恢复入口并禁止导出',
+          !empty.md && await disabled() && await js("document.querySelector('#export-rendered').innerText.includes('选问题') && document.querySelector('#export-toggle-source').disabled"),
+          {hint:empty.hint,length:empty.md.length});
+        await activate('#export-choose');
+        await js("document.querySelectorAll('"+choices+"')[1].focus()");
+        for(const type of ['keyDown','keyUp']) await send('Input.dispatchKeyEvent',
+          {type,key:' ',code:'Space',windowsVirtualKeyCode:32,nativeVirtualKeyCode:32,...(type==='keyDown'?{text:' '}:{})});
+        await frames();
+        const keyboard=await js("document.activeElement.dataset.question==='1' && document.activeElement.checked && document.querySelector('#export-choose').textContent.includes('1/2')");
+        await activate('#export-toggle-source');
+        const selected=await readExport();
+        const expected=original.md.slice(0,original.md.indexOf('- 第 3 轮'))+
+          '- 第 3 轮（当时待核对）「'+singleAsk+' 当时答复：审计日志还需单独核对。」\n';
+        const file=path.join(await draftFolder(),'threadwarp-delta-follow-up.md');
+        await activate('#export-download');
+        await until(()=>fs.existsSync(file),'未下载筛选后的草稿');
+        check('空格选择一条核对原句并保留焦点，重算标签，源码与下载逐字节一致',
+          keyboard && !selected.rendered && selected.md===expected && fs.readFileSync(file).equals(Buffer.from(expected)) &&
+            await followButton()==='1 轮待跟进' && (await savedRead()).turn===2,
+          {keyboard,length:selected.md.length,bytes:fs.statSync(file).size});
+        await activate('#export-draft');
+        const restored=await readExport();
+        await activate('#export-draft');
+        const retained=await readExport();
+        await activate('#tray-close');
+        await resumeAction('resume-follow');
+        const reopened=await readExport();
+        check('同一面板来回查看简报仍保留选择，关闭后重开恢复全部事项',
+          brief.md===restored.md && retained.md===expected && reopened.md===original.md && reopened.rendered &&
+          !await js('window.copyProbes') && copyRequests===11 && resumeCalls.length===draftOffset && !external,
+          {brief:brief.md.length,selected:retained.md.length,reopened:reopened.md.length});
+      },{width:280,height:310});
+      await resumeCase('编辑后的草稿需要再次核对',async()=>{
+        const before=fs.readFileSync(draftFile);
+        try {
+          await resumeAction('resume-follow');
+          await activate('#export-choose');
+          await activate('#draft-items [data-question="0"]');
+          const old=await readExport();
+          fs.writeFileSync(draftFile,before.toString().replace('审计日志还需单独核对。','对账文件还需单独核对。'));
+          await js("window.dispatchEvent(new Event('focus'))");
+          await wait("document.querySelector('#export-refresh')?.checkVisibility()");
+          const blocked=await js("document.querySelector('#export-download').disabled && document.querySelector('#export-copy').disabled && !document.querySelector('#export-text').textContent && document.activeElement.id==='export-refresh'");
+          await activate('#export-refresh');
+          await wait("document.querySelector('#export-review').checkVisibility()");
+          const fresh=await readExport();
+          const reviewed=await js("document.activeElement.id==='export-review' && document.querySelector('#export-copy').disabled && document.querySelector('#export-download').disabled && !document.querySelector('#export-status').textContent");
+          await activate('#export-choose');
+          await activate('#draft-all');
+          const empty=await js(`['export-review','export-copy','export-download'].every(id=>document.getElementById(id).disabled) &&
+            !document.querySelector('#export-text').textContent && document.querySelector('#export-hint').textContent.includes('请至少选一项')`);
+          await activate('#draft-all');
+          const restored=await js(`!document.querySelector('#export-review').disabled &&
+            document.querySelector('#export-copy').disabled && document.querySelector('#export-download').disabled`);
+          check('核对前清空选择会禁用确认，重新全选后仍须核对才能复制或下载',
+            empty && restored && (await readExport()).md===fresh.md,{empty,restored});
+          await activate('#export-review');
+          check('过期草稿可在面板内刷新，重新核对前不允许直接复制或下载',
+            blocked && reviewed && old.md.includes('审计日志还需单独核对') && fresh.md.includes('对账文件还需单独核对') &&
+              !fresh.md.includes('审计日志') && !await js("document.querySelector('#export-download').disabled || document.querySelector('#export-copy').disabled") &&
+              !wrongConversation && copyRequests===11 && resumeCalls.length===draftOffset,
+            {blocked,reviewed,hint:fresh.hint});
+        } finally {fs.writeFileSync(draftFile,before);}
+      });
       fs.writeFileSync(draftFile,walkthroughRows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+      await resumeCase('重新打开窄窗草稿',async()=>{
+        await resumeAction('resume-follow');
+        await activate('#export-choose');
+        await activate('#draft-all');
+        await activate('#draft-items [data-question="1"]');
+        const scrolled=await js("document.querySelector('#draft-items').scrollTop");
+        await activate('#tray-close');
+        await resumeAction('resume-export');
+        await activate('#export-draft');
+        await activate('#export-choose');
+        const reopened=await js(`(()=>{
+          const list=document.querySelector('#draft-items');
+          const visible=el=>{
+            const r=el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+          };
+          return {top:list.scrollTop,count:list.querySelectorAll('input:checked').length,
+            first:visible(list.querySelector('input')),toggle:visible(document.querySelector('#export-choose'))};
+        })()`);
+        check('关掉滚至末项的草稿，从增量简报重新选择时列表回顶且首项可点击',
+          scrolled>0 && reopened.top===0 && reopened.count===2 && reopened.first && reopened.toggle,{scrolled,reopened});
+      },{turn:4,turns:7,width:280,height:310});
+      await resumeCase('书签变化但草稿相同',async()=>{
+        const peer=await chrome.send('Target.createTarget',{url:'about:blank',newWindow:true});
+        try {
+          const {sessionId:other}=await chrome.send('Target.attachToTarget',{targetId:peer.targetId,flatten:true});
+          chrome.on(other+':Runtime.exceptionThrown',e=>report.errors.push(e.exceptionDetails.text));
+          chrome.on(other+':Network.requestWillBeSent',observeRequest);
+          for(const domain of ['Page','Runtime','Network'])await chrome.send(domain+'.enable',{},other);
+          await chrome.send('Page.navigate',{url:server.baseUrl+'/?conversationId='+id},other);
+          await waitFor(chrome,other,"document.querySelector('#turn-4 [data-bookmark][aria-pressed=true]')");
+          await send('Page.bringToFront');
+          await resumeAction('resume-follow');
+          const initial=await readExport();
+          const file=path.join(await draftFolder(),'threadwarp-delta-follow-up.md');
+          await activate('#export-download');
+          await until(()=>fs.existsSync(file),'未下载当前范围的追问草稿');
+          const previous=await js("document.querySelector('#export-status').textContent");
+          await evalJs(chrome,other,"document.querySelector('#turn-5 [data-bookmark]').click()");
+          await wait("document.querySelector('#export-review').checkVisibility()");
+          await frames();
+          const now=await js(`({focus:document.activeElement.id,status:document.querySelector('#export-status').textContent,
+            blocked:document.querySelector('#export-copy').disabled && document.querySelector('#export-download').disabled})`);
+          check('另一窗口从第 4 轮标到第 5 轮时，即使草稿相同也清空旧反馈并聚焦核对',
+            (await savedRead()).turn===5 && previous.startsWith('已开始下载') && now.focus==='export-review' &&
+            now.blocked && !now.status && initial.md===(await readExport()).md && fs.readFileSync(file).equals(Buffer.from(initial.md)) &&
+            !external && !wrongConversation && !agyStats.requests && resumeCalls.length===draftOffset,{previous,now});
+        } finally {await chrome.send('Target.closeTarget',{targetId:peer.targetId});}
+      },{turn:4,turns:7});
       await resumeCase('公开样例中的答复和待验证事项',async()=>{
         const downloadPath=await draftFolder();
         const plan=await panelText(),follow=await followButton();
@@ -1930,7 +2178,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=120;
+  const expected=132;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});

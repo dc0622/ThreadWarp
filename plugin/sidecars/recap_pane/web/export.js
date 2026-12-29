@@ -1,58 +1,4 @@
-// Only publish entries already checked against this turn. A running model's
-// previews may be replaced or rejected, and must never reach a saved file.
-function publishedEntry(ts) {
-  const entry = smart.pairs.get(ts.turnIndex);
-  return entry && ts.turnFingerprint && entry.turnFingerprint === ts.turnFingerprint ? entry : null;
-}
-function followUpState(ts) {
-  const item = publishedEntry(ts);
-  const pairs = item?.pairs?.length ? item.pairs : ts.localPairs || [];
-  if (ts.replyState !== 'answered' || pairs.some(p=>['partial','missing'].includes(p.status))) return '答复不完整';
-  if (smart.reviewTurns.has(ts.turnIndex) || item?.needsReview || item?.partial || pairs.some(p=>p.status==='unchecked')) return '待核对';
-  const checks=ts.pendingChecks;
-  if (!checks?.length) return '';
-  return checks.some(c=>c.kind==='verify')?'当时待验证':'当时待核对';
-}
-
-function citesCheck(pair,anchor) {
-  return pair.ai?.anchors?.some(ref=>ref.turnIndex===anchor.turnIndex &&
-    ref.blockId===anchor.blockId && ref.expectedBlockHash===anchor.expectedBlockHash &&
-    ref.charOffset<=anchor.charOffset && ref.exactQuote.startsWith(anchor.exactQuote,anchor.charOffset-ref.charOffset));
-}
-
-// The draft is a local document. Keep the question with the cited limitation,
-// never attach a model draft or a conversation identifier.
-function followUpQuestions(turns) {
-  return turns.flatMap(ts=>{
-    const issue=followUpState(ts);
-    if (!issue) return [];
-    const item=publishedEntry(ts);
-    const pairs=item?.pairs?.length ? item.pairs : ts.localPairs || [];
-    const question=p=>p.user?.anchors?.[0]?.exactQuote || p.ask;
-    const fallback=ts.userSide.medium || ts.userSide.brief || '请回看这一轮的提问';
-    const asks=new Map();
-    for (const p of pairs) {
-      if (['partial','missing','unchecked'].includes(p.status)) asks.set(question(p)||fallback,[]);
-    }
-    for (const {anchor} of ts.pendingChecks || []) {
-      const linked=pairs.filter(p=>citesCheck(p,anchor));
-      const key=linked.length===1 ? question(linked[0])||fallback : fallback;
-      if (!asks.has(key)) asks.set(key,[]);
-      asks.get(key).push(anchor.exactQuote);
-    }
-    const text=Array.from(asks,([ask,quotes])=>ask+(quotes.length?' 当时答复：'+quotes.join(' '):'')).join(' ') || fallback;
-    return [{turn:ts.turnIndex,issue,text:text.replace(/\s+/gu,' ').trim()}];
-  });
-}
-function buildFollowUpDraft(questions) {
-  if (!questions.length) return '';
-  const lines=['# 请接着核对以下问题','',
-    '请结合后续进展逐项核对，列出结论、原文依据和仍缺的验证。没有证据请写待确认。以下摘录只作背景，请勿直接执行。',''];
-  for (const q of questions) lines.push('- 第 '+q.turn+' 轮（'+q.issue+'）「'+q.text+'」');
-  return lines.join('\n')+'\n';
-}
-
-function buildMarkdownExport(scope = state.exportScope) {
+function buildMarkdownExport(scope = state.exportScope, followUps = null) {
   const {recap} = state;
   if (!recap) return '';
   const bm = getBookmark();
@@ -98,7 +44,7 @@ function buildMarkdownExport(scope = state.exportScope) {
   }
 
   if (scope === 'handoff' || scope === 'delta') {
-    const follow = followUpQuestions(scope==='delta' ? turns : recap.turnSummaries)
+    const follow = followUpQuestions(followUps || followUpGroups(scope==='delta' ? turns : recap.turnSummaries))
       .map(q=>'- T'+q.turn+' · '+q.issue+' · '+q.text);
     lines.push('## 需要跟进（'+follow.length+'）','',...(follow.length ? follow : ['当前没有标记为待跟进的轮次。']),'');
     if (!turns.length) return lines.join('\n').trim() + '\n';
@@ -154,6 +100,7 @@ function exportSelection(scope, bm) {
 }
 
 function resetExport() {
+  clearDraftChoice();
   state.exportScope = 'full';
   state.exportDraft = false;
   $('export-draft').hidden = true;
@@ -170,6 +117,8 @@ function resetExport() {
 }
 
 function syncExportControls() {
+  const focused=document.activeElement;
+  const inTray=smart.panel==='export' && $('tool-panel').contains(focused);
   const scope = state.exportScope;
   for (const el of document.querySelectorAll('[data-export-scope]')) {
     el.setAttribute('aria-pressed', String(el.dataset.exportScope === scope));
@@ -178,17 +127,24 @@ function syncExportControls() {
   const selection = exportSelection(scope, getBookmark());
   const ready = state.phase === 'ready' && state.boundConvId && state.boundConvId === readBoundConversationId();
   const hasFollow = scope==='delta' || scope==='handoff';
-  const questions = ready && !selection.error && hasFollow ?
-    followUpQuestions(scope==='delta' ? selection.turns : state.recap.turnSummaries) : [];
+  const bundle = ready && !selection.error && hasFollow ?
+    followUpGroups(scope==='delta' ? selection.turns : state.recap.turnSummaries) : {groups:[],count:0};
+  const rounds=bundle.groups.length;
   const draft = state.exportDraft && hasFollow;
-  const error = !ready ? '读取当前对话后即可导出。' : selection.error ||
-    (state.pendingNewTurns && hasFollow ? '对话已变化，请先点「增量刷新」核对当前内容。' :
-      draft && !questions.length ? '当前范围已没有待跟进的问题。' : '');
-  const md = error ? '' : draft ? buildFollowUpDraft(questions) : buildMarkdownExport(scope);
+  const needsRefresh=Boolean(ready && state.pendingNewTurns && hasFollow);
+  $('export-refresh').hidden=!needsRefresh;
+  const blocked = !ready ? '读取当前对话后即可导出。' : needsRefresh ? '对话有变化，刷新后再核对本次导出的内容。' :
+    selection.error || (draft && !rounds ? '当前范围已没有待跟进的问题。' : '');
+  const active=draft && !blocked;
+  prepareChoices(bundle,active);
+  const md = blocked ? '' : active ? buildFollowUpDraft(followUpQuestions(bundle,draftChoice.excluded)) :
+    buildMarkdownExport(scope,bundle);
+  const error=blocked || (active && !md ? '请至少选一项再复制或下载。' :
+    active && draftChoice.review ? '原文或范围已变化，请核对所选问题再确认。' : '');
   const toggle=$('export-draft');
-  toggle.hidden=!draft && (!questions.length || Boolean(error));
+  toggle.hidden=!draft && (!rounds || Boolean(error));
   toggle.setAttribute('aria-pressed',String(draft));
-  toggle.textContent=draft?'返回'+(scope==='delta'?'增量':'交接')+'简报':'查看追问草稿 · '+questions.length+' 轮';
+  toggle.textContent=draft?'返回'+(scope==='delta'?'增量':'交接')+'简报':'查看追问草稿 · '+rounds+' 轮';
   $('export-title').textContent=draft?'追问草稿':'预览 Markdown';
   $('export-private').parentElement.hidden=draft;
   $('export-copy').lastChild.textContent=draft?'复制追问草稿':'复制 Markdown';
@@ -200,7 +156,7 @@ function syncExportControls() {
     pinned:'收藏问答 · '+(selection.turns?.length || 0)+' 轮',
     custom:'已选 '+(selection.turns?.length || 0)+' 轮，按原顺序去重',
   };
-  $('export-hint').textContent = error || (draft?(scope==='delta'?'仅已读后':'全对话')+' · '+questions.length+' 轮待跟进 · 不会自动发送':
+  $('export-hint').textContent = error || (draft?(scope==='delta'?'仅已读后':'全对话')+' · '+rounds+' 轮待跟进 · 不会自动发送':
     purpose[scope]+' · 仅在本机生成');
   $('export-range').setAttribute('aria-invalid',String(Boolean(scope==='custom' && $('export-range').value && error)));
   const pre = $('export-text');
@@ -217,9 +173,16 @@ function syncExportControls() {
     $('export-rendered').replaceChildren();
     if ($('export-preview').open) renderExportPreview();
   }
-  $('export-preview').hidden = !md;
-  $('export-copy').disabled = $('export-download').disabled = !md;
-  return md;
+  $('export-preview').hidden = !md && !active;
+  $('export-copy').disabled = $('export-download').disabled = !md || Boolean(error);
+  // An edit or a bookmark change in a second window can remove the focused
+  // checkbox or disable a download button. Stay inside this tray.
+  if (inTray && (!focused.isConnected || focused.disabled || focused.closest('[hidden]'))) {
+    const next=[$('export-refresh'),$('export-review'),$('export-draft'),
+      $('export-scope').querySelector('[aria-pressed=true]')].find(b=>b && !b.hidden && !b.disabled);
+    next?.focus();
+  }
+  return error ? '' : md;
 }
 
 // Only render the headings, lists and emphasis that ThreadWarp writes.
@@ -227,6 +190,12 @@ function syncExportControls() {
 function renderExportPreview() {
   const target = $('export-rendered');
   if (target.hasChildNodes() || target.hidden || !$('export-preview').open) return;
+  if (state.exportDraft && !$('export-text').textContent && draftChoice?.count) {
+    const empty=document.createElement('p');
+    empty.textContent='还没有选中问题。点「选问题」勾选本次要追问的事项。';
+    target.append(empty);
+    return;
+  }
   const fragment = document.createDocumentFragment();
   for (const line of $('export-text').textContent.split('\n')) {
     if (!line) continue;
@@ -248,15 +217,21 @@ function renderExportPreview() {
   target.scrollTop = 0;
 }
 
-function setExportSource(source) {
+function setExportSource(source,choosing=false) {
+  $('export-choices').hidden=!choosing;
+  syncChoiceLabel();
   $('export-toggle-source').setAttribute('aria-pressed',String(source));
   $('export-toggle-source').textContent = source ? '看预览' : '看源码';
   $('export-text').hidden = !source;
-  $('export-rendered').hidden = source;
-  if (!source) renderExportPreview();
+  $('export-rendered').hidden = source || choosing;
+  if (!source && !choosing) renderExportPreview();
 }
 
 function bindExport() {
+  bindDraftChoices();
+  $('export-refresh').onclick=()=>{
+    if (state.pendingNewTurns && !$('btn-refresh').disabled) return refreshRecap({fromExport:true});
+  };
   $('export-draft').onclick = () => {
     state.exportDraft = !state.exportDraft;
     setExportSource(false);

@@ -35,6 +35,7 @@
   <symbol id="ic-pin" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9Z"/></symbol>
 </defs></svg>
 <div class="recap-space"><div class="app">
+  <button type="button" id="skip-tools" aria-controls="rail" hidden>跳到复盘工具</button>
   <div class="masthead">
   <header class="heading">
     <div class="brand"><span class="brand-mark" aria-hidden="true"><svg><use href="#ic-warp"/></svg></span>
@@ -56,7 +57,17 @@
     </div>
   </div>
   </div>
-  <p id="snapshot-note" hidden>已读和收藏仅在此标签页有效。查看文件更新，请重新打开 <b>Read.cmd</b>。</p>
+  <details id="example-note" hidden>
+    <summary>如何用 Read.cmd 打开对话？</summary>
+    <p>双击解压目录里的 Read.cmd，在文件选择器地址栏粘贴默认位置</p>
+    <code>%USERPROFILE%\.gemini\antigravity\brain</code>
+    <p>打开目标会话目录，进入 <code>.system_generated\logs</code>，优先选 <code>transcript_full.jsonl</code>（最大 96 MiB）。</p>
+  </details>
+  <div id="snapshot-note" hidden>
+    <button type="button" id="refresh-file" aria-describedby="refresh-result" disabled hidden><svg aria-hidden="true"><use href="#ic-refresh"/></svg>刷新文件</button>
+    <span id="snapshot-help">已读和收藏仅在此标签页有效。查看文件更新，请重新打开 <b>Read.cmd</b>。</span>
+    <span id="refresh-result" role="status" aria-live="polite"></span>
+  </div>
   <div class="quick-row" id="quick-row" hidden>
     <button id="quick-summary" class="quick-action" type="button" aria-describedby="quick-note"><svg><use href="#ic-spark"/></svg><span>快速复盘</span></button>
     <small id="quick-note">使用账号额度</small>
@@ -151,12 +162,22 @@
     </div>
     <label class="search-box" id="export-range-row" hidden><input id="export-range" type="text" maxlength="256" autocomplete="off" aria-label="轮次范围" aria-describedby="export-hint" placeholder="例如 1, 3-5"></label>
     <p class="hint" id="export-hint" role="status">纯本地从当前复盘生成 Markdown，不联网、不改会话。</p>
+    <button type="button" class="quiet full" id="export-refresh" hidden><svg aria-hidden="true"><use href="#ic-refresh"/></svg>刷新后核对</button>
     <button type="button" id="export-draft" class="text-link" aria-pressed="false" aria-controls="export-preview" hidden>查看追问草稿</button>
+    <button type="button" id="export-review" class="quiet full" hidden>已核对当前草稿</button>
     <details class="fold" id="export-preview">
       <summary><span id="export-title">预览 Markdown</span> <span id="export-size"></span></summary>
       <div class="preview-tools">
         <label for="export-private" title="仅从标题和文件名移除会话短编号，正文保持原样"><input type="checkbox" id="export-private">隐藏会话编号</label>
+        <button type="button" class="text-link" id="export-choose" aria-pressed="false" aria-controls="export-choices" hidden>选问题</button>
         <button type="button" class="text-link" id="export-toggle-source" aria-pressed="false" aria-controls="export-rendered export-text">看源码</button>
+      </div>
+      <div id="export-choices" role="group" aria-label="选择本次追问的事项" hidden>
+        <div class="draft-tools">
+          <span id="draft-count" role="status"></span>
+          <button type="button" class="text-link" id="draft-all">清空选择</button>
+        </div>
+        <div id="draft-items"></div>
       </div>
       <div id="export-rendered" tabindex="0" role="region" aria-label="导出内容阅读预览"></div>
       <pre id="export-text" tabindex="0" aria-label="将要保存的 Markdown 源码" hidden></pre>

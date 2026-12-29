@@ -98,6 +98,22 @@ function turnFooter(ts) {
     (ts.replyState==='answered'?'<button class="single-ai" type="button" data-assist="summary" data-turn="'+ts.turnIndex+'" title="仅将本轮问答交给所选模型，消耗账号额度">'+icon('ic-spark')+'复盘这轮</button>':'')+'</div>';
 }
 const entryFor=turn=>smart.job?.previews?.get(turn) || smart.pairs.get(turn);
+const unreadLine='<div class="unread-line"><span>从这里续读</span></div>';
+function turnBadges(num,bm) {
+  return (num===bm?'<span class="rail-bookmark">已读至此</span>':'')+
+    (isPinned(num)?'<span class="rail-star" aria-label="已收藏">★</span>':'');
+}
+function markLabel(kind,on) {
+  return kind==='bookmark' ?
+    {text:on?'已读至此':'标记已读',title:(on?'取消已读标记':'标记已读至此轮')+' · 快捷键 b'} :
+    {text:on?'已收藏':'收藏',title:(on?'取消收藏':'收藏此轮')+' · 快捷键 p'};
+}
+function markButton(kind,num,on) {
+  const {text,title}=markLabel(kind,on);
+  const bookmark=kind==='bookmark';
+  return '<button type="button" class="'+kind+'-btn" data-'+kind+'="'+num+'" aria-pressed="'+on+'"'+
+    (bookmark?' aria-keyshortcuts="b"':'')+' title="'+title+'">'+icon(bookmark?'ic-save':'ic-pin')+'<span>'+text+'</span></button>';
+}
 function renderTurn(ts,bm) {
   const u=ts.userSide,a=ts.aiSide, num=ts.turnIndex;
   const matches=state.searchHits.get(num) || {};
@@ -107,14 +123,10 @@ function renderTurn(ts,bm) {
   const source=!enhanced?'':provisional?'AI 预览':enhanced.localCount?
     (enhanced.pairs.every(p=>p.source==='local'||p.status==='unchecked')?'本地摘录':'含本地摘录'):
     review?'部分待核对':'AI 复盘';
-  const pinned=isPinned(num);
   const marker=bm===num?' at-bookmark':bm && bm+1===num?' first-unread':'';
   const mark='<div class="marker"><span class="num">'+smallLabel(num)+'</span>'+
     (source?'<span class="source-tag">'+icon('ic-spark')+source+'</span>':'')+
-    '<button type="button" class="bookmark-btn" data-bookmark="'+num+'" aria-pressed="'+(bm===num)+'" aria-keyshortcuts="b" title="'+(bm===num?'取消已读标记':'标记已读至此轮')+' · 快捷键 b">'+
-    icon('ic-save')+'<span>'+(bm===num?'已读至此':'标记已读')+'</span></button>'+
-    '<button type="button" class="pin-btn" data-pin="'+num+'" aria-pressed="'+pinned+'" title="'+(pinned?'取消收藏':'收藏此轮')+' · 快捷键 p">'+
-    icon('ic-pin')+'<span>'+(pinned?'已收藏':'收藏')+'</span></button></div>';
+    markButton('bookmark',num,bm===num)+markButton('pin',num,isPinned(num))+'</div>';
   const local=(obj)=>({text:obj[state.tier],links:obj.links?.[state.tier],anchors:obj.anchors});
   const pairs=enhanced?.pairs?.length?enhanced.pairs:ts.localPairs?.length?ts.localPairs:[null];
   const unpaired=pairs.filter(p=>p?.status==='unchecked');
@@ -139,8 +151,7 @@ function renderTurn(ts,bm) {
       refChip(p.user?.anchors?.[0],'查看提问','text-link')+'</div>').join('')+'</details>':'';
   const missing=review?'<p class="recheck">'+(enhanced?'部分要求还需核对。':'暂时无法逐问确认，保留本地摘录。')+
     refChip(a.anchors?.[0],'查看完整答复','text-link')+'</p>':'';
-  const unread=marker===' first-unread' && !state.query && !smart.pendingOnly && state.chatFilter==='all' ?
-    '<div class="unread-line"><span>从这里续读</span></div>':'';
+  const unread=marker===' first-unread' && !state.query && !smart.pendingOnly && state.chatFilter==='all' ? unreadLine:'';
   return unread+'<article class="turn'+marker+'" id="turn-'+num+'" data-index="'+num+'">'+mark+body+missed+missing+turnFooter(ts)+'</article>';
 }
 function needsReply(t) {
@@ -307,4 +318,40 @@ function renderChatView() {
     '<span>'+esc(smart.searchBack.results.query)+'</span></div>':'';
   const bookmark=getBookmark();
   return back+exact+expand+renderHeadline(rows)+rows.map(t=>renderTurn(t,bookmark)).join('');
+}
+
+// Keep the unread cards and their exact reference IDs. A normal redraw
+// replaces the divider and releases its detached prefix and old headline.
+const readPrefixes=new WeakMap();
+function toggleReadPrefix() {
+  if (state.phase!=='ready' || state.view!=='chat' || state.chatFilter!=='all' ||
+      state.boundConvId!==readBoundConversationId() || state.query || state.searchNote ||
+      smart.pendingOnly || smart.results || smart.searchBack || smart.pausedSearch ||
+      smart.job || smart.stopping || smart.panel || smart.source || $('drawer').open) return false;
+  const bm=getBookmark(), turns=state.recap.turnSummaries, content=$('content');
+  // Don't keep more detached turns than visible ones, or reuse model previews.
+  if (!bm || bm*2>turns.length || smart.pairs.size || smart.reviewTurns.size || content.querySelector('.source-tag')) return false;
+  const line=$('turn-'+(bm+1))?.previousElementSibling;
+  if (!line?.classList.contains('unread-line') || line.parentElement!==content) return false;
+  const range=document.createRange();
+  range.setStart(content,0);
+  range.setEndBefore(line);
+  if (state.sinceBookmark) {
+    if (!$('turn-'+bm)?.classList.contains('at-bookmark')) return false;
+    readPrefixes.set(line,{fragment:range.extractContents(),length:state.links.length});
+    line.insertAdjacentHTML('beforebegin',renderHeadline(turns.slice(bm)));
+  } else {
+    const prior=readPrefixes.get(line);
+    if (!prior) return false;
+    range.deleteContents();
+    line.before(prior.fragment);
+    state.links.length=prior.length;
+    readPrefixes.delete(line);
+  }
+  content.querySelector('.kbd-focus')?.classList.remove('kbd-focus');
+  renderFilters(bm);
+  renderResume(bm);
+  renderTools();
+  updateReading();
+  return true;
 }

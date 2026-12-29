@@ -91,7 +91,8 @@ function checkMarkdown(bundle,recap) {
   };
   const render=vm.runInNewContext([
     section('const smart =','const stale ='),
-    section('const state =','function setBookmark('),
+    section('const state =','const contains ='),
+    section('const storageKey =','function setBookmark('),
     section('const entryFor=','function renderTurn('),
     section('function publishedEntry(','function resetExport('),
     `recap=>{
@@ -122,7 +123,7 @@ function checkMarkdown(bundle,recap) {
   }
 }
 
-async function checkBrowser(baseUrl,viewPath,conversationId,appendTurn) {
+async function checkBrowser(baseUrl,{path:viewPath,title},conversationId,appendTurn) {
   const downloadPath=join(tmpdir(),'下载');
   fs.mkdirSync(downloadPath);
   const {proc,browserWsUrl}=await launchChrome(join(tmpdir(),'profile'));
@@ -139,11 +140,14 @@ async function checkBrowser(baseUrl,viewPath,conversationId,appendTurn) {
     const js=expr=>evalJs(chrome,sessionId,expr);
     const wait=expr=>waitFor(chrome,sessionId,expr,8000);
     const frames=()=>js('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
-    const errors=[],external=[],routes=[];
+    const errors=[],external=[],routes=[],assets=new Map();
     let download;
     chrome.on('Browser.downloadProgress',event=>{download=event.state;});
     chrome.on('Runtime.exceptionThrown',event=>errors.push(event.exceptionDetails.text));
     chrome.on('Network.webSocketCreated',()=>external.push('WebSocket'));
+    chrome.on('Network.responseReceived',({response:{url,status,mimeType}})=>{
+      if(url.startsWith(baseUrl+'/'))assets.set(new URL(url).pathname,[status,mimeType]);
+    });
     chrome.on('Network.requestWillBeSent',({request:{url}})=>{
       if (url.startsWith(baseUrl+'/')) {
         const {pathname}=new URL(url);
@@ -180,8 +184,14 @@ async function checkBrowser(baseUrl,viewPath,conversationId,appendTurn) {
     await size(360);
     await send('Page.navigate',{url:baseUrl+viewPath+'?conversationId='+encodeURIComponent(conversationId)});
     await wait("document.querySelectorAll('.turn').length===5");
+    assert.equal(await js('location.pathname'),viewPath);
+    assert.equal(await js('document.title'),title);
+    assert.deepEqual(assets.get(viewPath),[200,'text/html']);
+    assert.deepEqual(assets.get('/styles.css'),[200,'text/css']);
+    for(const asset of ['/preload.js','/recap.js'])assert.deepEqual(assets.get(asset),[200,'application/javascript']);
     await checkLayout('窄窗复盘');
     assert(await js("document.querySelector('#reader-label').getClientRects().length>0"));
+    assert(await js("!document.querySelector('#example-note').checkVisibility()"));
     await click('#rail [data-panel=search]');
     await checkLayout('本机搜索');
     assert(await js("document.querySelector('#literal-options').getClientRects().length>0"));
@@ -283,11 +293,13 @@ async function probe() {
   assert.deepEqual(entry.args,['main.mjs']);
   assert.equal(entry.has_web_ui,true);
   assert(Array.isArray(entry.ui_config?.views),'sidecar.json 缺少视图配置');
-  const paneView=entry.ui_config.views.find(view=>view.entrypoint==='SIDECAR_UI_ENTRYPOINT_AUX_PANE');
-  assert(paneView,'sidecar.json 缺少侧栏入口');
+  const views=entry.ui_config.views.filter(view=>view.entrypoint==='SIDECAR_UI_ENTRYPOINT_AUX_PANE');
+  assert.equal(views.length,1,'sidecar.json 必须指定唯一的侧栏入口');
+  const [paneView]=views;
   assert.equal(paneView.path,'/','sidecar.json 侧栏路径与页面入口不一致');
   assert.equal(paneView.show_in_toolbar,true);
   assert.equal(entry.display_name,'ThreadWarp');
+  assert.equal(entry.ui_config.display_name,entry.display_name);
   assert.equal(paneView.title,entry.display_name);
   const {startStandaloneServer,createRecapService}=await import(pathToFileURL(join(pane,entry.args[0])));
   const {resolveAppDataDir,isValidConversationId,MAX_TRANSCRIPT_BYTES}=await import(pathToFileURL(join(pane,'lib/paths.mjs')));
@@ -396,7 +408,7 @@ async function probe() {
     assert.equal(fs.readFileSync(path,'utf8'),initial);
     checkMarkdown(bundle,recap);
     const added=encode([{...testRows[0],step_index:10,content:'末轮 🦦 核对'}]);
-    await checkBrowser(server.baseUrl,paneView.path,conversationId,()=>{
+    await checkBrowser(server.baseUrl,paneView,conversationId,()=>{
       assert.equal(fs.readFileSync(path,'utf8'),initial);
       fs.appendFileSync(path,added);
     });
@@ -413,6 +425,7 @@ async function probe() {
     const health=await request('/api/health');
     assert(!health.inferenceEnabled && health.networkCallsMade===0);
     console.log(JSON.stringify({platform:process.platform, offlineSuites:suites.length, service:health.version,
+      entrypoint:paneView.entrypoint,viewPath:paneView.path,toolbar:paneView.show_in_toolbar,
       turns:[5,6,2], originalVerified:true, localSearch:true, markdown:['full','decisions','delta'], modelCalls:health.networkCallsMade}));
   } finally {
     await server.close();

@@ -230,7 +230,8 @@ def check(base):
         assert '\r\n' in script and '\n' not in script.replace('\r\n', '')
         assert 'TW_ACTION' not in script and ('" '+filename[:-4].lower()+' %TW_CHECK%') in script
     upgrades = json.loads(win_kit['windows-upgrades.json'])
-    assert '0.8.0' in upgrades and upgrades['0.8.0'].encode() in inputs['scripts/manage.mjs']
+    for baseline in ['0.8.0','0.9.0']:
+        assert baseline in upgrades and upgrades[baseline].encode() in inputs['scripts/manage.mjs']
     counts = {
         'standard': unpack(standard, '', packed, set(), base/'standard'),
         'mac': unpack(mac, 'ThreadWarp '+version, kit, commands, base/'mac'),

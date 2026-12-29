@@ -1114,7 +1114,18 @@ function summarizeTurn(turn) {
     const a = buildVerifiedAnchor(turn.turnIndex,'assistant',answers[0],sourceSlice(answers[0].text.trim(),0,120),0);
     if (a) answerAnchors.push(a);
   }
-  const labels = (sides,anchors) => Object.fromEntries(Object.entries(sides).map(([k,text])=>[k,sourceLabels(text,anchors)]));
+  const labels = (sides,anchors) => {
+    // Equal tiers of this side have the same sources. Keep each list and
+    // link independent, while retaining the original anchor references.
+    const byText = new Map();
+    return Object.fromEntries(Object.entries(sides).map(([key,text])=>{
+      const previous = byText.get(text);
+      if (previous) return [key,previous.map(link=>({...link}))];
+      const links = sourceLabels(text,anchors);
+      byText.set(text,links);
+      return [key,links];
+    }));
+  };
   const uLinks = labels({brief:uBrief,medium:uMedium,detailed:uDetailed},uAnchors);
   const aLinks = labels({brief:aBrief,medium:aMedium,detailed:aDetailed},answerAnchors);
   const keywordAnchors = aLinks.medium;
@@ -1124,6 +1135,7 @@ function summarizeTurn(turn) {
     turnId: turn.turnId,
     prefixHash: turn.prefixHash,
     contentHash: turn.contentHash,
+    promptHash: turn.promptHash,
     turnFingerprint: turn.turnFingerprint,
     createdAt: turn.createdAt,
     replyState: turn.replyState,
@@ -1226,6 +1238,15 @@ function extractItemsFromTurns(turns, previous = null) {
   // Only a strict append may resume the ledger. Revisions mutate prior items,
   // so keep the snapshot already returned to the client untouched.
   const items = previous ? structuredClone(previous.items) : [];
+  // Matching reads the statements and status, never the accumulated anchors.
+  // Keep revisions in order and deduplicate once per changed item. Work on
+  // private lists so a strict append never mutates an earlier snapshot.
+  const touchedItems = new Set();
+  const addAnchor = (item,anchor) => {
+    if (!anchor) return;
+    item.anchors.push(anchor);
+    touchedItems.add(item);
+  };
   const evById = new Map();
   const analyzedThroughTurn = turns.length ? turns[turns.length - 1].turnIndex : 0;
 
@@ -1295,7 +1316,7 @@ function extractItemsFromTurns(turns, previous = null) {
             reason: `第 ${turn.turnIndex} 轮用户明确解除前期暂停并授权进入实施`,
             anchors: liftAnchor ? [liftAnchor] : [],
           });
-          if (liftAnchor) it.anchors = dedupeAnchors([...it.anchors, liftAnchor]);
+          addAnchor(it,liftAnchor);
         }
       }
     }
@@ -1471,7 +1492,7 @@ function extractItemsFromTurns(turns, previous = null) {
           reason: `第 ${turn.turnIndex} 轮用户更新/表态`,
           anchors: anchor ? [anchor] : [],
         });
-        if (anchor) existing.anchors = dedupeAnchors([...existing.anchors, anchor]);
+        addAnchor(existing,anchor);
         continue;
       }
 
@@ -1641,6 +1662,7 @@ function extractItemsFromTurns(turns, previous = null) {
     }
   }
 
+  for (const item of touchedItems) item.anchors = dedupeAnchors(item.anchors);
   return deriveViews(items, analyzedThroughTurn);
 }
 

@@ -71,6 +71,19 @@ const hints=sourceLabels(distractions,[{exactQuote:distractions}],['我想','基
 check('模型推荐的泛词不能取代内容短语',hints.length===1&&hints[0].label==='探讨关联');
 check('文件名不拆成多个低价值词',sourceLabels('测试脚本 check-speed.mjs 已通过。',[{exactQuote:'测试脚本 check-speed.mjs 已通过。'}]).length===0);
 
+// Reusing a scan must preserve UTF-16 positions and the exact source object.
+const spacedSource={exactQuote:'数据库 连接池'}, key='数据库连接池';
+const keyed=(refs,hints)=>sourceLabels('🧪'+key,refs,hints).find(l=>l.label===key);
+const hit=keyed([spacedSource],[key]);
+check('唯一来源可按提示忽略空格，同时保留原始坐标',hit?.start===2 && hit.anchor===spacedSource);
+check('普通候选和多来源提示不得跨空格拼接',!keyed([spacedSource],[]) &&
+  !keyed([spacedSource,{exactQuote:'数据库_连接池'}],[key]));
+const equalSide=sample[1].aiSide, {medium,detailed}=equalSide.links;
+check('相同摘要档位分别持有链接，沿用同一原文引用',equalSide.medium===equalSide.detailed &&
+  medium!==detailed && medium.length>0 && medium.length===detailed.length && medium.every((link,i)=>
+    link!==detailed[i] && link.anchor===detailed[i].anchor && equalSide.anchors.includes(link.anchor) &&
+    link.start===detailed[i].start && link.label===detailed[i].label));
+
 // Check complete objects, language boundaries and quantities in multiple domains.
 for (const [sentence,expected] of [
   ['并发请求上限从 3 个提高到 12 个。',['并发请求上限','3 个提高到 12 个']],
@@ -106,6 +119,10 @@ for (const [sentence,expected] of [
   check('保留完整关键词 '+expected.join('、'),expected.every(key=>links.some(l=>l.label===key && l.anchor===ref && sentence.startsWith(key,l.start))));
 }
 for(const [sentence,hints,blocked] of [
+  ['ab12cd34',['ab12cd34'],/ab12cd34/],
+  ['ABC\\DATA',['ABC','DATA'],/ABC|DATA/],
+  ['[本机路径]',['本机路径'],/路径/],
+  ['１－>２－>３',['１－>２','２－>３'],/－>/],
   ['第 12 轮和第 10 页讨论了关键词跳转。',['12 轮','10 页','10 页讨论'],/[0-9]|^第/],
   ['文件名是 研究结果.csv 和 docs/raw/原始数据.csv。',['研究结果','原始数据','docs','csv'],/研究结果|原始数据|docs|csv/],
   ['步骤 1→2→3→…→25，选择流程图。',['1→2','2→3'],/→/],

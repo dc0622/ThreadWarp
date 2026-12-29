@@ -552,6 +552,9 @@ export function parseTranscriptText(
     // Keep the existing bookmark chain stable when only source coordinates
     // change. Cached summaries and model citations must refresh in that case.
     const content = `${t.turnId}|${t.model || ''}|${t.replyState}|${userSig}|${quoteSig}|${aiSig}|${evSig}|${attSig}|${subSig}|${errSig}|${stateSig}`;
+    // Only relabel a changed bookmark as a new answer when the entire
+    // original request still matches. Keep the established chain unchanged.
+    t.promptHash = sha16(JSON.stringify([t.turnId,t.createdAt,t.userBlocks[0]?.stepIndex,userSig,quoteSig,attSig]));
     t.contentHash = sha16(content);
     const indexed = sha16(`${content}|${stepSig}`);
     t.prefixHash = sha16(`${prevPrefixHash}|${indexed}`);

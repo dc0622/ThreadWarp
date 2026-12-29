@@ -342,6 +342,17 @@ function checkDecisionQuestions(conversationId) {
   assert.equal(group(held).at(-1).kind,'execution_task');
   const lifted=sequence(...gate,'批准启动插件研发。');
   assert.deepEqual(group(lifted,'supersededOrRejectedIds').map(it=>it.lastUpdatedAtTurn),[4]);
+  // A shared authorization can close two holds. Only its anchor object is
+  // shared. Appending it must not also append to the original revisions.
+  const holds=sequence('暂停插件研发。','暂停侧栏插件研发。','批准启动插件研发。').items
+    .filter(it=>it.holdFamily==='dev_implementation');
+  assert.equal(holds.length,2);
+  assert.notEqual(holds[0].anchors,holds[1].anchors);
+  assert.equal(holds[0].anchors[1],holds[1].anchors[1]);
+  for(const [i,item] of holds.entries()) {
+    assert.deepEqual(item.anchors.map(a=>a.turnIndex),[i+1,3]);
+    assert.deepEqual(item.revisionHistory.map(h=>h.anchors.map(a=>a.turnIndex)),[[i+1],[3]]);
+  }
   const rejected=['同意支持导出 PDF。','否决导出 PDF。','以前否决过的 PDF 导出复查了吗？'];
   const old=sequence(...rejected,'请复查以前否决过的 PDF 导出。');
   assert.deepEqual(statements(old,'supersededOrRejectedIds'),['否决导出 PDF。']);
@@ -349,6 +360,15 @@ function checkDecisionQuestions(conversationId) {
   const correction=sequence(...rejected,'不是要砍掉 PDF 导出，还是要保留 PDF 导出。');
   assert.deepEqual(group(correction,'supersededOrRejectedIds'),[]);
   assert.equal(group(correction)[0].revisionHistory.at(-1).changeType,'retroactive_correction');
+  // A coordinated clause can revise one item twice at the same position.
+  // Keep both revisions, but only the first identical anchor in the item.
+  const [layout]=sequence('确认改进导出时的对账单布局。','确认改进 PDF 和 CSV 两种对账单布局。').items;
+  assert.equal(layout.revisionHistory.length,3);
+  assert.deepEqual(layout.anchors.map(a=>a.turnIndex),[1,2]);
+  assert.equal(layout.anchors[1],layout.revisionHistory[1].anchors[0]);
+  assert.deepEqual(layout.anchors[1],layout.revisionHistory[2].anchors[0]);
+  const [pool]=sequence('确认调整连接池超时。','确认调整连接池超时。确认将连接池上限调整为 40。').items;
+  assert.deepEqual(pool.anchors.map(a=>[a.turnIndex,a.charOffset]),[[1,0],[2,0],[2,10]]);
   const restored=sequence('同意支持导出 PDF。','暂缓 PDF 导出。','同意恢复 PDF 导出。');
   assert.deepEqual(statements(restored),['同意恢复 PDF 导出。']);
   assert.deepEqual(group(restored,'deferredIds'),[]);
@@ -385,6 +405,9 @@ function checkDecisionAppend(conversationId) {
   assert.deepEqual(deferred.items[0].evidenceIds,['E-T01-01']);
   assert.deepEqual(computeDeltaSinceTurn(deferred,1).changedItemIds,[original.items[0].id]);
   assert.deepEqual(original,saved,'later decisions must not mutate prior snapshots');
+  assert.notEqual(deferred.items[0].anchors,original.items[0].anchors);
+  assert.notEqual(deferred.items[0].anchors[0],original.items[0].anchors[0]);
+  assert.equal(deferred.items[0].anchors[0],deferred.items[0].revisionHistory[0].anchors[0]);
   check(rows,'incremental_append');
   const restored=check(rows.slice(0,4),'truncated_rollback');
   assert.deepEqual(restored.items,original.items);

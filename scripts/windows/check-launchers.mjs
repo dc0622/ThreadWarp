@@ -38,7 +38,7 @@ function verifyKit(kit) {
     /^export const release_(\d+)_(\d+)_(\d+)='([0-9a-f]{64})';\r?$/gm)) {
     if(+major || +minor>=8)prior[[major,minor,patch].join('.')]=hash;
   }
-  assert(prior['0.8.0']);
+  for(const baseline of ['0.8.0','0.9.0']) assert(prior[baseline]);
   expected.set('windows-upgrades.json',Buffer.from(JSON.stringify(prior,null,2)+'\n'));
   const list=prefix=>fs.readdirSync(join(kit,prefix),{withFileTypes:true}).flatMap(entry=>{
     assert(entry.isFile() || entry.isDirectory(),'Unexpected link in kit');
@@ -127,10 +127,195 @@ async function longSnapshot({url,send,js,wait,frames,click,key,routes,errors,ext
     reusedCard:true,sourceTurn:count-1,externalRequests:external.length}));
 }
 
-async function browser({url,origin,id},long=null) {
-  const downloadPath=join(tmpdir(),long?'长对话下载':'下载');
+// Both tabs attach to the same in-memory snapshot. Their marks stay private,
+// while stale references in either tab must be rechecked before copying.
+async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key,size,layout,routes,copies,errors,external}) {
+  const encode=entries=>'\ufeff'+entries.map(row=>JSON.stringify(row)+'\r\n').join('');
+  const count=()=>routes.filter(path=>path==='/api/refresh').length;
+  const open=async width=>{
+    await size(width);
+    await send('Page.navigate',{url});
+    await wait("document.querySelectorAll('.turn').length===7 && document.querySelector('#refresh-file:not([disabled])')");
+    assert(await js('Object.defineProperty(navigator,"clipboard",{value:null});Object.defineProperty(document,"execCommand",{value:null});!navigator.clipboard && !document.execCommand'));
+    assert(await js("document.querySelector('#refresh-result[role=status][aria-live=polite]') && document.querySelector('#refresh-file').checkVisibility()"));
+  };
+  const marked=async (turn,total)=>{
+    const bar=await js(`(()=>{
+      const b=document.querySelector('#resume-panel [role=progressbar]');
+      return b?[+b.ariaValueNow,+b.ariaValueMax]:null;
+    })()`);
+    assert.deepEqual(bar,turn?[turn,total]:null);
+  };
+  const refresh=async (message,{fail=false,twice=false}={})=>{
+    const before=count();
+    if(twice) {
+      assert.deepEqual(await js("(()=>{const b=document.querySelector('#refresh-file');b.focus();b.click();b.click();return [b.ariaBusy,b.ariaDisabled]})()"),['true','true']);
+    } else await click('#refresh-file');
+    await wait("document.querySelector('#refresh-file[aria-busy=false][aria-disabled=false]') && document.querySelector('#refresh-result').textContent.includes("+JSON.stringify(message)+")");
+    assert.equal(count(),before+1);
+    assert.equal(await js('document.activeElement.id'),'refresh-file');
+    assert.equal(await js("document.querySelector('#refresh-result').hasAttribute('data-failed')"),fail);
+  };
+  const find=async text=>{
+    await key('f','KeyF',70,2);
+    await wait("document.activeElement.id==='search-input'");
+    await send('Input.insertText',{text});
+    await wait("document.querySelector('#turn-6 .ai .search-hit mark')?.textContent==="+JSON.stringify(text));
+    await key('F3','F3',114);
+    await click('#turn-6 .ai .search-hit');
+    await wait("document.querySelector('#drawer[open] #drawer-body mark')?.textContent==="+JSON.stringify(text));
+  };
+  const noHit=async ()=>{
+    await wait("document.querySelector('#content .empty')?.textContent.includes('没有匹配的原话')");
+    assert(!await js("document.querySelector('.search-hit,#drawer-body mark') || document.querySelector('#manual-copy').value"));
+    assert.equal(await js("document.querySelector('#search-input').value"),quote);
+    assert.equal(await js('document.activeElement.id'),'refresh-file');
+    await click('#content .query-line [data-action=reset-filters]');
+  };
+  // Leave an original open in the second tab, with its own progress and pin.
+  await open(390);
+  await click('#turn-7 [data-bookmark]');
+  await click('#turn-6 [data-pin]');
+  await marked(7,7);
+  const next=await switchTab();
+  await open(900);
+  await marked(0,7);
+  assert(!await js("document.querySelector('[data-pin][aria-pressed=true]')"));
+  await click('#turn-4 [data-bookmark]');
+  await click('#turn-2 [data-pin]');
+  await find(quote);
+  await switchTab(first);
+  assert.equal(count(),0,'No automatic file polling');
+  assert(await js("window.oldCard=document.querySelector('#turn-7');window.oldCard.classList.contains('at-bookmark')"));
+  fs.appendFileSync(file,'{"step_index":');
+  await refresh('已保留上次内容',{fail:true});
+  await marked(7,7);
+  assert(await js("window.oldCard.isConnected && document.querySelector('#turn-6 [data-pin][aria-pressed=true]')"));
+  const backup=file+'.original';
+  fs.renameSync(file,backup);
+  fs.writeFileSync(file,encode(rows.slice(0,2)),{flag:'wx'});
+  await refresh('原文件已更换',{fail:true});
+  await marked(7,7);
+  fs.unlinkSync(file);
+  fs.renameSync(backup,file);
+  fs.writeFileSync(file,encode(rows));
+  await refresh('文件内容没有变化',{twice:true});
+  assert(await js('window.oldCard.isConnected'));
+  // A reply to the current turn should be unread even without a new question.
+  const reply={...rows[11],step_index:13,content:'审计日志核对完成。'};
+  fs.appendFileSync(file,JSON.stringify(reply)+'\r\n');
+  await refresh('第 7 轮有新答复');
+  await marked(6,7);
+  const notice=await js("document.querySelector('#banner-slot').innerText");
+  assert.match(notice,/已读位置已回退到第 6 轮/);
+  assert.doesNotMatch(notice,/第 7 轮有新答复/,'Announce the new answer only once');
+  assert(await js("document.querySelector('#turn-7.first-unread').innerText.includes('审计日志核对完成')"));
+  await layout('refresh');
+  await key('r','KeyR',82);
+  await wait("document.activeElement.id==='turn-7'");
+  await find(quote);
+  await click('#drawer-close');
+  const edited=encode([...rows,reply]).replace('190 毫秒','160 毫秒');
+  fs.writeFileSync(file,edited);
+  await refresh('第 6 轮起有更新');
+  await marked(5,7);
+  await noHit();
+  assert(!await js("document.querySelector('#turn-6 [data-pin][aria-pressed=true]')"));
+  // The old quote still looks valid in this tab, but has changed on disk.
+  await switchTab(next);
+  await marked(4,7);
+  await click('#btn-copy-raw');
+  await wait("document.querySelector('#btn-copy-raw').disabled && document.querySelector('#drawer-status').textContent.includes('原文已变更')");
+  assert(await js("document.querySelector('#btn-copy').disabled && !document.querySelector('#drawer-body').textContent && !document.querySelector('#manual-copy').value"));
+  assert(!await js("document.querySelector('#drawer-excerpt').textContent.includes("+JSON.stringify(quote)+")"));
+  assert.equal(await js('document.activeElement.id'),'drawer-close','Focus must remain inside the open drawer');
+  assert.deepEqual(copies.map(c=>[c.turn,c.mode,c.text,c.verifyOnly]),[[6,'raw',quote,true]]);
+  await click('#drawer-close');
+  // Sync must not consume a pending append until an explicit second refresh.
+  fs.appendFileSync(file,JSON.stringify({...rows[0],step_index:14,content:'继续核对第八轮。'})+'\r\n');
+  await refresh('已同步另一页面的快照');
+  await marked(4,7);
+  await noHit();
+  assert(await js("document.querySelector('#turn-2 [data-pin][aria-pressed=true]')"));
+  await js("window.scrollTo({top:0,behavior:'instant'})");
+  await layout('sync');
+  await refresh('新增 1 轮');
+  await marked(4,8);
+  await find(quote.replace('190','160'));
+  await click('#drawer-close');
+  await switchTab(first);
+  await refresh('已同步另一页面的快照');
+  await marked(5,8);
+  const shorter=encode(rows.slice(0,6));
+  fs.writeFileSync(file,shorter);
+  await refresh('日志缩短到 3 轮');
+  await marked(3,3);
+  assert.equal(await js("document.querySelectorAll('.turn').length"),3);
+  assert.match(await js("document.querySelector('#banner-slot').innerText"),/已读位置已回退到第 3 轮/);
+  const changed=shorter.replace('JWT','HTTP');
+  fs.writeFileSync(file,changed);
+  await refresh('第 1 轮起有更新');
+  await marked(0,3);
+  assert.match(await js("document.querySelector('#banner-slot').innerText"),/已清除原标记/);
+  assert.equal(fs.readFileSync(file,'utf8'),changed);
+  assert.equal(count(),10);
+  fs.writeFileSync(file,encode(rows.slice(0,1)));
+  await refresh('日志缩短到 1 轮');
+  await click('#turn-1 [data-bookmark]');
+  await marked(1,1);
+  fs.appendFileSync(file,JSON.stringify(rows[1])+'\r\n');
+  await refresh('第 1 轮有新答复');
+  await marked(0,1);
+  assert.match(await js("document.querySelector('#banner-slot').innerText"),/已清除原标记/);
+  assert.doesNotMatch(await js("document.querySelector('#banner-slot').innerText"),/有新答复/);
+  assert.equal(await js("document.querySelectorAll('.turn').length"),1);
+  fs.writeFileSync(file,encode(rows));
+  await refresh('新增 6 轮');
+  await click('#turn-4 [data-bookmark]');
+  await marked(4,7);
+  await click('[data-action=read-latest]');
+  await marked(7,7);
+  await refresh('没有变化');
+  await click('[data-action=undo-read]');
+  await marked(4,7);
+  await click('[data-action=read-latest]');
+  await marked(7,7);
+  const appended=encode([...rows,reply,{...rows[0],step_index:14,content:'下一步核对。'}]);
+  fs.writeFileSync(file,appended);
+  await refresh('第 7 轮有新答复，新增 1 轮');
+  await marked(6,8);
+  assert(!await js("document.querySelector('[data-action=undo-read]')"));
+  assert(await js("document.querySelector('#turn-7.first-unread') && document.querySelector('#turn-8')"));
+  const n=count();
+  fs.truncateSync(file,0);
+  await key('Enter','Enter',13);
+  await wait("document.querySelector('#refresh-result[data-failed]')?.textContent.includes('已保留上次内容')");
+  assert.equal(count(),n+1);
+  assert.equal(await js('document.activeElement.id'),'refresh-file');
+  await marked(6,8);
+  assert.equal(await js("document.querySelectorAll('.turn').length"),8);
+  fs.writeFileSync(file,appended);
+  await key('Enter','Enter',13);
+  await wait("document.querySelector('#refresh-result:not([data-failed])')?.textContent.includes('没有变化')");
+  assert.equal(count(),n+2);
+  await marked(6,8);
+  assert.equal(fs.readFileSync(file,'utf8'),appended);
+  await layout('extra');
+  console.log(JSON.stringify({firstReplyClearedInvalidMark:true,undoBeforeChange:true,undoExpiredAfterChange:true,
+    sameWrite:'answer + new question',recoveredAt:6,total:8,keyboardRefresh:true}));
+
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(external,[]);
+  assert(!routes.includes('/api/assist'));
+  assert.equal(count(),17,'Only an explicit gesture can refresh the selected file');
+  console.log(JSON.stringify({refreshTabs:2,manualRequests:count(),bookmark:[7,6,5,3,0],secondTabBookmark:4,
+    staleCopyBlocked:true,searchUpdated:true,focusRetained:true,drawerFocus:true,externalRequests:external.length}));
+}
+
+async function browser({url,origin,id,refresh,example},long=null) {
+  const downloadPath=join(tmpdir(),long?'长对话下载':example?'试读下载':refresh?'刷新下载':'下载');
   fs.mkdirSync(downloadPath);
-  const {proc,browserWsUrl}=await launchChrome(join(tmpdir(),long?'long-profile':'profile'));
+  const {proc,browserWsUrl}=await launchChrome(join(tmpdir(),long?'long-profile':example?'example-profile':refresh?'refresh-profile':'profile'));
   const exit=once(proc,'exit');
   let chrome,ws;
   try {
@@ -138,8 +323,12 @@ async function browser({url,origin,id},long=null) {
     chrome=new CDPClient(ws);
     const {product}=await chrome.send('Browser.getVersion');
     await chrome.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath,eventsEnabled:true});
-    const {targetId}=await chrome.send('Target.createTarget',{url:'about:blank'});
-    const {sessionId}=await chrome.send('Target.attachToTarget',{targetId,flatten:true});
+    const newTab=async()=>{
+      const {targetId}=await chrome.send('Target.createTarget',{url:'about:blank'});
+      const {sessionId}=await chrome.send('Target.attachToTarget',{targetId,flatten:true});
+      return sessionId;
+    };
+    let sessionId=await newTab();
     const send=(method,params={})=>chrome.send(method,params,sessionId);
     const js=expr=>evalJs(chrome,sessionId,expr);
     const wait=(expr,timeout=10000)=>waitFor(chrome,sessionId,expr,timeout);
@@ -155,13 +344,14 @@ async function browser({url,origin,id},long=null) {
       if(!local(request.url))external.push('non-local request');
       else if(request.url.startsWith(origin+'/api/'))routes.push(new URL(request.url).pathname);
     });
-    chrome.on('Fetch.requestPaused',({requestId,request})=>{
+    chrome.on('Fetch.requestPaused',({requestId,request},sid)=>{
       if(!local(request.url))external.push('blocked non-local request');
-      const next=local(request.url)?send('Fetch.continueRequest',{requestId}):
-        send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'});
+      const next=local(request.url)?chrome.send('Fetch.continueRequest',{requestId},sid):
+        chrome.send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'},sid);
       next.catch(error=>errors.push(error.message));
     });
-    for(const domain of ['Page','Runtime','Network','Fetch'])await send(domain+'.enable');
+    const enable=async()=>{for(const domain of ['Page','Runtime','Network','Fetch'])await send(domain+'.enable');};
+    await enable();
     const size=width=>send('Emulation.setDeviceMetricsOverride',{width,height:840,deviceScaleFactor:1,mobile:false});
     const show=async selector=>{
       await js('document.querySelector('+JSON.stringify(selector)+')?.scrollIntoView({block:"center",behavior:"instant"})');
@@ -181,24 +371,67 @@ async function browser({url,origin,id},long=null) {
     }
     async function key(key,code,number,modifiers=0) {
       for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',
-        {type,key,code,modifiers,windowsVirtualKeyCode:number,nativeVirtualKeyCode:number});
+        {type,key,code,modifiers,windowsVirtualKeyCode:number,nativeVirtualKeyCode:number,
+          ...(['Enter',' '].includes(key) && type==='keyDown'?{text:key==='Enter'?'\r':' '}:{})});
       await frames();
     }
     async function layout(name) {
       await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
       await frames();
-      const overflow=await js(`[...document.querySelectorAll('html,body,.app,#snapshot-note,#resume-panel,#content,#tool-panel,#export-rendered,#compat-summary,#drawer,#drawer-body')]
+      const overflow=await js(`[...document.querySelectorAll('html,body,.app,#snapshot-note,#resume-panel,#content,#tool-panel,#export-rendered,#export-choices,#draft-items,#draft-items fieldset,#compat-summary,#drawer,#drawer-body')]
         .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth).map(el=>el.id || el.tagName)`);
       assert.deepEqual(overflow,[],name+' overflows');
       const active=await js(`[...document.querySelectorAll('[data-assist],[data-panel=model],[data-match=smart],#drawer-host,#enhanced-shortcut,[data-direct],#btn-refresh,#update-shortcut')]
         .filter(el=>el.checkVisibility()).map(el=>el.id || el.textContent)`);
       assert.deepEqual(active,[],name+' shows features unavailable in a snapshot');
+      await screenshot(name);
+    }
+    async function screenshot(name) {
       if(process.env.THREADWARP_PROOF_DIR) {
         await js('document.fonts.ready.then(()=>true)');
         const image=await send('Page.captureScreenshot',{format:'png'});
         fs.writeFileSync(join(process.env.THREADWARP_PROOF_DIR,'snapshot-'+name+'.png'),
           Buffer.from(image.data,'base64'),{flag:'wx'});
       }
+    }
+    async function skipToTools() {
+      await key('Tab','Tab',9);
+      assert(await js("document.activeElement.id==='skip-tools' && document.activeElement.matches(':focus-visible')"));
+      await key('Enter','Enter',13);
+      assert(await js("document.activeElement.matches('#rail [data-view=chat]:focus-visible') && scrollY===0"));
+      await key('Tab','Tab',9);
+      assert(await js("document.activeElement.matches('#rail [data-view=decisions]') && scrollY===0"));
+    }
+    if(example) {
+      await size(280);
+      await send('Page.navigate',{url});
+      await wait("document.querySelectorAll('.turn').length===7");
+      await skipToTools();
+      assert.match(await js("document.querySelector('#reader-label').innerText"),/公开样例|Sample/);
+      assert(await js("!document.querySelector('#snapshot-note').checkVisibility() && document.querySelector('#example-note summary').innerText.includes('Read.cmd')"));
+      await click('#example-note summary');
+      const help=await js("document.querySelector('#example-note').innerText");
+      for(const item of ['%USERPROFILE%\\.gemini\\antigravity\\brain','.system_generated\\logs','transcript_full.jsonl','96 MiB'])
+        assert(help.includes(item),item);
+      assert(await js("document.documentElement.scrollWidth<=innerWidth && document.querySelector('#example-note').open"));
+      await screenshot('guide');
+      await key('Enter','Enter',13);
+      assert(await js("!document.querySelector('#example-note').open"));
+      assert(!routes.includes('/api/assist') && !routes.includes('/api/copy'));
+      assert.deepEqual(errors,[]);
+      assert.deepEqual(external,[]);
+      console.log(JSON.stringify({previewTurns:7,fileHelp:true,keyboardTools:true,externalRequests:external.length}));
+      return;
+    }
+    if(refresh) {
+      const switchTab=async sid=>{
+        sessionId=sid || await newTab();
+        if(!sid)await enable();
+        await send('Page.bringToFront');
+        return sessionId;
+      };
+      await refreshTabs({...refresh,url,first:sessionId,switchTab,send,js,wait,click,key,size,layout,routes,copies,errors,external});
+      return;
     }
     await size(390);
     if (long) {
@@ -207,6 +440,8 @@ async function browser({url,origin,id},long=null) {
     }
     await send('Page.navigate',{url});
     await wait("document.querySelectorAll('.turn').length===7");
+    await skipToTools();
+    assert(await js("!document.querySelector('#example-note').checkVisibility()"));
     assert(await js("document.querySelector('#reader-label').innerText.includes('只读快照')"));
     assert(await js("document.querySelector('#snapshot-note').checkVisibility() && document.querySelector('#snapshot-note').innerText.includes('Read.cmd')"));
     await click('#reader-label');
@@ -282,15 +517,54 @@ async function browser({url,origin,id},long=null) {
     assert.match(markdown,/生产环境尚未验证/);
     assert(!markdown.includes(id.slice(0,8)));
     await layout('export');
-    await click('#export-download');
-    for(let i=0;i<250 && !['completed','canceled'].includes(download);i++)await delay(40);
-    assert.equal(download,'completed');
-    assert(await js("document.querySelector('#export-status').checkVisibility() && document.activeElement.id==='export-download'"),
-      '下载不应关闭面板或移走焦点');
-    assert.equal(await js("document.querySelector('#export-status').textContent"),'已开始下载 threadwarp-delta.md');
+    async function save(name,source) {
+      download=null;
+      await click('#export-download');
+      for(let i=0;i<250 && !['completed','canceled'].includes(download);i++)await delay(40);
+      assert.equal(download,'completed');
+      assert(await js("document.querySelector('#export-status').checkVisibility() && document.activeElement.id==='export-download'"),
+        '下载不应关闭面板或移走焦点');
+      assert.equal(await js("document.querySelector('#export-status').textContent"),'已开始下载 '+name);
+      const bytes=fs.readFileSync(join(downloadPath,name));
+      assert(bytes.equals(Buffer.from(source)));
+      return bytes.length;
+    }
+    const previewBytes=await save('threadwarp-delta.md',markdown);
     assert.deepEqual(fs.readdirSync(downloadPath),['threadwarp-delta.md']);
-    const bytes=fs.readFileSync(join(downloadPath,'threadwarp-delta.md'));
-    assert(bytes.equals(Buffer.from(markdown)));
+    await size(390);
+    await click('#export-draft');
+    const source=()=>js("document.querySelector('#export-text').textContent");
+    const all=await source();
+    assert.deepEqual(all.match(/^- 第 .+$/gm),[
+      '- 第 6 轮（当时待验证）「生产环境验证过没有？ 当时答复：生产环境尚未验证。」',
+      '- 第 7 轮（答复不完整）「发布前再核对一次生产环境指标和审计日志，哪些事项还没收尾？」',
+    ]);
+    assert(!all.includes(id.slice(0,8)));
+    await click('#export-choose');
+    assert.equal(await js("document.querySelectorAll('#draft-items input:checked').length"),2);
+    await click('#draft-all');
+    assert.equal(await source(),'');
+    assert(await js("document.querySelector('#export-copy').disabled && document.querySelector('#export-download').disabled"));
+    await click('#draft-all');
+    assert.equal(await source(),all);
+    await js("document.querySelector('#draft-items [data-question=\"1\"]').focus()");
+    await key(' ','Space',32);
+    assert(await js("document.activeElement.dataset.question==='1' && !document.activeElement.checked && document.querySelector('#export-choose').textContent.includes('1/2')"));
+    const chosen=all.slice(0,all.indexOf('- 第 7 轮'));
+    assert.equal(await source(),chosen);
+    await layout('choices');
+    await click('#export-choose');
+    const preview=await js("document.querySelector('#export-rendered').innerText");
+    assert.match(preview,/第 6 轮.*生产环境尚未验证/);
+    assert.doesNotMatch(preview,/第 7 轮/);
+    await click('#export-toggle-source');
+    assert(await js("document.querySelector('#export-text').checkVisibility()"));
+    assert.equal(await source(),chosen);
+    const draftBytes=await save('threadwarp-delta-follow-up.md',chosen);
+    assert.deepEqual(fs.readdirSync(downloadPath).sort(),['threadwarp-delta-follow-up.md','threadwarp-delta.md']);
+    await click('#export-draft');
+    assert.equal(await source(),markdown);
+    assert.match(await js("document.querySelector('#resume-panel').innerText"),/2 轮待跟进/);
     assert.deepEqual(errors,[]);
     assert.deepEqual(external,[]);
     assert(['/api/recap','/api/compat','/api/original'].every(path=>routes.includes(path)));
@@ -314,7 +588,7 @@ async function browser({url,origin,id},long=null) {
     assert.deepEqual(errors,[]);
     assert.deepEqual(external,[]);
     console.log(JSON.stringify({browser:product,widths:[390,900],resumedAfter:4,pinned:[6],downloaded:[5,6,7],
-      previewBytes:bytes.length,externalRequests:external.length,tabStorage:true,shortcuts:['Ctrl+F','F3','R'],
+      previewBytes,draftBytes,selectedTurns:[6],externalRequests:external.length,tabStorage:true,shortcuts:['Ctrl+F','F3','R'],
       reducedMotion:true,manualCopy:true,copyVerifications:copies.length}));
   } finally {
     const reap=setTimeout(()=>proc.kill('SIGKILL'),5000);
@@ -326,9 +600,84 @@ async function browser({url,origin,id},long=null) {
   }
 }
 
+// File selection is explicit. Index, search and recap refer to the last
+// accepted snapshot even when the next record is only partly on disk.
+async function testRefresh(startReader,rows,file) {
+  const line=row=>JSON.stringify(row)+'\r\n';
+  const first='\ufeff'+rows.slice(0,2).map(line).join('');
+  const complete='\ufeff'+rows.map(line).join('');
+  fs.writeFileSync(file,first,{flag:'wx'});
+  const view=await startReader(file);
+  try {
+    const {id,request}=session(view.url);
+    let {fingerprint}=(await request('recap')).recap;
+    const refresh=(params={})=>request('refresh',{fingerprint,...params});
+    const unchanged=async state=>{
+      const error=await refresh();
+      assert(!error.ok && error.state===state && error.conversationId===id);
+      assert(!JSON.stringify(error).includes(basename(file)));
+      assert((await request('index',{etag:fingerprint})).unchanged);
+      assert.equal((await request('recap')).recap.fingerprint,fingerprint);
+    };
+    const rest=rows.slice(2).map(line).join('');
+    fs.appendFileSync(file,rest.slice(0,-4));
+    await unchanged('snapshot_incomplete');
+    fs.appendFileSync(file,rest.slice(-4));
+    assert.equal((await request('recap',{force:'1'})).recap.analyzedThroughTurn,1);
+    assert.equal((await request('original',{search:quote,fingerprint})).hits.length,0);
+    assert.equal((await refresh({path:file})).state,'invalid_refresh');
+    assert.equal((await refresh({conversationId:randomUUID()})).state,'cross_session_blocked');
+    const both=await Promise.all([refresh({sinceTurn:'1'}),refresh({sinceTurn:'1'})]);
+    const appended=both.find(r=>!r.resynced),synced=both.find(r=>r.resynced);
+    assert(appended.ok && synced.ok && appended.recap.fingerprint===synced.recap.fingerprint);
+    assert.equal(appended.recap.cacheMeta.refreshMode,'incremental_append');
+    assert.deepEqual(appended.deltaSinceBookmark.newTurns,[2,3,4,5,6,7]);
+    fingerprint=appended.recap.fingerprint;
+    assert.equal((await refresh()).recap.cacheMeta.refreshMode,'cached_unchanged');
+    assert.equal(fs.readFileSync(file,'utf8'),complete);
+    const [hit]=(await request('original',{search:quote,fingerprint})).hits;
+    const verify=()=>request('copy',{turn:hit.turnIndex,text:hit.exactQuote,anchor:hit,mode:'raw',verifyOnly:true});
+    assert((await verify()).verified);
+    const answer=Buffer.from(line({...rows[11],step_index:13,content:'审计日志核对完成。'}));
+    const split=answer.indexOf(Buffer.from('核'))+1;
+    assert(split>0);
+    fs.appendFileSync(file,answer.subarray(0,split));
+    await unchanged('snapshot_unavailable');
+    fs.appendFileSync(file,answer.subarray(split));
+    const answered=await refresh({sinceTurn:7});
+    assert(!answered.recap.hasRunningTurn && answered.recap.cacheMeta.divergedAtTurn===7);
+    assert.deepEqual(answered.deltaSinceBookmark.newTurns,[]);
+    fingerprint=answered.recap.fingerprint;
+    const moved=file+'.old';
+    fs.renameSync(file,moved);
+    await unchanged('snapshot_unavailable');
+    fs.writeFileSync(file,first,{flag:'wx'});
+    await unchanged('snapshot_replaced');
+    assert((await verify()).verified);
+    fs.unlinkSync(file);
+    fs.renameSync(moved,file);
+    const rewritten=fs.readFileSync(file,'utf8').replace('190 毫秒','160 毫秒');
+    fs.writeFileSync(file,rewritten);
+    const edited=await refresh({sinceTurn:5});
+    assert.equal(edited.recap.cacheMeta.divergedAtTurn,6);
+    assert.equal((await verify()).state,'stale');
+    fingerprint=edited.recap.fingerprint;
+    fs.writeFileSync(file,first);
+    const rollback=await refresh({sinceTurn:7});
+    assert.equal(rollback.recap.cacheMeta.refreshMode,'truncated_rollback');
+    assert.equal(rollback.deltaSinceBookmark,null);
+    assert.equal(rollback.recap.analyzedThroughTurn,1);
+    assert.equal(fs.readFileSync(file,'utf8'),first);
+    const health=await request('health');
+    assert(health.readOnly && !health.inferenceEnabled && health.networkCallsMade===0);
+    console.log(JSON.stringify({manualRefresh:[1,7,7,7,1],partialAppendRetained:true,staleCopyRejected:true,
+      replacementBlocked:true,concurrentResync:true,modelCalls:health.networkCallsMade}));
+  } finally {await view.close();fs.unlinkSync(file);}
+}
+
 async function testReader(kit) {
   const {startReader}=await import(pathToFileURL(join(kit,'scripts/windows/reader.mjs')));
-  const {walkthroughRows}=await import(pathToFileURL(join(kit,'scripts/preview.mjs')));
+  const {walkthroughRows,startPreview}=await import(pathToFileURL(join(kit,'scripts/preview.mjs')));
   const {localPathMatches}=await import(pathToFileURL(join(kit,'scripts/windows/paths.mjs')));
   const folder=join(homedir(),'会话 日志 (1)');
   fs.mkdirSync(folder);
@@ -428,6 +777,15 @@ async function testReader(kit) {
     console.log(JSON.stringify({platform:process.platform,snapshotTurns:7,reopenedTurns:1,verifiedTurn:6,
       unanswered:7,invalidFiles:7,modelCalls:health.networkCallsMade,crossSessionBlocked:true}));
   } finally {await view.close();}
+  await testRefresh(startReader,walkthroughRows,file);
+  fs.writeFileSync(file,rows,{flag:'wx'});
+  const refresh=await startReader(file);
+  try {
+    const selected=session(refresh.url);
+    await browser({...selected,refresh:{file,rows:walkthroughRows}});
+    const health=await selected.request('health');
+    assert(health.readOnly && !health.inferenceEnabled && health.networkCallsMade===0);
+  } finally {await refresh.close();fs.unlinkSync(file);}
   const count=2000,marker=turn=>'TWCASE'+String(turn).padStart(6,'0');
   const lines=[];
   for(let turn=1;turn<count;turn++) {
@@ -448,6 +806,10 @@ async function testReader(kit) {
     assert.equal(fs.readFileSync(file,'utf8'),large);
   } finally {await long.close();}
   assert(!fs.readdirSync(tmpdir()).some(name=>name.startsWith('tw-read-')));
+  const example=await startPreview({windowsKit:true});
+  try {await browser({...session(example.url),example:true});}
+  finally {await example.close();}
+  assert(!fs.readdirSync(tmpdir()).some(name=>name.startsWith('threadwarp-preview-')));
 }
 
 function run(kit) {

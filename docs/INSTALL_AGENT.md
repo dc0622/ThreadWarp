@@ -1,6 +1,6 @@
 # ThreadWarp 安装指南 · Agent installation
 
-当前版本 0.9.0 · Current version 0.9.0 · [正式版发布页](https://github.com/dc0622/ThreadWarp/releases/tag/v0.9.0)
+当前版本 0.10.0 · Current version 0.10.0 · [正式版发布页](https://github.com/dc0622/ThreadWarp/releases/tag/v0.10.0)
 
 用户已授权安装时，先确认平台。Windows 见下方「Windows 预览版」。在 Mac 上执行以下步骤。安装包由 ThreadWarp 社区发布，安装器通过官方 `agy` 操作插件。
 
@@ -22,14 +22,14 @@
   mkdir -p "$base"
   dest=$(mktemp -d "$base/install-XXXXXXXX")
   cd "$dest"
-  zip=conversation-recap-mac-v0.9.0.zip
-  url=https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0
+  zip=conversation-recap-mac-v0.10.0.zip
+  url=https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0
   curl --proto '=https' --proto-redir '=https' -fsSL "$url/$zip" -o "$zip"
   curl --proto '=https' --proto-redir '=https' -fsSL "$url/SHA256SUMS" -o SHA256SUMS
   awk -v file="$zip" '$2 == file && NF == 2 {print $1 "  " file; n++} END {exit n != 1}' SHA256SUMS > mac.sha256
   shasum -a 256 -c mac.sha256
   ditto -x -k "$zip" "$dest"
-  cd "ThreadWarp 0.9.0"
+  cd "ThreadWarp 0.10.0"
   pwd
   node scripts/manage.mjs install --human
   node scripts/manage.mjs status --human
@@ -44,8 +44,8 @@
 
 ## Windows 预览版
 
-1. 需要 Windows 原生 Node.js 22.4 或以上，推荐 24 LTS。从本版发布页下载 [Windows 套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip)和 [SHA256SUMS](https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/SHA256SUMS)。在新的本地文件夹按[Windows 指南](cookbook/windows-preview.md)整段执行 PowerShell 校验与解压命令。校验失败即停止。
-2. 只想试读时，无需注册插件。`Preview.cmd` 打开公开样例。`Read.cmd` 由用户自行选择文件。安装验收不要打开个人日志。
+1. 需要 Windows 原生 Node.js 22.4 或以上，推荐 24 LTS。从本版发布页下载 [Windows 套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/conversation-recap-windows-v0.10.0.zip)和 [SHA256SUMS](https://github.com/dc0622/ThreadWarp/releases/download/v0.10.0/SHA256SUMS)。在新的本地文件夹按[Windows 指南](cookbook/windows-preview.md)整段执行 PowerShell 校验与解压命令。校验失败即停止。
+2. 只想试读时，无需注册插件。`Preview.cmd` 打开公开样例。`Read.cmd` 仅在用户选择文件后读取，点「刷新文件」才会重读。安装验收只用公开样例。
 3. 仅在用户授权注册插件后，确认同一用户的 Windows 桌面端和官方 `%LOCALAPPDATA%\agy\bin\agy.exe` 已就绪。在含 `Install.cmd` 的目录运行 `node scripts/windows/manage-windows.mjs status --json`。命令失败、`pending`、未识别来源或旧版已停用时，保留现场并报告。若 `matchesRelease` 为真，保留原安装和原恢复入口。
 4. 需新装或升级时执行 `node scripts/windows/manage-windows.mjs install --json`，成功后再查状态。核对 `version`、`kitVersion`、`enabled` 和 `matchesRelease`。仅当 `matchesInstallation` 与 `canRestore` 均为真且没有未完成操作时，将当前文件夹及其中的 `.local-backups` 作为恢复入口，报告 `backupVersion`。首次安装回退到未安装状态。获授权回退时从原目录运行 `Restore.cmd`。
 5. 请用户保存工作，等回复结束后正常重开应用并核对权限。只验证 CLI 时，报告注册结果并将桌面侧栏加载标为 [待验证]。

@@ -37,9 +37,10 @@
 
 ## 在浏览器里读
 
-- **试读**　点第 6 轮的「1840 毫秒降到 190 毫秒」核对原句。给第 4 轮按 `B`，按 `R` 续读第 5 轮。点击「2 轮待跟进」预览追问草稿。
+- **试读**　打开后按 `Tab` 再按回车直达工具栏。点第 6 轮的「1840 毫秒降到 190 毫秒」核对原句。给第 4 轮按 `B`，按 `R` 续读第 5 轮。点「2 轮待跟进 → 选问题」，取消第 7 轮。预览和下载只保留第 6 轮，增量简报仍含两轮。
 - **复制**　用浏览器复制已核对的原句。权限受限时，在原文窗口点「复制原句」，再按 `Ctrl+C` 复制已选中的文字。长文可直接下载 Markdown。
-- **选文件**　选择本机 Antigravity 的普通 UTF-8 `.jsonl` 文件，最大 96 MiB。默认数据目录为 `%USERPROFILE%\.gemini\antigravity\brain`，客户端也可指定其他位置。进入目标会话的 `.system_generated\logs`，优先选 `transcript_full.jsonl`。较小的 `transcript.jsonl` 可能缺早期内容。只解析选定文件，在内存中保留这次快照。原文件有新消息时要重开文件。快照的已读和收藏仅在当前标签页里保留。
+- **选文件**　选择本机 Antigravity 的普通 UTF-8 `.jsonl` 文件，最大 96 MiB。通常从默认数据目录开始选择。路径为 `%USERPROFILE%\.gemini\antigravity\brain`，客户端也可指定其他位置。进入目标会话的 `.system_generated\logs`，优先选 `transcript_full.jsonl`。较小的 `transcript.jsonl` 可能缺早期内容。只解析选定文件，已读和收藏只在当前标签页保留。
+- **刷新文件**　有新消息时手动点一次。标记已读后才收到的答复会重新列入未读。另一页已刷新过时，当前页先同步那份快照，再点一次才读文件。读取失败时保留原视图，等写入完成后重试。文件被替换或要换对话时，重新运行 `Read.cmd`。
 - **结束**　浏览器未自动打开时，复制命令窗口里的本机地址。先下载要保留的结果，再在命令窗口按 `Ctrl+C`，服务最长运行 30 分钟。每次启动使用临时地址，已读和收藏不跨次延续。请勿转发地址，详见[隐私说明](../../SECURITY.md)。
 
 <p align="center"><img src="../images/windows-reader.png" width="720" alt="Windows 浏览器中的只读快照，第 4 轮已读，后面有三轮未读和两轮待跟进" /></p>
@@ -54,4 +55,4 @@
 
 ## 验证范围
 
-[自动检查](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)验证五个命令入口、原生文件选择与取消、独立浏览器、临时用户下的 CLI 注册和恢复。**[待验证]** Windows 客户端内的权限提示、[侧栏加载](https://antigravity.google/docs/sidecars/)与系统下载保存对话框。反馈时请附版本、操作步骤和公开样例，勿附个人日志。Windows 预览不提供 AI、主聊天跳转、模型跟随或应用内更新。
+[自动检查](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)验证五个命令入口、原生文件选择与取消、浏览器双页刷新、草稿下载和两种旧版的 CLI 升级与恢复。**[待验证]** Windows 客户端内的权限提示、[侧栏加载](https://antigravity.google/docs/sidecars/)与系统下载保存对话框。反馈时请附版本、操作步骤和公开样例，勿附个人日志。Windows 预览不提供 AI、主聊天跳转、模型跟随或应用内更新。

@@ -18,7 +18,7 @@ function section(source,from,to) {
 }
 const render=vm.runInNewContext([
   section(app,'const esc =','const CHANGE_LABEL'),
-  section(app,'const state =','function writeBookmarkRecord'),
+  section(app,'const state =','const contains ='),read('marks.js'),
   section(app,'const contains =','function renderBanners'),
   section(features,'const smart =','const stale ='),
   read('conversation.js'),

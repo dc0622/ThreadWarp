@@ -46,7 +46,9 @@ const STATIC_ROUTES = new Map([
 
 // The native plugin:// view needs a classic script. Embed only these local, static
 // sources, keeping the clipboard helper identical to the one covered by Node tests.
-function readStaticAsset(asset, nativeUpdates=false, offlineReader=windows, readerSnapshot=false) {
+function readStaticAsset(asset, {
+  nativeUpdates=false, offlineReader=windows, readerSnapshot=false, readerCanRefresh=false, windowsExample=false,
+} = {}) {
   if (!asset.bundle) return readFileSync(asset.file);
   return [
     "(() => { 'use strict';",
@@ -56,12 +58,17 @@ function readStaticAsset(asset, nativeUpdates=false, offlineReader=windows, read
     'const nativeEnhanced='+JSON.stringify(nativeUpdates)+';',
     'const offlineReader='+JSON.stringify(offlineReader)+';',
     'const readerSnapshot='+JSON.stringify(readerSnapshot)+';',
+    'const readerCanRefresh='+JSON.stringify(readerCanRefresh)+';',
+    'const windowsExample='+JSON.stringify(windowsExample)+';',
     copyLightQuoteWithVerify.toString(),
     modelKey.toString(),
     computeDeltaSinceTurn.toString(),
+    readFileSync(join(WEB_DIR,'follow-up.js'),'utf8'),
     readFileSync(join(WEB_DIR,'export.js'),'utf8'),
     readFileSync(join(WEB_DIR,'features.js'),'utf8'),
     readFileSync(join(WEB_DIR,'conversation.js'),'utf8'),
+    readFileSync(join(WEB_DIR,'marks.js'),'utf8'),
+    readFileSync(join(WEB_DIR,'session.js'),'utf8'),
     readFileSync(join(WEB_DIR,'reading.js'),'utf8'),
     readFileSync(join(WEB_DIR,'resume.js'),'utf8'),
     readFileSync(join(WEB_DIR,'updates.js'),'utf8'),
@@ -163,13 +170,16 @@ export function createRecapService({
   lockDefaultConversation = false,
   clipboardWriter = writeSystemClipboard,
   allowModel = false, native = false, desktop = null,
-  offlineReader = false, snapshot = null,
+  offlineReader = false, snapshot = null, reloadSnapshot = null,
 } = {}) {
   offlineReader = windows || offlineReader === true;
   const pinnedId = lockDefaultConversation && isValidConversationId(defaultConversationId) ? defaultConversationId.trim() : '';
   if (snapshot !== null && (!offlineReader || native || allowModel || !pinnedId ||
       snapshot.conversationId !== pinnedId || snapshot.ok !== true || !Array.isArray(snapshot.turns))) {
     throw new Error('A snapshot requires one locked offline conversation.');
+  }
+  if (reloadSnapshot !== null && (!snapshot || typeof reloadSnapshot !== 'function')) {
+    throw new Error('A refresh requires a locked offline snapshot.');
   }
   if (offlineReader) allowModel = false;
   const recapCache = new RecapCache(16);
@@ -257,6 +267,10 @@ export function createRecapService({
       };
     }
 
+    return analyzeRecap(parsed, params);
+  }
+
+  function analyzeRecap(parsed, params) {
     const forceRebuild = params.force === '1' || params.force === 'true';
     const recap = { ...recapCache.analyze(parsed, { forceRebuild }), usage:usageEstimate(parsed), summaryScope:summaryScope(parsed) };
     const sinceTurn = params.sinceTurn !== undefined && params.sinceTurn !== '' ? Number(params.sinceTurn) : null;
@@ -265,10 +279,38 @@ export function createRecapService({
     return {
       ok: true,
       state: 'ready',
-      conversationId: idRes.conversationId,
+      conversationId: parsed.conversationId,
       recap,
       deltaSinceBookmark,
     };
+  }
+
+  function handleRefresh(params = {}) {
+    const failure = (state, error) => ({ ok: false, state, conversationId: pinnedId, error });
+    if (params.conversationId !== pinnedId) return failure('cross_session_blocked', '请选择当前阅读页。');
+    const { fingerprint, sinceTurn } = params;
+    const validFingerprint = value => typeof value === 'string' && /^[a-f0-9]{16}$/.test(value);
+    if (Object.keys(params).some(k => !['conversationId','fingerprint','sinceTurn'].includes(k)) ||
+        !validFingerprint(fingerprint) ||
+        (sinceTurn !== undefined && (!['string','number'].includes(typeof sinceTurn) ||
+          !/^[1-9]\d*$/.test(sinceTurn) || !Number.isSafeInteger(Number(sinceTurn))))) {
+      return failure('invalid_refresh', '请从当前阅读页刷新文件。');
+    }
+    try {
+      // Another tab may have refreshed already. Catch up without reading the
+      // file again, even if the earlier response never reached the browser.
+      if (fingerprint !== snapshot.fingerprint) return { ...analyzeRecap(snapshot, params), resynced: true };
+      const next = reloadSnapshot();
+      if (next?.ok === false && ['snapshot_unavailable','snapshot_incomplete','snapshot_replaced'].includes(next.state))
+        return failure(next.state, next.error);
+      if (next?.ok === true && next.conversationId === pinnedId && Array.isArray(next.turns) && next.turns.length &&
+          next.stats?.malformedLines === 0 && validFingerprint(next.fingerprint)) {
+        const result = analyzeRecap(next, params);
+        snapshot = next;
+        return result;
+      }
+    } catch { /* Keep every route on the previous snapshot. Never return a path or raw error. */ }
+    return failure('snapshot_unavailable', '刷新失败，请稍后再试。');
   }
 
   function handleOriginal(params = {}) {
@@ -509,7 +551,7 @@ export function createRecapService({
     };
   }
 
-  return { handleIndex, handleRecap, handleOriginal, handleCopy, handleHealth, handleCompat, handleAssist, recapCache };
+  return { handleIndex, handleRecap, handleRefresh: reloadSnapshot ? handleRefresh : null, handleOriginal, handleCopy, handleHealth, handleCompat, handleAssist, recapCache };
 }
 
 async function tryLoadSidecarSdk() {
@@ -550,8 +592,8 @@ export async function startStandaloneServer({
   defaultConversationId = '',
   lockDefaultConversation = false,
   allowFixtureModel = false,
-  offlineReader = false,
-  snapshot = null,
+  offlineReader = false, windowsExample = false,
+  snapshot = null, reloadSnapshot = null,
 } = {}) {
   offlineReader = windows || offlineReader === true;
   if (snapshot !== null && allowFixtureModel) throw new Error('A snapshot cannot enable inference.');
@@ -562,8 +604,12 @@ export async function startStandaloneServer({
   }
   if (defaultConversationId && !isValidConversationId(defaultConversationId)) throw new Error('Invalid conversation.');
   if (defaultConversationId) lockDefaultConversation = true;
-  const service = createRecapService({ appDataDir, defaultConversationId, lockDefaultConversation, offlineReader, snapshot,
+  const service = createRecapService({ appDataDir, defaultConversationId, lockDefaultConversation, offlineReader, snapshot, reloadSnapshot,
     allowModel: !offlineReader && allowFixtureModel === true && Boolean(defaultConversationId) && realRequestedAppData !== realDefaultAppData });
+  const readerSnapshot = Boolean(snapshot);
+  const readerCanRefresh = Boolean(service.handleRefresh);
+  const view = {offlineReader,readerSnapshot,readerCanRefresh,
+    windowsExample:windowsExample===true && offlineReader && !readerSnapshot};
   const server = createServer(async (req, res) => {
     try {
       let url;
@@ -571,7 +617,8 @@ export async function startStandaloneServer({
       catch { res.writeHead(400).end(); return; }
       const pathName = url.pathname;
 
-      const dataRoute = ['/api/index', '/api/recap', '/api/original', '/api/copy', '/api/assist', '/api/compat'].includes(pathName);
+      const dataRoute = ['/api/index', '/api/recap', '/api/original', '/api/copy', '/api/assist', '/api/compat'].includes(pathName) ||
+        (readerCanRefresh && pathName === '/api/refresh');
       if (dataRoute && (req.headers.host !== '127.0.0.1:' + server.address().port ||
         req.headers.origin !== 'http://' + req.headers.host ||
         !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))) {
@@ -598,7 +645,7 @@ export async function startStandaloneServer({
           headers['X-Frame-Options'] = 'DENY';
         }
         res.writeHead(200, headers);
-        res.end(readStaticAsset(asset,false,offlineReader,Boolean(snapshot)));
+        res.end(readStaticAsset(asset,view));
         return;
       }
 
@@ -624,6 +671,7 @@ export async function startStandaloneServer({
       else if (pathName === '/api/compat') payload = service.handleCompat(params);
       else if (pathName === '/api/index') payload = service.handleIndex(params);
       else if (pathName === '/api/recap') payload = service.handleRecap(params);
+      else if (readerCanRefresh && pathName === '/api/refresh') payload = service.handleRefresh(params);
       else if (pathName === '/api/original') payload = service.handleOriginal(params);
       else if (pathName === '/api/copy') payload = service.handleCopy(params);
       else if (pathName === '/api/assist') payload = await service.handleAssist(params);
@@ -651,7 +699,13 @@ export async function startStandaloneServer({
     port: addr.port,
     baseUrl: `http://127.0.0.1:${addr.port}`,
     service,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    close: () => new Promise((resolve) => {
+      // This standalone reader is being stopped by its owner or its timer.
+      // Stop accepting connections first, then release any browser sockets
+      // still waiting on this view so cleanup never depends on closing a tab.
+      server.close(() => resolve());
+      server.closeAllConnections();
+    }),
   };
 }
 
@@ -690,7 +744,7 @@ async function boot() {
       app.page(route, () => {
         const headers = { 'Cache-Control': 'no-store' };
         if (route === '/' || route === '/index.html') headers['Content-Security-Policy'] = CSP_HEADER;
-        return new sdk.Response(readStaticAsset(asset,nativeUpdates), { contentType: asset.contentType, headers });
+        return new sdk.Response(readStaticAsset(asset,{nativeUpdates}), { contentType: asset.contentType, headers });
       });
     }
 

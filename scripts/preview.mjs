@@ -29,7 +29,7 @@ export const walkthroughRows = example.flatMap(([question,answer],i)=>[
   ...(answer?[{step_index:2*i+1,status:'DONE',source:'MODEL',type:'PLANNER_RESPONSE',content:answer}]:[]),
 ]);
 
-export async function startPreview() {
+export async function startPreview({windowsKit=false}={}) {
   const root=mkdtempSync(join(realpathSync(tmpdir()),'threadwarp-preview-'));
   const id=randomUUID();
   const dir=join(root,'brain',id,'.system_generated','logs');
@@ -43,7 +43,7 @@ export async function startPreview() {
   try {
     mkdirSync(dir,{recursive:true,mode:0o700});
     writeFileSync(join(dir,'transcript_full.jsonl'),walkthroughRows.map(r=>JSON.stringify(r)).join('\n')+'\n',{mode:0o600,flag:'wx'});
-    server=await startStandaloneServer({appDataDir:root,defaultConversationId:id,offlineReader:true});
+    server=await startStandaloneServer({appDataDir:root,defaultConversationId:id,offlineReader:true,windowsExample:windowsKit});
     return {url:server.baseUrl+'/?conversationId='+id,close};
   } catch (error) {
     await close();

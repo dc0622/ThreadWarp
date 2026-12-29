@@ -36,7 +36,7 @@ using System.Text;
 using System.Windows.Forms;
 
 public static class ThreadWarpPickerTest {
-    const string Title = "ThreadWarp - Open an Antigravity transcript";
+    static readonly string Title = Environment.GetEnvironmentVariable("TW_TITLE");
     const uint BM_CLICK = 0x00F5;
     delegate bool WindowCallback(IntPtr window, IntPtr state);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
@@ -155,9 +155,15 @@ $refs = @('System.dll', [Windows.Forms.Timer].Assembly.Location)
 $driverSource = [IO.File]::ReadAllText([IO.Path]::Combine($env:TMPDIR, 'Picker.cs'))
 [IO.File]::AppendAllText($env:TW_TRACE, "compiling-driver`n")
 Add-Type -TypeDefinition $driverSource -ReferencedAssemblies $refs
+[Threading.Thread]::CurrentThread.CurrentUICulture = [Globalization.CultureInfo]::GetCultureInfo($env:TW_UI)
 [ThreadWarpPickerTest]::Start($env:TW_FILE, ($env:TW_ACTION -eq 'cancel'))
 '@
-$command = $setup + "`n" + $picker + "`n[ThreadWarpPickerTest]::Finish()"
+$finish = @'
+[ThreadWarpPickerTest]::Finish()
+if ($picker.Filter -cne $env:TW_FILTER) { throw 'Unexpected JSONL filter.' }
+if ($picker.InitialDirectory -cne [string]$env:TW_INITIAL) { throw 'Unexpected starting folder.' }
+'@
+$command = $setup + "`n" + $picker + "`n" + $finish
 $parseErrors = $null
 $null = [Management.Automation.Language.Parser]::ParseInput($command, [ref]$null, [ref]$parseErrors)
 if ($parseErrors.Count) { throw 'Invalid picker PowerShell script.' }
@@ -172,7 +178,24 @@ if ($InspectOnly) {
 $work = Join-Path $env:RUNNER_TEMP ('tw-picker-' + [guid]::NewGuid().ToString('N'))
 $selected = Join-Path $work "样例 第七轮 & # [T7] 100% O'Brien (`$1).jsonl"
 $exe = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
-function Test-PickerAction([string]$Action) {
+function Test-PickerAction([string]$Action, [string]$Language, [string]$Scenario) {
+    $case = "$Language-$Scenario-$Action"
+    $profileRoot = Join-Path $work $case
+    $null = [IO.Directory]::CreateDirectory($profileRoot)
+    $initial = ''
+    $expected = $selected
+    $entry = $selected
+    if ($Scenario -ne 'fallback') {
+        $initial = Join-Path $profileRoot '.gemini\antigravity\brain'
+        $null = [IO.Directory]::CreateDirectory($initial)
+        if ($Scenario -eq 'default') {
+            # The basename alone only resolves in the expected starting folder.
+            $entry = 'transcript_full.jsonl'
+            $expected = Join-Path $initial $entry
+            [IO.File]::Copy($selected, $expected)
+        }
+    }
+    $zh = $Language -eq 'zh-CN'
     $info = [Diagnostics.ProcessStartInfo]::new($exe)
     $info.WorkingDirectory = $work
     $info.UseShellExecute = $false
@@ -186,14 +209,17 @@ function Test-PickerAction([string]$Action) {
     foreach ($key in @('SystemRoot','SystemDrive','WINDIR','ComSpec','ProgramFiles','ProgramData')) {
         $info.Environment[$key] = [Environment]::GetEnvironmentVariable($key)
     }
-    foreach ($key in @('TEMP','TMP','TMPDIR','HOME','APPDATA','LOCALAPPDATA','USERPROFILE')) {
-        $info.Environment[$key] = $work
-    }
+    foreach ($key in @('TEMP','TMP','TMPDIR')) { $info.Environment[$key] = $work }
+    foreach ($key in @('HOME','APPDATA','LOCALAPPDATA','USERPROFILE')) { $info.Environment[$key] = $profileRoot }
+    $info.Environment['TW_UI'] = $Language
+    $info.Environment['TW_TITLE'] = if ($zh) { 'ThreadWarp - 打开 Antigravity 对话日志' } else { 'ThreadWarp - Open an Antigravity transcript' }
+    $info.Environment['TW_FILTER'] = if ($zh) { 'Antigravity 对话日志 (*.jsonl)|*.jsonl' } else { 'Antigravity transcript (*.jsonl)|*.jsonl' }
+    $info.Environment['TW_INITIAL'] = $initial
     $info.Environment['PATH'] = (Join-Path $env:SystemRoot 'System32')
     $info.Environment['RECAP_DISABLE_OS_CLIPBOARD'] = '1'
-    $info.Environment['TW_FILE'] = $selected
+    $info.Environment['TW_FILE'] = $entry
     $info.Environment['TW_ACTION'] = $Action
-    $trace = Join-Path $work ($Action + '.trace')
+    $trace = Join-Path $work ($case + '.trace')
     $info.Environment['TW_TRACE'] = $trace
     $process = [Diagnostics.Process]::Start($info)
     $bytes = [IO.MemoryStream]::new()
@@ -208,11 +234,12 @@ function Test-PickerAction([string]$Action) {
         # The trace contains control IDs and fixed milestones only. Never print
         # stderr, which can contain a full path from PowerShell or a compiler.
         $stages = if (Test-Path -LiteralPath $trace) { Get-Content -LiteralPath $trace } else { 'no-start' }
-        Write-Host "Picker $Action -- $($stages -join ', ')"
+        Write-Host "Picker $case -- $($stages -join ', ')"
         if (!$finished) { throw "Native picker exceeded the time limit for $Action." }
         if (!$output.Wait(3000) -or !$errors.Wait(3000)) { throw "Picker $Action stream timeout." }
         if ($process.ExitCode -ne 0 -or $errors.Result) { throw "Picker $Action failed (exit $($process.ExitCode))." }
-        $expected = if ($Action -eq 'open') { $selected } else { '' }
+        if ((Get-FileHash -LiteralPath $expected).Hash -cne $before) { throw "Sample changed for $case." }
+        if ($Action -eq 'cancel') { $expected = '' }
         if ([Convert]::ToBase64String($bytes.ToArray()) -cne
             [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($expected))) {
             throw "Unexpected picker output for $Action."
@@ -234,10 +261,14 @@ try {
         content = "<USER_REQUEST>`n$($last.Groups[1].Value)`n</USER_REQUEST>" }
     [IO.File]::WriteAllText($selected, ($row | ConvertTo-Json -Compress) + "`r`n")
     $before = (Get-FileHash -LiteralPath $selected).Hash
-    Test-PickerAction 'open'
-    Test-PickerAction 'cancel'
+    Test-PickerAction 'open'   'en-US' 'fallback'
+    Test-PickerAction 'cancel' 'zh-CN' 'fallback'
+    Test-PickerAction 'open'   'zh-CN' 'default'
+    Test-PickerAction 'open'   'en-US' 'custom'
+    Test-PickerAction 'cancel' 'en-US' 'default'
     if ((Get-FileHash -LiteralPath $selected).Hash -cne $before) { throw 'Sample changed.' }
     [ordered]@{ platform = 'win32'; nativeDialog = 'OpenFileDialog'; unicodePathExact = $true;
+        languages = @('zh-CN','en-US'); initialFolder = $true; fallback = $true; customPath = $true
         cancelBytes = 0; sampleUnchanged = $true } | ConvertTo-Json -Compress
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force

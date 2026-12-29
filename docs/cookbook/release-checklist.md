@@ -70,7 +70,7 @@ git rev-parse HEAD
 
 核对该提交的 **Verify ThreadWarp**，确认 Ubuntu 两个 Node 版本和 Windows 作业均通过。
 
-Windows 作业从 Ubuntu 的 Node 24 作业接收标准包、Windows 包和清单。核对 `win32` 的六组用例、五个入口、选取和取消、下载与预览一致、模型和页面外部请求为零、CLI 新装升级与恢复。比对 ZIP 摘要，差异须逐项排查。按[Windows 预览说明](windows-preview.md)单独记录宿主验证范围。
+Windows 作业从 Ubuntu 的 Node 24 作业接收标准包、Windows 包和清单。核对 `win32` 的六组用例、五个入口、选取和取消、双页刷新、简报与所选草稿下载、模型和页面外部请求为零、两个旧版分别通过 CLI 安装升级与恢复。比对 ZIP 摘要，差异须逐项排查。按[Windows 预览说明](windows-preview.md)单独记录宿主验证范围。
 
 确认提交与验收源码一致后在干净工作树创建带注释标签。
 

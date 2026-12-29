@@ -1,6 +1,7 @@
 const smart = {offline:typeof offlineReader==='boolean' && offlineReader,panel:'',model:'follow',live:'',liveChecked:false,ambiguous:false,list:[],desktop:null,quickSeq:0,fastLoading:false,reviewTurns:new Set(),livePending:false,liveTime:0,entriesModel:null,pairs:new Map(),mode:'smart',
   results:null,searchBack:null,job:null,stopping:false,noticeFor:'',readingTarget:0,readRevision:0,sequence:0,source:null,drawerSource:null,selection:null,notice:'',issues:[],
   snapshot:typeof readerSnapshot==='boolean' && readerSnapshot,
+  canRefresh:typeof readerCanRefresh==='boolean' && readerCanRefresh,
   pendingOnly:false,viewScroll:{},liveGen:0,cacheGen:0,retryLiveCache:false,toast:0,identity:0,menuOwner:null,query:'',local:false,jumpSeq:0,modelGen:0};
 const stale = () => new DOMException('会话已改变','AbortError');
 const sleepUI = ms => new Promise(r=>setTimeout(r,ms));
@@ -190,7 +191,13 @@ function closePanel() {
 }
 function setPanel(kind,owner) {
   closeKeyword();
-  if (smart.panel==='export' && kind!=='export') ++state.copySeq;
+  if (smart.panel==='export' && kind!=='export') {
+    clearDraftChoice();
+    if (state.exportDraft) {
+      state.exportDraft=false;
+      setExportSource(false);
+    }
+  }
   if (kind) window.__twCloseEnhanced?.();
   if (smart.panel==='compat' && kind!=='compat') $('compat-fold').open=smart.compatWasOpen;
   if (kind==='compat' && smart.panel!=='compat') smart.compatWasOpen=$('compat-fold').open;
@@ -871,6 +878,14 @@ async function startJob(action,focus=0,sinceTurn=0) {
 }
 
 function installFeatures() {
+  const skip=$('skip-tools');
+  const english=/^en\b/i.test(navigator.language);
+  skip.hidden=false;
+  skip.onclick=()=>$('rail').querySelector('[data-view]').focus();
+  if (english) {
+    skip.lang='en';
+    skip.textContent='Skip to tools';
+  }
   if (smart.offline) {
     document.documentElement.dataset.reader='offline';
     smart.mode='literal';
@@ -878,15 +893,32 @@ function installFeatures() {
     $('drawer-host').hidden=true;
     const label=$('reader-label');
     label.hidden=false;
+    if (typeof windowsExample==='boolean' && windowsExample) {
+      const note=$('example-note');
+      note.hidden=false;
+      label.querySelector('span').textContent=english?'Sample':'公开样例';
+      if (english) {
+        note.lang='en';
+        note.querySelector('summary').textContent='How to use Read.cmd';
+        note.querySelector('p').textContent='Run Read.cmd in the extracted folder. Paste the default location into the file picker’s address bar.';
+        note.querySelector('p:last-child').textContent='Open your conversation folder, then .system_generated\\logs. Choose transcript_full.jsonl (up to 96 MiB).';
+      }
+    }
     if (smart.snapshot) {
       label.querySelector('span').textContent='只读快照';
       label.setAttribute('aria-describedby','snapshot-note');
       $('snapshot-note').hidden=false;
       $('btn-refresh').hidden=true;
+      if (smart.canRefresh) {
+        $('refresh-file').hidden=false;
+        $('refresh-file').title='只重读本次选择的文件，不会自动同步';
+        $('snapshot-help').textContent='已读和收藏仅在此标签页有效。换文件请用 Read.cmd。';
+      }
     }
     label.setAttribute('aria-label',label.textContent+' · 本机自检');
-    if (/^en\b/i.test(navigator.language)) {
-      label.title=smart.snapshot?'Read-only snapshot · Click for local diagnostics. Reopen Read.cmd to load changes.':
+    if (english) {
+      label.title=smart.canRefresh?'Read-only snapshot · Click for local diagnostics. Use 刷新文件 to reload the selected file.':
+        smart.snapshot?'Read-only snapshot · Click for local diagnostics. Reopen Read.cmd to load changes.':
         'Offline reader · Click for local diagnostics. No AI calls.';
     }
     $('btn-export').title='导出 Markdown 与离线自检 · ?';

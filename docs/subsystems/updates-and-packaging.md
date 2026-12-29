@@ -37,7 +37,7 @@
 | [Windows 套件](../../scripts/package-windows.py) | 标准插件的运行文件、清单、升级指纹、五个入口与本地阅读器 |
 | [源码包](../../scripts/package-source.py) | 源码、测试、公开文档、审核过的截图及[指定范围的决策笔记](../AGENTS.md) |
 
-[Windows 安装器](../../scripts/windows/manage-windows.mjs)通过用户目录中的官方 CLI 注册插件。替换前核对版本、启用状态和文件指纹，在解压目录的 `.local-backups` 中保留恢复记录和原版。恢复要求目录、注册实例和启用状态相符。中断后先查状态，按 [Windows 指南](../cookbook/windows-preview.md)恢复。
+[Windows 安装器](../../scripts/windows/manage-windows.mjs)通过用户目录中的官方 CLI 注册插件。替换前核对版本、启用状态和文件指纹，在解压目录的 `.local-backups` 中保留恢复记录和原版。恢复要求目录、注册实例和启用状态相符。中断后先查状态，按 [Windows 指南](../cookbook/windows-preview.md)恢复。[原生检查](../../scripts/windows/check-native.mjs)为每个已登记的升级基线分别创建临时用户，比较安装和回退的检查结果。
 
 [版本准备工具](../../scripts/prepare-next.mjs)从可信的本地 Git 标签计算上版插件指纹。完整仓库涉及八个文件，包含两份版本配置、五份说明和 `scripts/manage.mjs`。维护者另写[变更记录](../../CHANGELOG.md)。四个包固定条目时间与权限，按[发布清单](../cookbook/release-checklist.md)验证构建、升级、恢复和正式附件。
 
