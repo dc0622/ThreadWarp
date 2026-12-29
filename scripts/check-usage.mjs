@@ -176,8 +176,10 @@ try {
   }
   check('自选范围严格按轮号核对，拒绝未答、越界、无效范围和非预约任务，32 种组合逐字比较提交材料',agyStats.requests===0);
   // Empty model evidence can still yield a useful local paragraph, never a verified AI turn.
-  const web=fs.readFileSync(join(pane,'web/follow-up.js'),'utf8');
-  const {summaryCounts,summaryBreakdown}=runInNewContext(web+'\n;({summaryCounts,summaryBreakdown})');
+  const web=fs.readFileSync(join(pane,'web/review-status.js'),'utf8');
+  const status={smart:{model:'one',entriesModel:{id:'one'},pairs:new Map()},state:{recap:five.recap}};
+  const {summaryCounts,summaryBreakdown,summaryCoverage,unverifiedSelection,summaryReuse}=runInNewContext(
+    web+'\n;({summaryCounts,summaryBreakdown,summaryCoverage,unverifiedSelection,summaryReuse})',status);
   const batches=summaryBatches(parsed.turns,{selectedTurns:[1,2,3,4]});
   const gather=summaryResults(parsed.turns,batches);
   const fallback=summaryDisplay(batches.flatMap(batch=>gather.commit(batch,{turns:[]})));
@@ -190,6 +192,29 @@ try {
     {pairs:[local,answered],partial:true,localCount:1},{pairs:[answered],partial:true,needsReview:true}],1);
   check('混合补充和仅本地摘录分开，完整问答只记一次',
     summaryBreakdown(mixed)==='AI 已核对 1 轮 · 含本地摘录 1 轮 · 仅本地摘录 1 轮 · 待核对 2 轮');
+  const checkedTurn={turn:2,pairs:[answered],turnFingerprint:five.recap.turnSummaries[1].turnFingerprint};
+  const retryEntries=[checkedTurn,{turn:3,pairs:[local],partial:true,localCount:1},
+    {turn:4,pairs:[local,answered],partial:true,localCount:1}];
+  for (const e of retryEntries) status.smart.pairs.set(e.turn,e);
+  const picked=[1,2,3,4];
+  assert.equal(summaryCoverage(picked),1);
+  assert.equal(summaryCoverage([1,3,4]),0);
+  assert.deepEqual([...unverifiedSelection(picked,retryEntries)],[1,3,4]);
+  assert.deepEqual([...unverifiedSelection([2,4],retryEntries)],[4]);
+  assert.deepEqual([...unverifiedSelection([2],[])],[2]);
+  status.smart.model='two';
+  assert.equal(summaryCoverage(picked),0);
+  status.smart.model='one';
+  status.state.pendingNewTurns=true;
+  assert.equal(summaryCoverage(picked),0);
+  status.state.pendingNewTurns=false;
+  status.smart.pairs.set(2,{...checkedTurn,turnFingerprint:'outdated'});
+  check('已核对比例限定当前模型、原文和范围，复查仅保留本次未完整核对的轮次',summaryCoverage(picked)===0);
+  const receipt={state:'done',totalTurns:1,reused:1,entries:[checkedTurn],planned:0,done:0};
+  assert.equal(summaryReuse(receipt),' · 复用 1 轮，未发起模型推理');
+  for (const change of [{state:'partial'},{state:'cancelled'},{planned:1},{done:1},{entries:[]},{totalTurns:2}])
+    assert.equal(summaryReuse({...receipt,...change}),' · 复用 1 轮');
+  check('只有全量命中且完成的零批次任务标明未发起模型推理',summaryReuse({...receipt,reused:0})==='');
   const blocked=createRecapService({appDataDir,defaultConversationId:a,lockDefaultConversation:true,allowModel:false});
   check('固定会话拒绝跨会话读取',blocked.handleRecap({conversationId:b}).state==='cross_session_blocked');
   const long=sample(5);

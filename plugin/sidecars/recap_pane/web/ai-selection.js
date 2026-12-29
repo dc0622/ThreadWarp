@@ -68,7 +68,9 @@ function bindAISelection() {
       inspect('已读位置或原文已变，请重新选择。');
     }
     const count=pending.turns.length;
-    $('model-usage').textContent='只提交所选问答的可见文字，不附带文件。可复用已核对结果，长文可能分批使用账号额度。';
+    const verified=summaryCoverage(pending.turns);
+    $('model-usage').textContent='只提交所选问答的可见文字，不附带文件。'+
+      (verified?'已核对 '+verified+'/'+count+' 轮，结果可复用。重新请求会使用账号额度。':'可复用已核对结果，长文可能分批使用账号额度。');
     submit.textContent=count?'只复盘所选 '+count+' 轮':'只复盘所选';
     submit.disabled=!count || checking || smart.stopping || !!smart.job;
   }
@@ -122,20 +124,38 @@ function bindAISelection() {
     }
     void startJob('summary',0,pending.base,pending);
   };
-  function result(turns) {
+  function result(turns,entries) {
     const range=select(turns);
+    const retry=unverifiedSelection(turns,entries);
+    const review=retry.length?'<button id="summary-recheck" type="button" title="预览所选范围内仍需核对的问答，确认后才会复盘">选出待复查的 '+retry.length+' 轮</button>':'';
     const jump=turns.length<=6 ?
       turns.map(n=>'<button type="button" data-jump-turn="'+n+'">'+smallLabel(n)+'</button>').join('') :
       '<select id="summary-jump" aria-label="回看所选轮次"><option value="">跳至所选轮次</option>'+
       turns.map(n=>'<option value="'+n+'">'+smallLabel(n)+'</option>').join('')+'</select>';
     const html='<div class="summary-jumps" role="group" aria-label="回看本次所选轮次">'+
-      '<button id="summary-export" type="button" aria-label="预览所选 '+turns.length+' 轮的 Markdown">导出所选</button>'+jump+'</div>';
-    return {range,html,fingerprint:state.recap.fingerprint};
+      '<button id="summary-export" type="button" aria-label="预览所选 '+turns.length+' 轮的 Markdown">导出所选</button>'+review+jump+'</div>';
+    return {range,retry,html,fingerprint:state.recap.fingerprint};
+  }
+  function currentResult() {
+    const item=smart.selectedResult;
+    if (item && item.fingerprint===state.recap?.fingerprint && !state.pendingNewTurns &&
+        state.boundConvId===readBoundConversationId()) return item;
+    toast('对话已变化，请刷新后再选择。');
+  }
+  function recheck(button) {
+    const item=currentResult();
+    if (!item?.retry.length || smart.job || smart.stopping) return;
+    // Prefill only. A moved bookmark may further restrict the preview.
+    setPanel('model',button);
+    toggle(true);
+    input.value=select(item.retry);
+    inspect();
+    sync();
+    input.focus();
   }
   function openExport(button) {
-    const item=smart.selectedResult;
-    if (!item || item.fingerprint!==state.recap?.fingerprint || state.pendingNewTurns ||
-        state.boundConvId!==readBoundConversationId()) return toast('对话已变化，请刷新后再选择。');
+    const item=currentResult();
+    if (!item) return;
     state.exportDraft=false;
     state.exportScope='custom';
     $('export-range').value=item.range;
@@ -145,5 +165,5 @@ function bindAISelection() {
     $('export-preview').open=true;
     renderExportPreview();
   }
-  return {sync,result,openExport,close:()=>toggle(false),get active(){return active;}};
+  return {sync,result,recheck,openExport,close:()=>toggle(false),get active(){return active;}};
 }

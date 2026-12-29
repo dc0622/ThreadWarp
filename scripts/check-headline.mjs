@@ -21,7 +21,7 @@ const render=vm.runInNewContext([
   section(app,'const state =','const contains ='),read('marks.js'),
   section(app,'const contains =','function renderBanners'),
   section(features,'const smart =','const stale ='),
-  read('follow-up.js'),read('conversation.js'),read('resume.js'),
+  read('review-status.js'),read('follow-up.js'),read('conversation.js'),read('resume.js'),
   `(recap,pairs,tier,pendingOnly,query)=>{
     Object.assign(state,{recap,links:[],tier,query});Object.assign(smart,{pairs,pendingOnly});
     return {html:renderChatView(),refs:state.links,outline:resumeOutline({turns:recap.turnSummaries.slice(1),updates:new Map()})};

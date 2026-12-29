@@ -64,6 +64,7 @@ function readStaticAsset(asset, {
     copyLightQuoteWithVerify.toString(),
     modelKey.toString(),
     computeDeltaSinceTurn.toString(),
+    readFileSync(join(WEB_DIR,'review-status.js'),'utf8'),
     readFileSync(join(WEB_DIR,'follow-up.js'),'utf8'),
     browserReport ? readFileSync(join(WEB_DIR,'report.js'),'utf8') : '',
     readFileSync(join(WEB_DIR,'export.js'),'utf8'),

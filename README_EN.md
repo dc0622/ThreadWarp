@@ -46,7 +46,9 @@ If a single turn covers several questions, choose **复盘这轮** in the Mac pa
 3. Click a turn number to check the original audit or production verification claim. Choose **导出所选** to preview those turns in Markdown.
 4. Choose **查看追问草稿**. The draft also skips turn 7. If several questions are listed, use **选问题** to keep only the production check from turn 6. Drafting runs locally without another model call.
 
-**AI 已核对** means the summary has matching source lines. Check the original text for local excerpts (**仅本地摘录**) and unresolved matches (**待核对**). Verifying a production claim still requires test evidence.
+**A few turns still need review?** Choose **选出待复查的 N 轮** to fill in those turn numbers. The list includes partial matches and turns with local excerpts. Edit the list before confirming a new recap. Opening the list sends no request.
+
+**已核对 2/3 轮** means two of the three turns have complete source matches for the current model. A production claim still needs test evidence. A new request can use your quota. The pane shows **未发起模型推理** only when the whole result came from the cache and the run processed zero batches.
 
 | Action | What goes to the model |
 | --- | --- |
@@ -56,7 +58,7 @@ If a single turn covers several questions, choose **复盘这轮** in the Mac pa
 | Full · 显示全部 → AI 复盘 | All visible questions with final answers |
 | Search · AI 语义 | Query plus visible questions, answers and progress across the **whole chat**, including hidden turns |
 
-**只看新增** limits regular, selected and quick recaps. Other filters only change the display. Quick mode changes the recap model independently of the main chat. Batch estimates assume an empty cache. Reusing checked results can reduce calls. Stopping cancels future work, though submitted batches may still count against your quota.
+**只看新增** limits regular, selected and quick recaps. Other filters only change the display. Quick mode changes the recap model independently of the main chat. Batch estimates assume an empty cache. A long reply can take several batches. Stopping cancels future work, though submitted batches may still count against your quota.
 
 ## Try the seven-turn example
 

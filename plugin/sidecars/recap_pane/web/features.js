@@ -414,16 +414,20 @@ function renderTools() {
   const unknown=tier && smart.liveChecked && !smart.live;
   const usage=state.recap?.usage;
   const bm=selectedSummaryBase();
-  const batches=state.sinceBookmark ? (bm?incrementalScope(bm).batches:0) : usage?.summary;
+  const scope=state.sinceBookmark ? (bm?incrementalScope(bm):{eligible:[],batches:0}) : state.recap?.summaryScope;
+  const batches=state.sinceBookmark ? scope.batches : usage?.summary;
+  const verified=busy?0:summaryCoverage(scope?.eligible);
+  const coverage=verified?'已核对 '+verified+'/'+scope.eligible.length+' 轮':'';
   const multi=(n,range='全量')=>n>1?range+'预计 '+n+' 批':n===null?'长对话可能分多批':'';
   const plan=bm?(batches===1?'新增预计 1 批':batches===0?'新增暂无答复':multi(batches,'新增')):
     batches===1?'全量预计 1 批':multi(batches);
   const lookup=multi(usage?.search);
   const range=bm?'第 '+bm+' 轮之后有最终答复的':'当前会话的';
   const estimate=$('batch-estimate');
-  estimate.hidden=busy || !plan;
-  estimate.textContent=plan;
-  estimate.title='按未使用缓存的文字量估算，实际调用会扣除已复用的批次。';
+  estimate.hidden=busy || !(coverage || plan) || !!smart.aiSelection?.active;
+  estimate.textContent=coverage || plan;
+  estimate.title=(coverage?(bm?'新增':'全部')+'有最终答复的问答中，'+coverage+'。':'')+
+    '预计批数按首次复盘估算。可复用同一模型的核对结果，缓存失效后会重新请求。';
   $('model-label').textContent=connecting?'正在连接主窗口 · 可指定模型':checking?'正在识别当前模型…':unknown && smart.ambiguous?'多个窗口 · 请手选模型':unknown?('请手选模型'+(recent?' · 最近回复（仅参考）'+recent:'')):
     (tier?'跟随当前对话':'指定')+(name?' · '+name:'');
   $('model-label').title=$('model-label').textContent+'。更换模型。点击 AI 操作会使用 Antigravity 账号额度。';
@@ -467,9 +471,14 @@ function renderTools() {
       (!busy && (checking || (global && batches===0)));
     if(b.dataset.assist==='search')b.title=searchUsage;
     else if (global) b.title=busy?'停止当前任务':checking?'正在识别当前模型…':batches===0?'还没有可复盘的最终答复。':
+      coverage ? (bm?'新增':'全部')+'可复盘问答，'+coverage+'。可复用同一模型的结果，缓存失效后重新请求会使用账号额度。' :
       '将'+range+'可见问答交给 '+(name||'所选模型')+'，'+(plan?plan+'，每批':'')+'使用账号额度。';
   }
-  $('model-usage').textContent=bm && !batches && batches!==null?'新增轮次还没有可复盘的最终答复。':(bm?'仅复盘第 '+bm+' 轮之后的问答':'AI 复盘')+(plan?' · '+plan+'，每批':'和语义搜索')+'使用 Antigravity 账号额度。'+(plan?'也可只选一轮。':'');
+  $('model-usage').textContent=coverage ?
+    (bm?'第 '+bm+' 轮之后':'全部可复盘问答')+'，'+coverage+'。同一模型可复用已有结果，重新请求会使用账号额度。' :
+    bm && batches===0?'新增轮次还没有可复盘的最终答复。':
+    (bm?'仅复盘第 '+bm+' 轮之后的问答':'AI 复盘')+(plan?' · '+plan+'，每批':'和语义搜索')+
+      '使用 Antigravity 账号额度。'+(plan?'也可只选一轮。':'');
   if (smart.panel==='model') smart.aiSelection?.sync(checking);
   $('search-usage').textContent=searchUsage;
   $('local-mode').hidden=!smart.pairs.size;
@@ -559,7 +568,7 @@ function chooseModel(id,readCache=true) {
     if(chosen) {smart.savedModel={id,label:chosen.label};localStorage.setItem('recap:last-model-label',JSON.stringify(smart.savedModel));}
     localStorage.setItem('recap:model:v2',id);
   } catch {}
-  smart.entriesModel=null;smart.pairs.clear();leaveSearch();smart.notice='';smart.issues=[];smart.local=false;
+  smart.entriesModel=null;smart.pairs.clear();leaveSearch();smart.notice='';smart.selectedResult=null;smart.issues=[];smart.local=false;
   retainPlace();
   if(readCache && id!=='follow')void fetchCached();
 }
@@ -865,11 +874,11 @@ async function startJob(action,focus=0,sinceTurn=0,selection=null) {
       throw Error(reply.issues?.[0] || '未收到有效结果。');
     const outcome=action==='search'?reply.hits.length+' 条原文':
       summaryBreakdown(summaryCounts(reply.entries,review),job.totalTurns-job.completed);
-    const reuse=reply.reused?(action==='summary'?' · 复用 '+reply.reused+' 轮':' · 复用上次结果'):'';
+    const reuse=action==='summary'?summaryReuse(reply):reply.reused?' · 复用上次结果':'';
     const elapsed=Date.now()-job.start;
     const duration=elapsed<1000?'不到 1 秒':Math.round(elapsed/1000)+' 秒';
     smart.notice=[reply.model?.label,outcome+reuse,duration].filter(Boolean).join(' · ');
-    if (selection) smart.selectedResult=smart.aiSelection.result(selection.turns);
+    if (selection) smart.selectedResult=smart.aiSelection.result(selection.turns,reply.entries);
     if (window.scrollY>160 || focus) toast(smart.notice);
   } catch(e) {
     const stopped=job.jobId && !job.finished?await requestStop(job):null;
@@ -981,6 +990,7 @@ function installFeatures() {
     if (!e.target.closest('#anchor-menu')) closeKeyword();
     if (b?.id==='progress-open' || b?.id==='reader-marks') return smart.progressPanel?.open(b);
     if (b?.id==='summary-export') return smart.aiSelection?.openExport(b);
+    if (b?.id==='summary-recheck') return smart.aiSelection?.recheck(b);
     if (d.action==='resume-export') return;
     if (d.panel) return setPanel(smart.panel===d.panel?'':d.panel,b);
     if (!e.target.closest('#tool-panel') || d.jumpTurn || d.end || d.action==='reset-filters') setPanel('');
@@ -1011,7 +1021,7 @@ function installFeatures() {
   $('reload-models').onclick=()=>void modelList(true);
   $('local-mode').onclick=()=>{
     cancelPendingQuick();
-    smart.pairs.clear();smart.reviewTurns.clear();smart.entriesModel=null;smart.local=true;smart.issues=[];smart.notice='';leaveSearch();
+    smart.pairs.clear();smart.reviewTurns.clear();smart.entriesModel=null;smart.local=true;smart.issues=[];smart.notice='';smart.selectedResult=null;leaveSearch();
     setPanel('');retainPlace();
   };
   $('model-select').onchange=e=>chooseModel(e.target.value);

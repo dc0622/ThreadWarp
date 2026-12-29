@@ -1,28 +1,3 @@
-// Only publish entries already checked against this turn. A running model's
-// previews may be replaced or rejected, and must never reach a saved file.
-function publishedEntry(ts) {
-  const entry = smart.pairs.get(ts.turnIndex);
-  return entry && ts.turnFingerprint && entry.turnFingerprint === ts.turnFingerprint ? entry : null;
-}
-// A batch can finish with only local excerpts. Keep that fallback distinct
-// from model answers whose questions and sources were all verified.
-function summaryOrigin(entry) {
-  if (!entry?.pairs?.length) return 'review';
-  if (entry.localCount) return entry.pairs.some(p=>p.source!=='local' && p.status!=='unchecked')?'mixed':'local';
-  return entry.partial || entry.needsReview?'review':'verified';
-}
-function summaryLabel(entry) {
-  return ({local:'本地摘录',mixed:'含本地摘录',review:'部分待核对',verified:'AI 复盘'})[summaryOrigin(entry)];
-}
-function summaryCounts(entries, review=0) {
-  const counts={verified:0,mixed:0,local:0,review};
-  for (const entry of entries) counts[summaryOrigin(entry)]++;
-  return counts;
-}
-function summaryBreakdown({verified,mixed,local,review},unfinished=0) {
-  return [[verified,'AI 已核对'],[mixed,'含本地摘录'],[local,'仅本地摘录'],[review,'待核对'],[unfinished,'未处理']]
-    .filter(([n])=>n>0).map(([n,label])=>label+' '+n+' 轮').join(' · ');
-}
 function followUpState(ts) {
   const item = publishedEntry(ts);
   const pairs = item?.pairs?.length ? item.pairs : ts.localPairs || [];
