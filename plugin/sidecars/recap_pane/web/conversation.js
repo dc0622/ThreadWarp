@@ -114,6 +114,18 @@ function markButton(kind,num,on) {
   return '<button type="button" class="'+kind+'-btn" data-'+kind+'="'+num+'" aria-pressed="'+on+'"'+
     (bookmark?' aria-keyshortcuts="b"':'')+' title="'+title+'">'+icon(bookmark?'ic-save':'ic-pin')+'<span>'+text+'</span></button>';
 }
+// Link to each original qualifier, even when the card's brief omits it.
+function followEvidence(ts) {
+  const issue=followUpState(ts);
+  const tag=issue==='答复不完整' || issue==='待核对' ? '<span>'+issue+'</span>' : '';
+  const quotes=(ts.pendingChecks || []).map(({kind,anchor})=>{
+    const label=kind==='verify'?'当时待验证':'当时待核对';
+    return refChip(anchor,'<b>'+label+'</b><span>'+esc(anchor.exactQuote)+'</span>'+icon('ic-pop'),'follow-quote');
+  });
+  const more=quotes.length>2 ? '<details><summary>另有 '+(quotes.length-2)+' 条原句</summary>'+
+    quotes.slice(2).join('')+'</details>' : '';
+  return '<div class="follow-evidence">'+tag+quotes.slice(0,2).join('')+more+'</div>';
+}
 function renderTurn(ts,bm) {
   const u=ts.userSide,a=ts.aiSide, num=ts.turnIndex;
   const matches=state.searchHits.get(num) || {};
@@ -139,6 +151,7 @@ function renderTurn(ts,bm) {
     return Math.max(0,idx);
   };
   const ma=matchIndex('ai',matches.assistant),mu=matchIndex('user',matches.user);
+  const evidence=state.chatFilter==='follow' && !smart.pendingOnly ? followEvidence(ts) : '';
   const body=visible.map((p,i)=>{
     const left=p?pairedSide(p,'assistant'):local(a);
     const right=p?pairedSide(p,'user'):local(u);
@@ -152,7 +165,7 @@ function renderTurn(ts,bm) {
   const missing=review?'<p class="recheck">'+(enhanced?'部分要求还需核对。':'暂时无法逐问确认，保留本地摘录。')+
     refChip(a.anchors?.[0],'查看完整答复','text-link')+'</p>':'';
   const unread=marker===' first-unread' && !state.query && !smart.pendingOnly && state.chatFilter==='all' ? unreadLine:'';
-  return unread+'<article class="turn'+marker+'" id="turn-'+num+'" data-index="'+num+'">'+mark+body+missed+missing+turnFooter(ts)+'</article>';
+  return unread+'<article class="turn'+marker+'" id="turn-'+num+'" data-index="'+num+'">'+mark+evidence+body+missed+missing+turnFooter(ts)+'</article>';
 }
 function needsReply(t) {
   return t.replyState!=='answered' || entryFor(t.turnIndex)?.pairs.some(p=>p.status==='missing'||p.status==='partial');
@@ -280,6 +293,7 @@ function renderMatches() {
 }
 function matchesChatFilter(ts, filter) {
   if (!filter || filter === 'all') return true;
+  if (filter === 'follow') return Boolean(followUpState(ts));
   if (filter === 'pinned') return isPinned(ts.turnIndex);
   if (filter === 'changed') return ts.aiSide.displayBadge === 'executed_change' || entryFor(ts.turnIndex)?.pairs?.some(p => p.status === 'changed');
   if (filter === 'failed') return ts.replyState === 'interrupted' || (ts.aiSide.evidenceSummary || []).some(e => e.outcomeStatus === 'failed');
@@ -290,6 +304,7 @@ function renderChatView() {
   if (smart.results) return renderMatches();
   const bm=state.sinceBookmark?getBookmark():0;
   const review=smart.pendingOnly==='review';
+  const follow=state.chatFilter==='follow' && !smart.pendingOnly;
   const matches=(state.recap.turnSummaries||[]).filter(ts=>{
     if (smart.pendingOnly && !(review?needsVerification(ts):needsReply(ts))) return false;
     if (!smart.pendingOnly && state.chatFilter && state.chatFilter !== 'all' && !matchesChatFilter(ts, state.chatFilter)) return false;
@@ -305,10 +320,15 @@ function renderChatView() {
   if (!rows.length && state.searchNote) return '';
   const filters=(state.searchSpeaker==='user'?'我的提问 · ':state.searchSpeaker==='assistant'?'AI 回复 · ':'')+(state.matchCase?'Aa · ':'');
   const exact=smart.pendingOnly?'<div class="query-line pending-view"><span>'+(review?'待核对':'答复不完整')+' · '+rows.length+' 轮</span><button class="text-link" data-pending="toggle">返回全部</button></div>':state.query?'<div class="query-line"><span>“'+esc(shortText(state.query,30))+'” · '+filters+(bm?'第 '+bm+' 轮之后 · ':'')+rows.length+' 轮</span>'+
-    '<button data-action="reset-filters" class="text-link">清除</button></div>':'';
+    '<button data-action="'+(follow?'clear-follow-query':'reset-filters')+'" class="text-link">清除</button></div>':'';
   const expand=earlier?'<div class="query-line"><span>已读部分匹配 '+earlier+' 轮</span>'+
     '<button class="text-link" data-action="expand-search">查看全部匹配</button></div>':'';
   if (!rows.length && earlier)return exact+expand;
+  if (!rows.length && follow) {
+    const note=state.query?'待跟进的轮次中没有匹配的原话。':bm?'已读位置之后没有待跟进的问题。':'当前对话没有待跟进的问题。';
+    const back=state.query?'取消待跟进筛选':bm?'显示全部新增':'显示全部轮次';
+    return exact+'<div class="empty" role="status">'+note+'<button type="button" class="quiet" data-action="leave-follow">'+back+'</button></div>';
+  }
   if(!rows.length && smart.pendingOnly)return exact+'<div class="empty">没有需要继续核对的轮次。</div>';
   if (!rows.length) return exact+'<div class="empty">'+(state.query?'没有匹配的原话。<br><button class="text-link" data-open-smart="true">改用 AI 理解这句话</button>':
     bm && bm>=state.recap.turnSummaries.length?'已读位置之后还没有新对话。':'当前筛选条件下没有匹配轮次。')+
@@ -317,7 +337,7 @@ function renderChatView() {
     '<button class="text-link" data-action="back-to-search">← 返回搜索结果</button>'+
     '<span>'+esc(smart.searchBack.results.query)+'</span></div>':'';
   const bookmark=getBookmark();
-  return back+exact+expand+renderHeadline(rows)+rows.map(t=>renderTurn(t,bookmark)).join('');
+  return back+exact+expand+(follow?'':renderHeadline(rows))+rows.map(t=>renderTurn(t,bookmark)).join('');
 }
 
 // Keep the unread cards and their exact reference IDs. A normal redraw

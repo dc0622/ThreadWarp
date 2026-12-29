@@ -452,7 +452,7 @@ async function run() {
         hits[0].text.includes('2处') && hits[0].text.includes('25 日以前是不是一直沿用旧方法'),hits);
     });
     async function readingKey(key,shift=false) {
-      const code={Enter:13,F3:114}[key];
+      const code={Enter:13,Tab:9,F3:114}[key];
       for (const type of ['keyDown','keyUp']) await send('Input.dispatchKeyEvent',{
         type,key,code:key,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code,modifiers:shift?8:0,
         ...(type==='keyDown' && key==='Enter'?{text:'\r'}:{})
@@ -566,17 +566,49 @@ async function run() {
     });
     await scenario('按轮号和提问标题定位',async()=>{
       const selected=[];
-      for(const [query,turn] of [['#4',4],['索引',2]]) {
+      for(const [query,turn] of [['#4',4],['索引',2],['3',3],['T4',4],[' t02 ',2],['第 03 轮',3],['### 第 04 轮 ★',4],['4.6.1',1]]) {
         await click('#rail [data-panel=turns]');
         await typeOver('#turn-find',query);
         const choices=await js("Array.from(document.querySelectorAll('.turn-pill:not([hidden])'),el=>Number(el.dataset.jumpTurn))");
         await readingKey('Enter');
         await wait("document.querySelector('#tool-panel').hidden && document.querySelector('#turn-"+turn+".jump-flash')");
         await wait("document.querySelector('#turn-counter').textContent==='"+turn+"/5'");
-        selected.push({turn,choices});
+        selected.push({query,turn,choices,focus:await js('document.activeElement.id')});
       }
       check('轮号和提问标题各筛出唯一一轮，回车跳到对应卡片',
-        selected.every(({turn,choices})=>choices.length===1 && choices[0]===turn),selected);
+        selected.every(({turn,choices,focus})=>choices.length===1 && choices[0]===turn && focus==='turn-'+turn),selected);
+    },378,540);
+    await scenario('轮次查找保留选择',async()=>{
+      await click('#rail [data-panel=turns]');
+      const inspect=()=>js(`({
+        open:!document.querySelector('#tool-panel').hidden,
+        field:document.activeElement.id==='turn-find',
+        turns:Array.from(document.querySelectorAll('.turn-pill:not([hidden])'),el=>Number(el.dataset.jumpTurn)),
+        hint:document.querySelector('#turn-empty').hidden?'':document.querySelector('#turn-empty').textContent
+      })`);
+      await typeOver('#turn-find','T2');
+      const ime=await js(`[{isComposing:true},{keyCode:229}].every(init=>
+        document.querySelector('#turn-find').dispatchEvent(new KeyboardEvent('keydown',
+          {key:'Enter',bubbles:true,cancelable:true,...init})))`);
+      const composing=await inspect();
+      const attempts=[];
+      for (const query of ['  ','T0','第 999 轮','版']) {
+        await typeOver('#turn-find',query);
+        await readingKey('Enter');
+        attempts.push(await inspect());
+      }
+      const [blank,zero,missing,many]=attempts;
+      await readingKey('Tab');
+      await readingKey('Tab');
+      const chosen=await js('Number(document.activeElement.dataset.jumpTurn)');
+      await readingKey('Enter');
+      const focus=await js('document.activeElement.id');
+      check('输入法确认、空白、越界和多条匹配不误跳，可按 Tab 选择第二条',
+        ime && composing.turns.join()==='2' && [composing,...attempts].every(a=>a.open && a.field) &&
+        blank.turns.length===5 && !blank.hint && [zero,missing].every(a=>!a.turns.length && a.hint.includes('没有匹配')) &&
+        many.turns.join()==='1,5' && many.hint.includes(many.turns.length+' 轮') &&
+        chosen===many.turns[1] && focus==='turn-'+chosen && !(await inspect()).open,
+        {ime,composing,attempts,chosen,focus});
     },378,540);
     await scenario('缺少已读基准',async()=>{
       const downloadPath=path.join(dir,'without-bookmark');
@@ -1927,6 +1959,35 @@ async function run() {
         check('单问的两条待核查原句都进入草稿，跨行示例不计入，后文自述不改写历史',
           follow==='1 轮待跟进' && outline.map(t=>t.label).join()==='当时待验证,,' && draft.valid,{outline,draft});
       });
+      await resumeCase('待跟进按轮筛选和原文回查',async()=>{
+        await resumeAction('toggle-since');
+        await activate('[data-cfilter=follow]');
+        const selected=await snapshot();
+        const inspect=()=>js(`(()=>{
+          const q=s=>document.querySelector(s);
+          return {text:q('[data-cfilter=follow][aria-pressed=true]')?.innerText,
+            focus:document.activeElement.dataset.cfilter,
+            quotes:[...document.querySelectorAll('.follow-quote span')].map(n=>n.textContent),
+            empty:q('.empty [data-action=leave-follow]')?.innerText,
+            overflow:document.documentElement.scrollWidth>innerWidth};
+        })()`);
+        const one=await inspect();
+        await activate('#turn-3 .follow-quote + .follow-quote');
+        await wait("document.querySelector('#drawer').open && document.querySelector('#drawer-body mark')");
+        const source=await js("document.querySelector('#drawer-title').innerText.startsWith('第 3/5 轮') && document.querySelector('#drawer-body mark').textContent==='审计日志还需单独核对。'");
+        await activate('#drawer-close');
+        check('窄栏中两条历史限定只计一轮，第二条能单独回查同轮原文',
+          selected.turns.join()==='3' && one.text==='待跟进 1' && one.focus==='follow' &&
+          one.quotes.join('')===checks && !one.overflow && source && await followButton()==='1 轮待跟进',
+          {turns:selected.turns,one,source});
+        await activate('#turn-3 [data-bookmark]');
+        const zero=await inspect(), empty=await snapshot();
+        await resumeAction('leave-follow');
+        const restored=await snapshot();
+        check('已读位置越过最后一条待跟进时显示零项，退出筛选仍只列新增轮次',
+          zero.text==='待跟进 0' && !empty.turns.length && zero.empty==='显示全部新增' &&
+          restored.turns.join()==='4,5' && (await savedRead())?.turn===3,{zero,restored:restored.turns});
+      },{width:280,height:310});
       await resumeCase('按核对原句选择追问',async()=>{
         const choices='#draft-items [data-question]';
         const disabled=()=>js("document.querySelector('#export-copy').disabled && document.querySelector('#export-download').disabled");
@@ -2094,6 +2155,28 @@ async function run() {
           {handoff,modelCalls:report.modelCalls,external,wrongConversation,clipboardProbes:await js('window.copyProbes'),
             copyRequests,submissions:resumeCalls.slice(draftOffset)});
       },{turn:4,turns:7});
+      await resumeCase('待跟进与已读范围、精确查找和续读',async()=>{
+        const count=()=>js("document.querySelector('[data-cfilter=follow][aria-pressed=true]')?.innerText");
+        await activate('[data-cfilter=follow]');
+        const all=(await snapshot()).turns, total=await count();
+        await resumeAction('toggle-since');
+        const recent=(await snapshot()).turns, delta=await count();
+        check('完整对话列第 1、6、7 轮，已读第 4 轮后只保留第 6 轮历史限定和第 7 轮未答',
+          total==='待跟进 3' && all.join()==='1,6,7' && delta==='待跟进 2' && recent.join()==='6,7' &&
+          await js("document.querySelector('#turn-6 .follow-quote span')?.textContent==='生产环境尚未验证。' && document.querySelector('#turn-7 .follow-evidence')?.textContent==='答复不完整'"),
+          {total,all,delta,recent});
+        await exact('P99');
+        const hit=await snapshot();
+        await resumeAction('clear-follow-query');
+        const restored=await snapshot(), again=await count();
+        await letter('r');
+        await wait("document.activeElement.id==='turn-5'");
+        const resume=await snapshot();
+        check('清除 P99 查询后仍仅看新增待跟进，R 回到真正首轮未读',
+          hit.turns.join()==='6' && !restored.input && restored.turns.join()==='6,7' &&
+          again==='待跟进 2' && resume.turns.join()==='5,6,7' && (await savedRead())?.turn===4,
+          {hit:hit.turns,restored:restored.turns,again,resume:resume.turns});
+      },{turn:4,turns:7});
       await scenario('七轮样例的收藏、决定和模块范围',async()=>{
         const toggle=()=>resumeAction('toggle-since');
         const chat=()=>js(`(()=>{
@@ -2178,7 +2261,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=132;
+  const expected=137;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});

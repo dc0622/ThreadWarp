@@ -24,21 +24,24 @@
         throw '请保留原始文件名'
     }
     $prefix = if ($Matches[1]) { 'ThreadWarp-Reader-x64' } else { 'ThreadWarp-Windows' }
-    $folder = Join-Path $zip.DirectoryName "$prefix-$($Matches[2])"
+    $folder = [IO.Path]::Combine($zip.DirectoryName, "$prefix-$($Matches[2])")
+    $manifest = [IO.Path]::Combine($zip.DirectoryName, 'SHA256SUMS')
+    if (![IO.File]::Exists($manifest)) { throw '缺少 SHA256SUMS' }
     $sha = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
-    $lines = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object { $_.EndsWith("  $($zip.Name)") })
+    $lines = @([IO.File]::ReadAllLines($manifest) | Where-Object { $_.EndsWith("  $($zip.Name)") })
     if ($lines.Count -ne 1 -or $lines[0] -ne "$sha  $($zip.Name)") {
         throw '文件名或 SHA-256 不匹配，请核对发布页'
     }
     if (Test-Path -LiteralPath $folder) { throw '请换新目录，保留原有备份' }
-    Expand-Archive -LiteralPath $zip.FullName -DestinationPath .
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, $zip.DirectoryName)
     Get-Item -LiteralPath $folder
 }
 ```
 
 ## 在浏览器里读
 
-- **试读**　打开后按 `Tab` 再按回车直达工具栏。点第 6 轮的「1840 毫秒降到 190 毫秒」核对原句。给第 4 轮按 `B`，按 `R` 续读第 5 轮。点「2 轮待跟进 → 选问题」，取消第 7 轮。预览和下载只保留第 6 轮，增量简报仍含两轮。
+- **试读**　打开后按 `Tab` 再按回车直达工具栏。点第 6 轮的「1840 毫秒降到 190 毫秒」核对原句。给第 4 轮按 `B`，按 `R` 续读第 5 轮。点「只看新增 → 待跟进 2」，从高亮提示核对当时未验证的原句。在续读卡片点「2 轮待跟进 → 选问题」，取消第 7 轮。预览和下载只保留第 6 轮，增量简报仍含两轮。
 - **复制**　用浏览器复制已核对的原句。权限受限时，在原文窗口点「复制原句」，再按 `Ctrl+C` 复制已选中的文字。长文可直接下载 Markdown。
 - **选文件**　选择本机 Antigravity 的普通 UTF-8 `.jsonl` 文件，最大 96 MiB。通常从默认数据目录开始选择。路径为 `%USERPROFILE%\.gemini\antigravity\brain`，客户端也可指定其他位置。进入目标会话的 `.system_generated\logs`，优先选 `transcript_full.jsonl`。较小的 `transcript.jsonl` 可能缺早期内容。只解析选定文件，已读和收藏只在当前标签页保留。
 - **刷新文件**　有新消息时手动点一次。标记已读后才收到的答复会重新列入未读。另一页已刷新过时，当前页先同步那份快照，再点一次才读文件。读取失败时保留原视图，等写入完成后重试。文件被替换或要换对话时，重新运行 `Read.cmd`。

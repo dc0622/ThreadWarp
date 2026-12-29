@@ -143,16 +143,21 @@ function syncLiteralOptions() {
 
 function filterTurnRail() {
   const query=$('turn-find').value.trim().toLowerCase();
-  const byNumber=/^#?\d+$/.test(query);
-  let first;
+  // Only standalone references count as turn numbers. Keep sentences such
+  // as “第 2 轮为什么” searchable, even when they mention another turn.
+  const ref=/^(?:[#t]?(\d+)|(?:###\s+)?第\s*(\d+)\s*轮(?:\s*★)?)$/.exec(query);
+  const turn=ref ? Number(ref[1] || ref[2]) : null;
+  let count=0, match;
   for (const el of $('turn-rail').querySelectorAll('.turn-pill')) {
     const n=Number(el.dataset.jumpTurn);
     const title=state.recap?.turnSummaries[n-1]?.userSide?.brief || '';
-    el.hidden=byNumber ? n!==Number(query.replace('#','')) : !title.toLowerCase().includes(query);
-    if (!el.hidden) first??=el;
+    el.hidden=turn!==null ? n!==turn : !title.toLowerCase().includes(query);
+    if (!el.hidden) {count++;match=el;}
   }
-  $('turn-empty').hidden=Boolean(first);
-  return first;
+  const status=$('turn-empty');
+  status.hidden=!query || count===1;
+  if (!status.hidden) status.textContent=count ? '匹配 '+count+' 轮，点选或按 Tab 选择。' : '没有匹配轮次。';
+  return query && count===1 ? match : null;
 }
 
 function bindReading() {

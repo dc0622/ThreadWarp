@@ -71,7 +71,7 @@ function renderResume(bm) {
   const next=action('continue-reading',count?'继续第 '+(bm+1)+' 轮'+icon('ic-arrow'):'回到第 '+bm+' 轮','resume-primary');
   const filter='<button type="button" data-action="toggle-since" aria-pressed="'+state.sinceBookmark+'">'+
     (state.sinceBookmark?'显示全部':'只看新增')+'</button>';
-  const follow=facts.follow?'<button type="button" data-action="resume-follow" title="查看待跟进问题并生成本地追问草稿">'+
+  const follow=facts.follow?'<button type="button" data-action="resume-follow" aria-label="根据未读的 '+facts.follow+' 轮待跟进问题生成追问草稿" title="只为未读的 '+facts.follow+' 轮生成追问草稿，不会自动发送">'+
     facts.follow+' 轮待跟进'+icon('ic-arrow')+'</button>':'';
   const summary=count?'<div class="resume-changes"><button type="button" data-action="resume-outline" aria-controls="resume-outline" aria-expanded="'+expanded+'">'+
     '<span><b>'+(expanded?'收起':'查看')+'变化</b> · '+facts.decisions.length+' 项决定</span>'+icon('ic-arrow')+'</button>'+follow+'</div>':'';

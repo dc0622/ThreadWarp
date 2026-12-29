@@ -109,6 +109,11 @@ async function longSnapshot({url,send,js,wait,frames,click,key,routes,errors,ext
   assert(await js("document.activeElement===window.nextCard && window.nextCard.isConnected && Math.abs(window.nextCard.getBoundingClientRect().top)<32"));
   assert.equal(await js("document.querySelector('#turn-counter').textContent"),'第'+target);
   const arrived=performance.now();
+  await click('#rail [data-panel=turns]');
+  await click('#turn-find');
+  await send('Input.insertText',{text:'T'+(count-1)});
+  await key('Enter','Enter',13);
+  await wait("document.activeElement.id==='turn-"+(count-1)+"' && document.querySelector('#tool-panel').hidden");
   await key('f','KeyF',70,2);
   await send('Input.insertText',{text:needle});
   const hit='#turn-'+(count-1)+' .ai .search-hit';
@@ -124,7 +129,7 @@ async function longSnapshot({url,send,js,wait,frames,click,key,routes,errors,ext
   assert(!routes.includes('/api/assist') && !routes.includes('/api/copy'));
   console.log(JSON.stringify({platform:process.platform,longSnapshot:count,resumedAt:target,
     initialMs:Math.round(loaded-began),bookmarkMs:Math.round(marked-loaded),resumeMs:Math.round(arrived-start),
-    reusedCard:true,sourceTurn:count-1,externalRequests:external.length}));
+    reusedCard:true,turnLookup:'T'+(count-1),sourceTurn:count-1,externalRequests:external.length}));
 }
 
 // Both tabs attach to the same in-memory snapshot. Their marks stay private,
@@ -501,6 +506,24 @@ async function browser({url,origin,id,refresh,example},long=null) {
     assert(await js("document.activeElement.id==='turn-5' && document.activeElement===window.firstUnread && window.firstUnread.getBoundingClientRect().top<innerHeight"),
       '减少动态效果时立即定位到已渲染的首轮未读并聚焦');
     await send('Emulation.setEmulatedMedia',{features:[]});
+    // A turn counts once in the list. The draft and full delta still keep
+    // their own scope when the list is narrowed down to follow-ups.
+    const visibleTurns=()=>js("[...document.querySelectorAll('#content .turn')].map(el=>Number(el.dataset.index))");
+    await click('[data-cfilter=follow]');
+    assert.deepEqual(await visibleTurns(),[1,6,7]);
+    await click('[data-action=toggle-since]');
+    assert.deepEqual(await visibleTurns(),[6,7]);
+    assert.equal(await js("document.querySelector('#turn-7 .follow-evidence').textContent"),'答复不完整');
+    await js("window.scrollTo({top:0,behavior:'instant'})");
+    await layout('follow');
+    await click('#turn-6 .follow-quote');
+    await wait("document.querySelector('#drawer[open] #drawer-body mark')?.textContent==='生产环境尚未验证。'");
+    assert.match(await js("document.querySelector('#drawer-title').innerText"),/第 6\/7 轮.*AI 原文/);
+    await click('#drawer-close');
+    assert(await js("document.activeElement.matches('#turn-6 .follow-quote')"));
+    await click('[data-cfilter=all]');
+    await click('[data-action=toggle-since]');
+    assert.deepEqual(await visibleTurns(),[1,2,3,4,5,6,7]);
     await size(900);
     await click('[data-action=resume-outline]');
     await wait("document.querySelectorAll('#resume-outline li').length===3");
@@ -573,6 +596,13 @@ async function browser({url,origin,id,refresh,example},long=null) {
     // reader must offer the verified Unicode text, never call an OS writer.
     assert(await js('Object.defineProperty(navigator,"clipboard",{value:null});Object.defineProperty(document,"execCommand",{value:null});!navigator.clipboard && !document.execCommand'));
     await click('#tray-close');
+    await click('#rail [data-panel=turns]');
+    await click('#turn-find');
+    const heading=markdown.match(/^### 第 06 轮 ★$/m)[0];
+    await send('Input.insertText',{text:heading});
+    await key('Enter','Enter',13);
+    await wait("document.activeElement.id==='turn-6' && document.querySelector('#tool-panel').hidden");
+    console.log(JSON.stringify({followAll:[1,6,7],followUnread:[6,7],checkedSource:6,heading}));
     await key('f','KeyF',70,2);
     await wait("document.activeElement.id==='search-input'");
     await send('Input.insertText',{text:quote});

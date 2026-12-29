@@ -126,7 +126,7 @@ const state = {
   pendingNewTurns: 0,
   view: 'chat', // chat | decisions | history
   tier: 'medium', // brief | medium | detailed
-  chatFilter: 'all', // all | changed | failed | attached | pinned
+  chatFilter: 'all', // all | follow | changed | failed | attached | pinned
   exportScope: 'full',
   exportPrivate: false,
   exportDraft: false,
@@ -284,22 +284,26 @@ function renderFilters(bm,scope) {
   if (state.view === 'chat' && state.recap && !smart.results) {
     const all = state.recap.turnSummaries || [];
     const turns = state.sinceBookmark ? all.slice(bm) : all;
-    const pinCount = turns.filter((t) => matchesChatFilter(t, 'pinned')).length;
-    const changedCount = turns.filter((t) => matchesChatFilter(t, 'changed')).length;
-    const failedCount = turns.filter((t) => matchesChatFilter(t, 'failed')).length;
-    const attachedCount = turns.filter((t) => matchesChatFilter(t, 'attached')).length;
+    // Count once per turn. Keep the follow-up filter visible if a new
+    // reply resolves the last question while the reader is reviewing it.
     const chatOpts = [
-      ['changed', `改动 ${changedCount}`, changedCount],
-      ['failed', `报错/中断 ${failedCount}`, failedCount],
-      ['attached', `附件/引用 ${attachedCount}`, attachedCount],
-      ['pinned', `收藏 ${pinCount}`, pinCount],
-    ].filter(([, , n]) => n > 0);
+      ['follow', '待跟进'], ['changed', '改动'], ['failed', '报错/中断'],
+      ['attached', '附件/引用'], ['pinned', '收藏'],
+    ].map(([key, label]) => {
+      let count = 0;
+      for (const turn of turns) if (matchesChatFilter(turn, key)) count++;
+      return [key, label, count];
+    }).filter(([key, , n]) => n > 0 || (key === 'follow' && state.chatFilter === key));
     if (state.chatFilter !== 'all' && !chatOpts.some(([key]) => key === state.chatFilter)) {
       state.chatFilter = 'all';
     }
     if (chatOpts.length) {
       controls.push(`<button type="button" data-cfilter="all" aria-pressed="${state.chatFilter === 'all' && !smart.pendingOnly}">全部 ${turns.length}</button>`);
-      controls.push(...chatOpts.map(([k, l]) => `<button type="button" data-cfilter="${k}" aria-pressed="${state.chatFilter === k && !smart.pendingOnly}">${esc(l)}</button>`));
+      for (const [key, label, count] of chatOpts) {
+        const pressed = state.chatFilter === key && !smart.pendingOnly;
+        const hint = key === 'follow' ? ` title="只看${state.sinceBookmark?'已读位置之后':'整段对话中'}答复不完整、待核对或当时尚未验证的轮次"` : '';
+        controls.push(`<button type="button" data-cfilter="${key}"${hint} aria-pressed="${pressed}">${label} ${count}</button>`);
+      }
     }
   } else if (state.view === 'decisions' && scope) {
     const { groups } = scope;
@@ -320,7 +324,12 @@ function renderFilters(bm,scope) {
         .join('')}</select>`,
     );
   }
+  const active=document.activeElement?.matches('[data-cfilter],[data-action=leave-follow],[data-action=clear-follow-query]');
   $('sub-controls').innerHTML = controls.join('');
+  if (active) {
+    const selected=$('sub-controls').querySelector('[data-cfilter][aria-pressed=true]');
+    (selected || $('turn-counter').closest('button')).focus({preventScroll:true});
+  }
 }
 
 function renderTurnRail(bm) {
@@ -912,9 +921,15 @@ document.addEventListener('click', (e) => {
     retainPlace();
     return;
   }
-  if (d.cfilter) {
+  if (d.action==='clear-follow-query') {
+    $('search-input').value='';
+    $('search-input').dispatchEvent(new Event('input'));
+    return;
+  }
+  if (d.cfilter || d.action==='leave-follow') {
     smart.pendingOnly = false;
-    state.chatFilter = d.cfilter;
+    smart.readingTarget = 0;
+    state.chatFilter = d.cfilter || 'all';
     render();
     return;
   }
