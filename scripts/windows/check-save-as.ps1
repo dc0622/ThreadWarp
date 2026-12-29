@@ -55,7 +55,10 @@ public sealed class ThreadWarpSaveDialog {
     static extern IntPtr ReadName(IntPtr h, uint message, IntPtr n, StringBuilder value,
                                   uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]
-    static extern IntPtr SetName(IntPtr h, uint message, IntPtr n, string value,
+    static extern IntPtr SendRange(IntPtr h, uint message, IntPtr start, IntPtr end,
+                                   uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]
+    static extern IntPtr ReplaceText(IntPtr h, uint message, IntPtr n, string value,
                                  uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
@@ -130,7 +133,7 @@ public sealed class ThreadWarpSaveDialog {
         if (ok!=1 || back!=1) return "waiting-buttons";
         var button=cancel ? reject : accept;
         if (!Own(name,pid,tid) || !IsWindowEnabled(name) || !IsWindowEnabled(button)) return "waiting-enabled";
-        // WM_GETTEXT and WM_SETTEXT, Unicode, fail if the other thread stalls.
+        // WM_GETTEXT, Unicode, fail if the other thread stalls.
         IntPtr result;
         var value = new StringBuilder(512);
         if (ReadName(name,13,(IntPtr)value.Capacity,value,2,400,out result)==IntPtr.Zero) return "waiting-text";
@@ -154,8 +157,13 @@ public sealed class ThreadWarpSaveDialog {
             return popup!=dlg && Own(popup,pid,tid) ? "waiting-owned-popup" : "waiting-enabled-dialog";
         }
         if (!cancel && !filled) {
-            if (SetName(name,12,IntPtr.Zero,target,2,400,out result)==IntPtr.Zero || result==IntPtr.Zero)
-                return "waiting-set-name";
+            // Setting the edit's caption alone may leave the Shell combo
+            // on its previous value. Select and replace in the owned edit
+            // (EM_SETSEL / EM_REPLACESEL) so the control reports an edit.
+            if (SendRange(name,0x00B1,IntPtr.Zero,(IntPtr)(-1),2,400,out result)==IntPtr.Zero ||
+                !Own(name,pid,tid) || !IsChild(dlg,name) ||
+                ReplaceText(name,0x00C2,(IntPtr)1,target,2,400,out result)==IntPtr.Zero)
+                return "changed-target";
             filled=true;
             pending=dlg; pendingPid=pid; pendingTid=tid;
             return "named";
