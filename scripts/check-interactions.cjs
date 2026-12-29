@@ -455,7 +455,7 @@ async function run() {
         hits[0].text.includes('2处') && hits[0].text.includes('25 日以前是不是一直沿用旧方法'),hits);
     });
     async function readingKey(key,shift=false) {
-      const code={Enter:13,Tab:9,F3:114}[key];
+      const code={Enter:13,Tab:9,Escape:27,F3:114}[key];
       for (const type of ['keyDown','keyUp']) await send('Input.dispatchKeyEvent',{
         type,key,code:key,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code,modifiers:shift?8:0,
         ...(type==='keyDown' && key==='Enter'?{text:'\r'}:{})
@@ -520,6 +520,57 @@ async function run() {
       }
       check('上下处按钮可首尾循环，F3 与 Shift F3 在同侧按正确方向定位',order.every(k=>k==='1-user'),order);
     });
+    await scenario('精确搜索返回阅读',async()=>{
+      await latest();
+      await wait("document.activeElement.id==='turn-5' && document.querySelector('#turn-counter').textContent==='5/5'");
+      const before=await snapshot();
+      await click('#rail [data-panel=search]');
+      await click('[data-match=literal]');
+      await send('Input.insertText',{text:'4.6.1'});
+      await wait("document.querySelector('#turn-1 .mine .search-hit mark')");
+      await readingKey('Escape');
+      const closed=await snapshot();
+      const back='[data-action=back-to-reading]';
+      check('收起精确搜索仍保留框内原词，并显示进入搜索前的轮号',
+        before.lastVisible && closed.input==='4.6.1' && closed.turns.join()==='1' &&
+        await js("document.querySelector('#tool-panel').hidden && document.querySelector('"+back+"')?.innerText==='回第 5 轮'"),
+        {before,closed});
+      await readingKey('F3');
+      hold={match:data=>data.quote==='4.6.1'};
+      await readingKey('Enter');
+      await until(()=>hold.event,'未捕获第一处原句');
+      const submitted=searches.length;
+      await readingKey('Escape');
+      const response=await release({aborted:true});
+      const after=await snapshot();
+      check('从命中项按 Esc 回到原轮并取消迟到的原文，不重跑搜索',
+        allTurns(after) && after.counter==='5/5' && Math.abs(after.lastTop-before.lastTop)<=1 &&
+        await js("document.activeElement.id==='turn-5' && !document.querySelector('#drawer[open],.query-line')") &&
+        searches.length===submitted,{before,after,response});
+    },390,540);
+    await scenario('搜索前选择的轮次',async()=>{
+      // At the bottom both the selected card and the final turn fit.
+      await click('#rail [data-panel=turns]');
+      await typeOver('#turn-find','T4');
+      await readingKey('Enter');
+      await wait("document.activeElement.id==='turn-4' && document.querySelector('#turn-counter').textContent==='4/5' && scrollY+innerHeight>=document.documentElement.scrollHeight-2");
+      const before=await snapshot();
+      await click('#rail [data-panel=search]');
+      await click('[data-match=literal]');
+      await click('#match-case');
+      await click('#search-input');
+      await send('Input.insertText',{text:'4.6.1'});
+      await wait("document.querySelector('#turn-1 .mine .search-hit mark')");
+      await readingKey('Enter');
+      const back='[data-action=back-to-reading]';
+      const label=await js("document.querySelector('"+back+"')?.innerText");
+      await activate(back);
+      const after=await snapshot();
+      check('页底同时可见两轮，先选择精确和大小写也返回指定的前一轮',
+        before.lastVisible && label==='回第 4 轮' && allTurns(after) && after.counter==='4/5' &&
+        Math.abs(after.lastTop-before.lastTop)<=1 && await js("document.activeElement.id==='turn-4'"),
+        {before,label,after});
+    },780,1000);
     await scenario('按发言方和大小写查找',async()=>{
       await exact('4.6.1');
       const sequence=[];
@@ -2464,7 +2515,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=146;
+  const expected=149;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});

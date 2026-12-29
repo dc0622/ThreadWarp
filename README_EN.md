@@ -87,7 +87,9 @@ Wide panes show answers on the left and questions on the right. Narrow panes sta
 <details>
 <summary><strong>Find the second occurrence of a term within one reply</strong></summary>
 
-Press `Tab`, then `Enter` when you open the pane to jump to the toolbar. Use `⌘F` or `Ctrl+F` and choose 精确. Limit matches to your questions (我的提问) or replies (AI 回复), or enable case sensitivity with `Aa`. Use `F3` / `Shift+F3` to step through matches. Click the turn counter and enter `T6`, `第 06 轮`, a heading copied from an export such as `### 第 06 轮 ★`, or part of a question. When several turns match, press `Tab` to choose one, then `Enter`.
+Press `Tab`, then `Enter` to jump to the toolbar. From turn 6 press `⌘F` or `Ctrl+F`, choose 精确 and search for “刷新”. Step through matches with `F3` / `Shift+F3`. Press `Enter` on a match to open the source. Press `Esc` to close the source or search panel. From the results, press `Esc` again or click **回第 6 轮** to resume reading. Limit matches to your questions (我的提问) or replies (AI 回复), or turn on case sensitivity with `Aa`.
+
+Click the turn counter and enter `T6`, `第 06 轮`, a heading copied from an export such as `### 第 06 轮 ★`, or part of a question. When several turns match, press `Tab` to choose one, then `Enter`.
 
 <p align="center"><img src="docs/images/search.png" width="665" alt="Exact search for 刷新, with the second of two occurrences highlighted" /></p>
 

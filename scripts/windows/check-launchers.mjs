@@ -196,6 +196,7 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
     assert(!await js("document.querySelector('.search-hit,#drawer-body mark') || document.querySelector('#manual-copy').value"));
     assert.equal(await js("document.querySelector('#search-input').value"),quote);
     assert.equal(await js('document.activeElement.id'),'refresh-file');
+    assert(await js("document.querySelector('[data-action=back-to-reading]')===null"));
     await click('#content .query-line [data-action=reset-filters]');
   };
   // Leave an original open in the second tab, with its own progress and pin.
@@ -612,11 +613,30 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
       assert(await js("document.querySelector('#drawer-body').innerText.includes('生产环境尚未验证。')"));
       await key('Escape','Escape',27);
       assert(await js("document.activeElement.matches('#turn-6 .keyword') && !document.querySelector('#drawer').open"));
+      // Leave the keyword's turn for an earlier answer. Closing the drawer
+      // must keep the results until the next Esc returns to the reading spot.
+      const before=await js("document.querySelector('#turn-6').getBoundingClientRect().top");
+      await key('f','KeyF',70,2);
+      await send('Input.insertText',{text:'刷新'});
+      await wait("document.querySelector('#turn-2 .ai .search-hit mark')");
+      await key('Escape','Escape',27);
+      assert(await js("document.querySelector('#tool-panel').hidden && document.querySelector('#search-input').value==='刷新' && document.querySelector('[data-action=back-to-reading]')?.innerText==='回第 6 轮'"));
+      await key('F3','F3',114,8);
+      await wait("document.activeElement.matches('#turn-2 .ai .search-hit')");
+      await key('Enter','Enter',13);
+      await wait("document.querySelector('#drawer[open] #drawer-body mark')?.textContent==='刷新'");
+      await key('Escape','Escape',27);
+      assert(await js("document.activeElement.matches('#turn-2 .ai .search-hit') && !document.querySelector('#drawer').open"));
+      const submitted=routes.length;
+      await key('Escape','Escape',27);
+      assert(await js("document.activeElement.id==='turn-6' && document.querySelectorAll('.turn').length===7 && !document.querySelector('#search-input').value"));
+      assert(Math.abs(await js("document.querySelector('#turn-6').getBoundingClientRect().top")-before)<=1);
+      assert.equal(routes.length,submitted);
       await checkReaderDeadline('Preview.cmd');
       assert(!routes.includes('/api/assist') && !routes.includes('/api/copy'));
       assert.deepEqual(errors,[]);
       assert.deepEqual(external,[]);
-      console.log(JSON.stringify({previewTurns:7,fileHelp:true,selectablePaths:2,keyboardTools:true,keywordTurn:6,externalRequests:external.length}));
+      console.log(JSON.stringify({previewTurns:7,fileHelp:true,selectablePaths:2,keyboardTools:true,keywordTurn:6,findReturn:6,externalRequests:external.length}));
       return;
     }
     if(refresh) {

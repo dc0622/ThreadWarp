@@ -925,11 +925,7 @@ document.addEventListener('click', (e) => {
     retainPlace();
     return;
   }
-  if (d.action==='clear-follow-query') {
-    $('search-input').value='';
-    $('search-input').dispatchEvent(new Event('input'));
-    return;
-  }
+  if (d.action==='clear-follow-query' || d.action==='back-to-reading') return clearLiteralQuery();
   if (d.cfilter || d.action==='leave-follow') {
     smart.pendingOnly = false;
     smart.readingTarget = 0;

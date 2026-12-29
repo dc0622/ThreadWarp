@@ -1,5 +1,5 @@
 const smart = {offline:typeof offlineReader==='boolean' && offlineReader,panel:'',model:'follow',live:'',liveChecked:false,ambiguous:false,list:[],desktop:null,quickSeq:0,fastLoading:false,reviewTurns:new Set(),livePending:false,liveTime:0,entriesModel:null,pairs:new Map(),mode:'smart',
-  results:null,searchBack:null,job:null,stopping:false,noticeFor:'',readingTarget:0,readRevision:0,sequence:0,source:null,drawerSource:null,selection:null,notice:'',issues:[],
+  results:null,searchBack:null,findPlace:null,job:null,stopping:false,noticeFor:'',readingTarget:0,readRevision:0,sequence:0,source:null,drawerSource:null,selection:null,notice:'',issues:[],
   snapshot:typeof readerSnapshot==='boolean' && readerSnapshot,
   aiSelection:null,selectedResult:null,progressPanel:null,canRefresh:typeof readerCanRefresh==='boolean' && readerCanRefresh,
   pendingOnly:false,viewScroll:{},liveGen:0,cacheGen:0,retryLiveCache:false,toast:0,identity:0,menuOwner:null,menuX:0,menuY:0,query:'',local:false,jumpSeq:0,modelGen:0};
@@ -290,15 +290,17 @@ function returnToSearch() {
 }
 function switchSearch(mode) {
   if (smart.offline) mode='literal';
+  const q=$('search-input').value.trim();
+  // Choosing a search mode before typing must keep the selected card, even
+  // at the bottom of a tall window where the next turn is visible too.
+  if (state.query || q || state.view!=='chat') smart.readingTarget=0;
   leaveSearch();
-  smart.readingTarget=0;
   smart.mode=mode;
   if (mode==='smart') {
     state.searchSpeaker='all';
     state.matchCase=false;
   }
   syncSearchMode();
-  const q=$('search-input').value.trim();
   state.query=q;
   if (mode==='smart') state.view='chat';
   searchOriginals(true);
@@ -1039,7 +1041,17 @@ function installFeatures() {
       }
     } else if(e.key==='Escape') {
       if(!$('anchor-menu').hidden) closeKeyword(true);
-      else if(smart.panel) closePanel();
+      else if(smart.panel) {
+        // A native search input can clear itself after losing focus on Esc.
+        if (e.target===$('search-input')) e.preventDefault();
+        closePanel();
+      } else if (!e.defaultPrevented && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey &&
+                 !$('drawer').open && !e.target?.matches('input:not(#file-alerts),textarea,select') && !e.target?.isContentEditable &&
+                 state.query && state.view==='chat' && smart.mode==='literal' && !smart.pendingOnly && !smart.results &&
+                 state.boundConvId===readBoundConversationId()) {
+        e.preventDefault();
+        clearLiteralQuery();
+      }
     } else if ((e.metaKey||e.ctrlKey) && !e.altKey && !e.shiftKey && k==='f' && !$('drawer').open) {
       e.preventDefault(); setPanel('search');
     } else if (e.key==='F3' && !e.metaKey && !e.ctrlKey && !e.altKey &&
@@ -1051,7 +1063,7 @@ function installFeatures() {
     } else if(e.key==='Enter' && e.target===$('search-input')) {
       e.preventDefault();
       if (smart.mode==='smart') { if (!smart.job && !e.repeat) void startJob('search'); }
-      else {setPanel('');revealSearchMatch();}
+      else {closePanel();if(state.query)revealSearchMatch();}
     } else if ($('drawer').open && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target?.matches('input,textarea,select,[contenteditable=true]')) {
       if (e.key === '[' && !$('drawer-prev')?.disabled) { e.preventDefault(); $('drawer-prev').click(); }
       else if (e.key === ']' && !$('drawer-next')?.disabled) { e.preventDefault(); $('drawer-next').click(); }

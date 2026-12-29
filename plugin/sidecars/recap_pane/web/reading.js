@@ -39,6 +39,37 @@ function readerSearchNotice(speaker,error) {
   return reason+(speaker==='all'?'当前仅匹配已加载的摘要。':
     '按发言方查找需要原文，请选「全部发言」查本页摘要。');
 }
+// Keep one position while a local query is edited. Never retain a DOM node,
+// an old transcript or a copy of the search text.
+function rememberReadingPlace() {
+  if (state.phase!=='ready' || smart.mode!=='literal' || state.view!=='chat' || smart.pendingOnly || smart.results) return;
+  const card=activeTurn();
+  if (!card) return;
+  const box=card.getBoundingClientRect();
+  smart.findPlace={turn:Number(card.dataset.index),top:box.top,scroll:scrollY,
+    visible:box.bottom>0 && box.top<innerHeight,id:state.boundConvId,fingerprint:state.recap.fingerprint};
+}
+function restoreReadingPlace(place) {
+  const card=$('turn-'+place.turn);
+  if (!card) return;
+  if (!place.visible) {
+    window.scrollTo({top:place.scroll,behavior:'instant'});
+    if (!smart.panel) document.querySelector('[data-panel=search]').focus({preventScroll:true});
+    return;
+  }
+  const box=card.getBoundingClientRect();
+  const top=place.top<=-box.height || place.top>=innerHeight ? 12 : place.top;
+  window.scrollBy({top:box.top-top,behavior:'instant'});
+  smart.readingTarget=place.turn;
+  if (!smart.panel) {
+    card.tabIndex=-1;
+    card.focus({preventScroll:true});
+  }
+}
+function clearLiteralQuery() {
+  $('search-input').value='';
+  filterSearch();
+}
 function searchOriginals(reveal=false) {
   clearTimeout(searchTimer);
   searchController?.abort();
@@ -47,6 +78,9 @@ function searchOriginals(reveal=false) {
   state.searchHits.clear();
   state.searchNote = '';
   const {query, boundConvId, recap, view, searchSpeaker, matchCase} = state;
+  if (!query || view!=='chat' || smart.mode!=='literal' || recap?.fingerprint!==smart.findPlace?.fingerprint) {
+    smart.findPlace=null;
+  }
   if (!query || !recap || view !== 'chat') return;
   state.searchNote=readerSearchNotice(searchSpeaker);
   if (state.searchNote) return;
@@ -149,7 +183,7 @@ function syncLiteralOptions() {
     return;
   }
   $('literal-hint').textContent=chat ?
-    (state.searchSpeaker==='all'?'本机查找摘要与原话。':'只查所选发言方的原话。')+'F3 下一处，⇧ F3 上一处。' :
+    (state.searchSpeaker==='all'?'本机查找摘要与原话。':'只查所选发言方的原话。')+'F3 下一处，⇧ F3 上一处。Esc 收起，再按返回。' :
     '在决定、模块和原因中查找。';
 }
 
@@ -196,25 +230,34 @@ function filterTurnRail() {
   return query && count===1 ? match : null;
 }
 
-function bindReading() {
-  function filter() {
-    smart.pendingOnly=false;
-    leaveSearch();
-    smart.readingTarget=0;
-    state.query=$('search-input').value.trim();
-    searchOriginals(true);
-    render();
+function filterSearch() {
+  const query=$('search-input').value.trim();
+  if (!state.query && query) rememberReadingPlace();
+  const place=!query && readingPlace();
+  // A hit can still be loading when Esc returns to the conversation.
+  if (state.drawerTarget && !$('drawer').open) {
+    state.drawerOwner=null;
+    invalidateDrawer();
   }
-  $('search-input').oninput=filter;
+  smart.pendingOnly=false;
+  leaveSearch();
+  if (state.query || query) smart.readingTarget=0;
+  state.query=query;
+  searchOriginals(true);
+  render();
+  if (place) restoreReadingPlace(place);
+}
+function bindReading() {
+  $('search-input').oninput=filterSearch;
   $('search-speaker').onchange=()=>{
     state.searchSpeaker=$('search-speaker').value;
     syncLiteralOptions();
-    filter();
+    filterSearch();
   };
   $('match-case').onclick=()=>{
     state.matchCase=!state.matchCase;
     syncLiteralOptions();
-    filter();
+    filterSearch();
   };
   $('turn-find').oninput=()=>{
     filterTurnRail();

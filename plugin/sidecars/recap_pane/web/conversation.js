@@ -302,6 +302,20 @@ function matchesChatFilter(ts, filter) {
   if (filter === 'attached') return (ts.attachments?.length || 0) > 0 || (ts.quotedReferences?.length || 0) > 0;
   return true;
 }
+function readingPlace(bm) {
+  const place=smart.findPlace;
+  if (!place || !state.query || smart.pendingOnly || smart.results || place.id!==state.boundConvId ||
+      place.id!==readBoundConversationId() || place.fingerprint!==state.recap?.fingerprint) return;
+  const turn=state.recap.turnSummaries[place.turn-1];
+  if (turn && matchesChatFilter(turn,state.chatFilter) && (!state.sinceBookmark || place.turn>(bm??getBookmark()))) return place;
+}
+function clearQueryButton(follow,bm) {
+  const place=readingPlace(bm);
+  const action=follow?'clear-follow-query':place?'back-to-reading':'reset-filters';
+  const label=!place?'清除':place.visible?'回第 '+place.turn+' 轮':'返回阅读';
+  const help=place?' aria-keyshortcuts="Escape" title="清除搜索并返回 · Esc" aria-label="清除搜索，'+label+'"':'';
+  return '<button data-action="'+action+'" class="text-link"'+help+'>'+label+'</button>';
+}
 function renderChatView() {
   if (smart.results) return renderMatches();
   const bm=state.sinceBookmark?getBookmark():0;
@@ -322,7 +336,7 @@ function renderChatView() {
   if (!rows.length && state.searchNote) return '';
   const filters=(state.searchSpeaker==='user'?'我的提问 · ':state.searchSpeaker==='assistant'?'AI 回复 · ':'')+(state.matchCase?'Aa · ':'');
   const exact=smart.pendingOnly?'<div class="query-line pending-view"><span>'+(review?'待核对':'答复不完整')+' · '+rows.length+' 轮</span><button class="text-link" data-pending="toggle">返回全部</button></div>':state.query?'<div class="query-line"><span>“'+esc(shortText(state.query,30))+'” · '+filters+(bm?'第 '+bm+' 轮之后 · ':'')+rows.length+' 轮</span>'+
-    '<button data-action="'+(follow?'clear-follow-query':'reset-filters')+'" class="text-link">清除</button></div>':'';
+    clearQueryButton(follow,bm)+'</div>':'';
   const expand=earlier?'<div class="query-line"><span>已读部分匹配 '+earlier+' 轮</span>'+
     '<button class="text-link" data-action="expand-search">查看全部匹配</button></div>':'';
   if (!rows.length && earlier)return exact+expand;
