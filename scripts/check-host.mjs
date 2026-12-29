@@ -573,6 +573,29 @@ async function run(){
   const clients=[], workers=new Set();
   let chrome;
   try {
+    const {readEnhancedPreference,writeEnhancedPreference}=await import('../plugin/sidecars/recap_pane/lib/enhanced.mjs');
+    const {connectDesktop:connectWindow}=await import('../plugin/bridge/host.mjs');
+    const readEnabled=()=>readEnhancedPreference(root).enabled;
+    assert(writeEnhancedPreference(root,false));
+    const hidden=connectWindow(root,null,{readEnabled});
+    try{
+      assert.equal(hidden.isEnabled(),false,'冷启动时须先读取偏好，不能先接入再断开');
+      assert.deepEqual(hidden.status(),{available:false,connected:false,disabled:true});
+      assert(writeEnhancedPreference(root,true));
+      await until(()=>hidden.isEnabled(),'跨进程启用偏好生效',3000);
+      assert(writeEnhancedPreference(root,false));
+      await until(()=>!hidden.isEnabled(),'隐藏窗口无需界面请求也应停用',3000);
+      assert.equal(hidden.reason(),'disabled_by_user');
+      assert.equal(await hidden.probePort(),false);
+      hidden.setEnabled(true);
+      const first=hidden.renew();
+      hidden.setEnabled(false);
+      hidden.setEnabled(true);
+      const second=hidden.renew();
+      assert.notEqual(first,second,'快速重开不得复用关闭前的挂起发现任务');
+      await Promise.all([first,second]);
+    }finally{hidden.dispose();}
+    console.log('✓ 临时 HOME 冷启动、隐藏窗口同步关闭与重开、快速切换隔离旧发现任务');
     const runtimeVersion=await checkUpgrade(root,pageIds[0]);
     server.listen(0,'127.0.0.1');await once(server,'listening');
     const origin='http://127.0.0.1:'+server.address().port;

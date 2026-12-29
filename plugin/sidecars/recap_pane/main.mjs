@@ -18,9 +18,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { isValidConversationId, resolveAppDataDir } from './lib/paths.mjs';
 import { loadConversationTranscript, buildLightweightIndex, checkTranscriptUnchangedFast } from './lib/transcript.mjs';
-import { resolveAnchorLocally, buildVerifiedAnchor } from './lib/anchor.mjs';
+import { resolveAnchorLocally } from './lib/anchor.mjs';
+import { searchOriginals } from './lib/search.mjs';
 import { RecapCache, computeDeltaSinceTurn } from './lib/analyzer.mjs';
-import { RecapIntelligence, usageEstimate } from './lib/intelligence.mjs';
+import { RecapIntelligence, usageEstimate, summaryScope } from './lib/intelligence.mjs';
 import { agyStats, findAgyBinary, modelKey } from './lib/agy.mjs';
 import { isSource } from './lib/evidence.mjs';
 import { connectDesktop, installedVersion } from '../../bridge/host.mjs';
@@ -43,7 +44,7 @@ const STATIC_ROUTES = new Map([
 
 // The native plugin:// view needs a classic script. Embed only these local, static
 // sources, keeping the clipboard helper identical to the one covered by Node tests.
-function readStaticAsset(asset,nativeUpdates=false) {
+function readStaticAsset(asset, nativeUpdates=false, offlineReader=process.platform==='win32') {
   if (!asset.bundle) return readFileSync(asset.file);
   return [
     "(() => { 'use strict';",
@@ -51,10 +52,15 @@ function readStaticAsset(asset,nativeUpdates=false) {
     'const runtimeVersion='+JSON.stringify(VERSION)+';',
     'const nativeUpdates='+JSON.stringify(nativeUpdates)+';',
     'const nativeEnhanced='+JSON.stringify(nativeUpdates)+';',
+    'const offlineReader='+JSON.stringify(offlineReader)+';',
     copyLightQuoteWithVerify.toString(),
     modelKey.toString(),
+    computeDeltaSinceTurn.toString(),
+    readFileSync(join(WEB_DIR,'export.js'),'utf8'),
     readFileSync(join(WEB_DIR,'features.js'),'utf8'),
     readFileSync(join(WEB_DIR,'conversation.js'),'utf8'),
+    readFileSync(join(WEB_DIR,'reading.js'),'utf8'),
+    readFileSync(join(WEB_DIR,'resume.js'),'utf8'),
     readFileSync(join(WEB_DIR,'updates.js'),'utf8'),
     readFileSync(join(WEB_DIR,'enhanced.js'),'utf8'),
     readFileSync(asset.file, 'utf8'),
@@ -240,7 +246,7 @@ export function createRecapService({
     }
 
     const forceRebuild = params.force === '1' || params.force === 'true';
-    const recap = { ...recapCache.analyze(parsed, { forceRebuild }), usage:usageEstimate(parsed) };
+    const recap = { ...recapCache.analyze(parsed, { forceRebuild }), usage:usageEstimate(parsed), summaryScope:summaryScope(parsed) };
     const sinceTurn = params.sinceTurn !== undefined && params.sinceTurn !== '' ? Number(params.sinceTurn) : null;
     const deltaSinceBookmark = sinceTurn ? computeDeltaSinceTurn(recap, sinceTurn) : null;
 
@@ -261,45 +267,8 @@ export function createRecapService({
       return { ok: false, state: parsed.state || 'empty_conversation', conversationId: idRes.conversationId, error: '当前会话无可读原文。' };
     }
 
-    // Search only visible messages from this same log snapshot. Return a jump per
-    // side/turn, without sending the whole transcript to the WebView.
     if (typeof params.search === 'string') {
-      const term = params.search.trim();
-      const hits = [];
-      if (!term || term.length > 256) return {ok:false,error:'搜索内容需为 1 到 256 个字符。'};
-      if (params.fingerprint !== parsed.fingerprint) {
-        return {ok:false,error:'会话有变化，请刷新后再查看原文。'};
-      }
-      const literal = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
-      for (const turn of parsed.turns) {
-        for (const [speaker, blocks] of [['user',turn.userBlocks],['assistant',turn.aiBlocks]]) {
-          let firstAnchor = null;
-          let hitCount = 0;
-          let contextBefore = '';
-          let contextAfter = '';
-          for (const block of blocks) {
-            if (!isSource(block)) continue;
-            literal.lastIndex = 0;
-            let found;
-            while ((found = literal.exec(block.text))) {
-              hitCount++;
-              if (!firstAnchor) {
-                const anchor = buildVerifiedAnchor(turn.turnIndex, speaker, block, found[0], found.index);
-                if (anchor) {
-                  firstAnchor = anchor;
-                  const s = Math.max(0, found.index - 16);
-                  const e = Math.min(block.text.length, found.index + found[0].length + 22);
-                  contextBefore = (s > 0 ? '…' : '') + block.text.slice(s, found.index).replace(/\s+/g, ' ');
-                  contextAfter = block.text.slice(found.index + found[0].length, e).replace(/\s+/g, ' ') + (e < block.text.length ? '…' : '');
-                }
-              }
-              if (hitCount >= 50) break;
-            }
-          }
-          if (firstAnchor) hits.push({ ...firstAnchor, hitCount, contextBefore, contextAfter });
-        }
-      }
-      return {ok:true,conversationId:idRes.conversationId,hits};
+      return searchOriginals(parsed, idRes.conversationId, params);
     }
 
     const turnIndex = Number(params.turn);
@@ -542,7 +511,9 @@ export async function startStandaloneServer({
   defaultConversationId = '',
   lockDefaultConversation = false,
   allowFixtureModel = false,
+  offlineReader = false,
 } = {}) {
+  offlineReader = process.platform === 'win32' || offlineReader === true;
   const realDefaultAppData = canonicalDir(resolveAppDataDir({}));
   const realRequestedAppData = canonicalDir(appDataDir);
   if (!appDataDir || (!defaultConversationId && realDefaultAppData === realRequestedAppData)) {
@@ -551,7 +522,7 @@ export async function startStandaloneServer({
   if (defaultConversationId && !isValidConversationId(defaultConversationId)) throw new Error('Invalid conversation.');
   if (defaultConversationId) lockDefaultConversation = true;
   const service = createRecapService({ appDataDir, defaultConversationId, lockDefaultConversation,
-    allowModel: allowFixtureModel === true && Boolean(defaultConversationId) && realRequestedAppData !== realDefaultAppData });
+    allowModel: !offlineReader && allowFixtureModel === true && Boolean(defaultConversationId) && realRequestedAppData !== realDefaultAppData });
   const server = createServer(async (req, res) => {
     try {
       let url;
@@ -586,7 +557,7 @@ export async function startStandaloneServer({
           headers['X-Frame-Options'] = 'DENY';
         }
         res.writeHead(200, headers);
-        res.end(readStaticAsset(asset));
+        res.end(readStaticAsset(asset,false,offlineReader));
         return;
       }
 
@@ -664,14 +635,14 @@ async function boot() {
     const nativeUpdates=process.platform==='darwin' && !process.env.SSH_CONNECTION &&
       !process.env.SSH_CLIENT && Boolean(process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN);
     const updates=nativeUpdates?createUpdates({current:VERSION,install:installUpdate,installedVersion,readOutcome:readInstallOutcome}):null;
-    const initialEnhanced=nativeUpdates?readEnhancedPreference().enabled:true;
-    const desktop=connectDesktop(appDataDir,updates,{enabled:initialEnhanced});
+    const readEnabled=process.platform==='darwin' ? ()=>readEnhancedPreference().enabled : undefined;
+    const desktop=connectDesktop(appDataDir,updates,{readEnabled});
     const enhanced=nativeUpdates?createEnhancedController({desktop,conversationId:hostBoundConvId}):null;
     const service = createRecapService({
       appDataDir, desktop,
       defaultConversationId: hostBoundConvId,
       lockDefaultConversation: Boolean(hostBoundConvId),
-      native: true, allowModel: true,
+      native: true, allowModel: process.platform!=='win32',
     });
 
     for (const [route, asset] of STATIC_ROUTES.entries()) {

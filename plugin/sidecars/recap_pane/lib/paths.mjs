@@ -16,10 +16,14 @@ const V1_REALM_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const V1_ACTOR_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(?:@[A-Za-z0-9][A-Za-z0-9_.-]{0,63})?$/;
 const V2_HINT_RE = /^[A-Za-z0-9_-]{1,255}$/;
 const V1_LEAF_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+// Windows can silently alias trailing dots and device names, even with a
+// filename extension. Reject those components before any filesystem lookup.
+const winAlias = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)|\.$/i;
 
 export function isQualifiedConversationId(id) {
   if (typeof id !== 'string' || id.includes('..') || id.includes('\\') || id.includes('\0')) return false;
   const parts = id.split('/');
+  if (process.platform === 'win32' && parts.some(part => winAlias.test(part))) return false;
   if (parts[0] === 'v1' && parts.length === 4) {
     return V1_REALM_RE.test(parts[1]) && V1_ACTOR_RE.test(parts[2]) && V1_LEAF_RE.test(parts[3]);
   }

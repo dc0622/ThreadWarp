@@ -90,7 +90,7 @@ async function run(){
     const controller=installedVersion=>createUpdates({current,installedVersion,home:fs.realpathSync(dir),lookup:deny,activity:deny,download:deny,install:deny});
     let local=controller();
     const allowed=new Set(['status','poll','check','configure','install','skip','later','shown']);
-    let delayed;
+    let delayed,expectedFeedMode;
     chrome.on(sid+':Network.loadingFailed',e=>{
       if(delayed?.networkId===e.requestId && e.canceled && e.errorText==='net::ERR_ABORTED')delayed.cancelled=true;
     });
@@ -109,6 +109,7 @@ async function run(){
       assert(allowed.has(action) || feed);
       const expected=feed?{action,feed:data.feed}:['install','skip','later','shown'].includes(action)?{action,version:latest}:
         action==='configure'?{action,enabled:!enabled}:{action};
+      if(feed && expectedFeedMode)expected.mode=expectedFeedMode;
       assert.deepEqual(data,expected,'只能携带动作、目标版本或开关');
       requests.push(data);
       if(['preferences','restore','receipt','community'].includes(mode)){
@@ -395,6 +396,7 @@ async function run(){
       assets:[{name:archive,state:'uploaded',size:offer.size,digest:'sha256:'+offer.sha256,
         browser_download_url:repo+'releases/download/v'+current+'/'+archive}]};
     const preview={...stable,tag_name:beta,html_url:repo+'releases/tag/'+beta,prerelease:true,name:'预览 <b>Beta</b>'};
+    const releases=[preview,stable,{...stable,draft:true}];
     const sha=createHash('sha1').update(bytes).digest('hex');
     const commits=[{sha,commit:{committer:{date:stable.published_at},message:'调整 <code>导航</code>\n详细说明'}}];
     let unavailable=false;
@@ -407,7 +409,7 @@ async function run(){
       assert.deepEqual(Object.keys(options.headers).sort(),['Accept','User-Agent']);
       visited.push(url);
       if(url===api+'releases/latest')return Response.json(stable);
-      if(url===api+'releases?per_page=5')return Response.json([preview,stable,{...stable,draft:true}]);
+      if(url===api+'releases?per_page=5')return Response.json(releases);
       assert.equal(url,api+'commits?sha=main&per_page=5');
       return Response.json(unavailable?{}:commits);
     }
@@ -424,27 +426,52 @@ async function run(){
     await wait(state('current')+' && document.querySelector("#activity-list li")');
     const list='document.getElementById("activity-list")',selector='document.getElementById("activity-feed")';
     const link='document.getElementById("activity-link")', refresh='document.getElementById("activity-refresh")';
+    // Verify the real keyboard activation path, cancelling browser navigation
+    // at the final anchor so no request ever leaves the isolated page.
+    await js('window.destinations=[];document.getElementById("community").addEventListener("click",e=>{'+
+      'const a=e.target.closest("a");if(a){e.preventDefault();window.destinations.push(a.href)}})');
+    const safeLink='a=>a.target==="_blank"&&a.relList.contains("noopener")&&a.relList.contains("noreferrer")&&a.referrerPolicy==="no-referrer"';
     await check('稳定版复用检查结果，发布标题按纯文本展示，说明仅保留链接文字',
       selector+'.value==="stable" && '+refresh+'.hidden && '+list+'.innerText.includes("<em>稳定版</em>") && '+
       '!'+list+'.querySelector("em,a") && Array.from('+list+'.querySelectorAll("li"),e=>e.innerText).join()==="原文定位,更新说明" && '+
       link+'.href==='+JSON.stringify(stable.html_url)+' && '+link+'.referrerPolicy==="no-referrer"');
     assert.deepEqual(visited,[api+'releases/latest']);
     await capture('community-stable');
+    await check('稳定版标题提供键盘入口并复用已核对的发布页链接',
+      '('+safeLink+')('+link+') && !!'+list+'.querySelector("button[role=link]")');
+    await js(list+'.querySelector("button[role=link]").focus()');
+    await press('Enter');
+    assert.deepEqual(await js('window.destinations'),[stable.html_url]);
     await click('#update-auto');
     await wait('!document.getElementById("update-auto").checked && document.getElementById("update-auto").getAttribute("aria-disabled")==="false"');
     assert.equal((await local.handle({action:'status'})).enabled,false);
     await press('Tab');
     await check('关闭自动检查后，Tab 可进入社区来源选择器',at('activity-feed'));
     const select=async(feed,initial)=>{
+      expectedFeedMode=undefined;
       await focus('activity-feed');
       await send('Input.dispatchKeyEvent',{type:'char',text:initial});
       await wait(selector+'.value==='+JSON.stringify(feed));
+    };
+    const refreshFeed=async()=>{
+      expectedFeedMode='refresh';
+      await click('#activity-refresh');
     };
     await select('releases','发');
     await wait(list+'.querySelectorAll("strong").length===2');
     await check('发布记录显示正式版和预发布，过滤草稿并按文本显示标题',
       list+'.innerText.includes("预发布 '+beta+'") && '+list+'.innerText.includes("正式版 v'+current+'") && '+
       list+'.innerText.includes("<b>Beta</b>") && !'+list+'.querySelector("b,em") && '+link+'.href==="'+repo+'releases"');
+    assert.deepEqual(await js('Array.from('+list+'.querySelectorAll("strong a"),a=>a.href)'),[preview.html_url,stable.html_url]);
+    await check('发布标题逐条链接到对应标签，日期可读，预发布和正式版分别标识',
+      '[...'+list+'.querySelectorAll("a")].every('+safeLink+') && '+list+'.querySelectorAll("time[datetime]").length===2 && '+
+      list+'.querySelector("[data-kind=preview] .activity-badge").innerText.includes("预发布") && '+
+      list+'.querySelector("[data-kind=release] .activity-badge").innerText.includes("正式版")');
+    await press('Tab');
+    await press('Tab');
+    await press('Enter');
+    assert.deepEqual(await js('window.destinations'),[stable.html_url,preview.html_url]);
+    await focus('activity-feed');
     for(const [w,h,dark] of [[780,650,false],[378,320,true],[280,310,false]]){
       await size(w,h,dark);
       await js(selector+'.scrollIntoView({block:"center"})');
@@ -460,7 +487,7 @@ async function run(){
     // Hold an already parsed release list and switch to commits before it arrives.
     now+=16000;
     delayed={feed:'releases',gate:new Promise(r=>{release=r;})};
-    await click('#activity-refresh');
+    await refreshFeed();
     for(let i=0;i<100 && !delayed.networkId;i++)await delay(20);
     assert(delayed.networkId);
     await select('commits','主');
@@ -472,16 +499,19 @@ async function run(){
     await check('切换到主线提交取消迟到的发布请求，标题只显示首行且无 HTML',
       list+'.innerText.includes("调整 <code>导航</code>") && !'+list+'.querySelector("code") && '+
       '!/详细说明|预发布/.test('+list+'.innerText) && '+link+'.href==="'+repo+'commits/main/" && '+at('activity-feed'));
+    await check('提交显示短 SHA，链接使用完整提交标识并在新窗口打开',
+      '('+safeLink+')('+list+'.querySelector("strong a")) && '+list+'.querySelector("strong a").href==="'+repo+'commit/'+sha+'" && '+
+      list+'.querySelector(".activity-badge").textContent==="'+sha.slice(0,7)+'"');
     await size(780,650);
     now+=16000;
     unavailable=true;
-    await click('#activity-refresh');
+    await refreshFeed();
     await wait(list+'.innerText.includes("无法读懂")');
     await check('社区动态错误不影响稳定版状态或自动检查开关',
       state('current')+' && !'+refresh+'.disabled && !document.getElementById("update-auto").checked && document.getElementById("update-actions").hidden');
     now+=6000;
     unavailable=false;
-    await click('#activity-refresh');
+    await refreshFeed();
     await wait(list+'.innerText.includes("'+sha.slice(0,7)+'")');
     await select('stable','最');
     await check('手动刷新可恢复，切回稳定版时复用发布说明',
@@ -493,6 +523,126 @@ async function run(){
     assert.equal(visited.filter(url=>url===api+'releases?per_page=5').length,2);
     assert.equal(visited.filter(url=>url===api+'commits?sha=main&per_page=5').length,3);
     checks.push('浏览社区动态只读取匿名元数据，未安装、跳过或推迟任何版本');
+
+    // Advance both clocks while retaining the real controller cache and the
+    // UI's visibility listener. A user can disable polling in another pane.
+    const advance=async ms=>{
+      now+=ms;
+      await js('Date.now=(()=>{const before=Date.now;return ()=>before()+('+ms+')})()');
+    };
+    const wake=async(action='status')=>{
+      const before=count(action);
+      await js('document.dispatchEvent(new Event("visibilitychange"))');
+      await received(action,before+1);
+      await frames();
+    };
+    const commitCalls=()=>visited.filter(url=>url===api+'commits?sha=main&per_page=5').length;
+    await click('#update-shortcut');
+    await wait(shown+' && '+state('current'));
+    await select('commits','主');
+    await wait(list+'.innerText.includes("'+sha.slice(0,7)+'")');
+    assert.equal(commitCalls(),3,'重开面板应复用刚读过的列表');
+    expectedFeedMode='auto';
+    await advance(121000);
+    await wake();
+    assert.equal(commitCalls(),3,'自动检查已关闭，不得后台读取社区动态');
+    unavailable=true;
+    await click('#update-auto');
+    await wait('document.getElementById("activity-time").innerText.includes("刷新失败")');
+    await check('后台刷新失败时保留列表并标明旧结果',
+      list+'.innerText.includes("'+sha.slice(0,7)+'") && !'+refresh+'.disabled && '+state('current'));
+    assert.equal(commitCalls(),4);
+    unavailable=false;
+    await refreshFeed();
+    await wait(list+'.innerText.includes("'+sha.slice(0,7)+'") && !'+refresh+'.disabled');
+    assert.equal(commitCalls(),5,'手动刷新应立即绕过刚才的失败缓存');
+    await check('恢复联网后可立即手动刷新，清除过时提示',
+      '!document.getElementById("activity-time").innerText.includes("刷新失败")');
+    expectedFeedMode='auto';
+    await advance(-180000);
+    await wake();
+    await wait('!'+refresh+'.disabled && '+list+'.innerText.includes("'+sha.slice(0,7)+'")');
+    assert.equal(commitCalls(),6,'系统时间回拨后不能长时间停用动态刷新');
+    await press('Escape');
+    await advance(121000);
+    await wake('poll');
+    assert.equal(commitCalls(),6,'收起更新面板后不应刷新动态');
+    assert.equal((await local.handle({action:'status'})).state,'current');
+    checks.push('开关、时钟回拨、收起面板均遵守自动刷新边界，不改变安装状态');
+
+    // Public history from this repository. Newer entries arrive while the
+    // reader is partway down the list in a small window.
+    const history=[
+      ['0097a004aec459bc49962a1b844093548189c8e2','20:52:55','Add LINUX DO community acknowledgments to bilingual READMEs'],
+      ['4c245771f9b19a7921a7237e9a3fa2f494b31f10','15:53:51','Make macOS Enhanced Mode an instant hot-toggle with persistent preference (0.7.1)'],
+      ['433b233940b7bd87a1dc33e571e7fb14c0ef287c','15:30:03','Add in-UI macOS Enhanced Mode toggle and direct-launch app icon (0.7.0)'],
+      ['a39d7e23d9b23eaf648cd501b8c6b0b839b5965c','14:52:37','Revamp bilingual README with representative 7-turn engineering walkthrough screenshots'],
+      ['2c50ae9a1262efe05f24b43371248dec9be95d5c','14:29:31','Restore enhanced mode detection for macOS Applications folders (0.6.2)']
+    ].map(([sha,clock,message])=>({sha,commit:{committer:{date:'2026-12-29T'+clock+'+08:00'},message}}));
+    commits.splice(0,commits.length,...history.slice(1));
+    await size(378,352,true);
+    await click('#update-shortcut');
+    await wait(shown+' && '+state('current'));
+    await select('commits','主');
+    await wait(list+'.querySelectorAll("a").length===4');
+    const card='document.getElementById("update-card")';
+    await js('window.readingLink='+list+'.querySelectorAll("a")[2];readingLink.focus();readingLink.scrollIntoView({block:"center"})');
+    await frames();
+    const startTop=await js(card+'.scrollTop'), viewportY=await js('readingLink.getBoundingClientRect().top');
+    assert(startTop>0);
+    expectedFeedMode='auto';
+    const refreshTimeline=async()=>{
+      const before=count('activity');
+      await advance(121000);
+      await wake();
+      await received('activity',before+1);
+      await wait('!'+list+'.hasAttribute("aria-busy")');
+    };
+    await refreshTimeline();
+    await check('列表无变化时保留原链接、键盘焦点和滚动位置',
+      'document.activeElement===readingLink && '+card+'.scrollTop==='+startTop);
+    commits.unshift(history[0]);
+    await refreshTimeline();
+    await check('新增提交时显示数量，保留原提交焦点和屏幕位置',
+      'document.getElementById("activity-time").innerText.includes("新增 1 条") && '+
+      'document.activeElement.href===readingLink.href && Math.abs(document.activeElement.getBoundingClientRect().top-'+viewportY+')<=1');
+    assert.deepEqual(await js('Array.from('+list+'.querySelectorAll("strong a"),a=>a.href)'),history.map(item=>repo+'commit/'+item.sha));
+    await press('Enter');
+    assert.deepEqual(await js('window.destinations'),[stable.html_url,preview.html_url,repo+'commit/'+history[3].sha]);
+    for(const [w,h,dark] of [[780,840,false],[378,720,true],[280,360,false]]){
+      await size(w,h,dark);
+      await js(selector+'.focus();'+list+'.scrollIntoView({block:"start"})');
+      await frames();
+      await check('长提交标题自然换行，时间线在 '+w+' 像素宽度内无横向溢出',
+        card+'.scrollWidth<='+card+'.clientWidth && [...'+list+'.querySelectorAll("a")].every(a=>a.scrollWidth<=a.clientWidth+1)');
+      await capture('timeline-'+w+'x'+h);
+    }
+    assert.equal(commitCalls(),9);
+    // Exercise long Chinese headings using published tags and local changelog
+    // titles. Selecting releases must never change the approved stable link.
+    const tags=[
+      ['v0.7.1','15:53:51','增强模式改为零重启即时热开关与偏好持久化'],
+      ['v0.7.0','15:34:07','侧栏内置增强模式一键开关与直启图标'],
+      ['v0.6.2','14:29:31','恢复 Mac 增强模式入口'],
+      ['v0.6.1','14:19:53','修复 Mac 客户端内安装失败']
+    ].map(([tag_name,clock,name])=>({tag_name,name,published_at:'2026-12-29T'+clock+'+08:00',
+      html_url:repo+'releases/tag/'+tag_name,prerelease:false,draft:false}));
+    releases.splice(0,releases.length,...tags);
+    await select('releases','发');
+    await wait(list+'.querySelectorAll("a").length===4');
+    assert.deepEqual(await js('Array.from('+list+'.querySelectorAll("a"),a=>a.href)'),tags.map(item=>item.html_url));
+    for(const [w,h,dark] of [[780,730,false],[378,740,true],[280,430,false]]){
+      await size(w,h,dark);
+      await js(selector+'.scrollIntoView({block:"start"})');
+      await frames();
+      await check('中文发布标题及日期在 '+w+' 像素宽度内无横向溢出',
+        card+'.scrollWidth<='+card+'.clientWidth && [...'+list+'.querySelectorAll("a")].every(a=>a.scrollWidth<=a.clientWidth+1)');
+      await capture('tags-'+w+'x'+h);
+    }
+    await press('Escape');
+    await wait(selector+'.value==="stable" && document.getElementById("update-card").hidden');
+    assert.equal(await js(link+'.href'),stable.html_url);
+    assert(requests.slice(start).every(r=>['status','poll','check','configure','activity'].includes(r.action)));
     local.dispose();
     assert.deepEqual(errors,[]);
     assert.equal(agyStats.requests,0);

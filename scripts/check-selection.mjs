@@ -11,7 +11,7 @@ import {requests,testRows} from './recap-cases.mjs';
 import {createRecapReceiver} from '../plugin/bridge/receiver.mjs';
 import {navigationAddress} from '../plugin/bridge/navigation.mjs';
 import {loadConversationTranscript} from '../plugin/sidecars/recap_pane/lib/transcript.mjs';
-import {RecapCache} from '../plugin/sidecars/recap_pane/lib/analyzer.mjs';
+import {RecapCache,computeDeltaSinceTurn} from '../plugin/sidecars/recap_pane/lib/analyzer.mjs';
 import {RecapIntelligence,summaryBatches,summaryResults} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
 import {agyStats,modelKey,parseModels} from '../plugin/sidecars/recap_pane/lib/agy.mjs';
 import {createRecapService} from '../plugin/sidecars/recap_pane/main.mjs';
@@ -25,18 +25,39 @@ function section(from,to){
 }
 // Store the fields used by renderTools on the IDs from the actual template.
 // This checks rendered labels, visibility and card markup, not pixel layout.
-const nodes=new Map();
-for(const [,id] of read('index.html').matchAll(/\bid="([^"]+)"/g)){
-  const children=new Map(),classes=new Set(),attributes=new Map();
-  nodes.set(id,{id,options:[],classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);}},
-    setAttribute(name,value){attributes.set(name,String(value));},
-    getAttribute(name){return attributes.get(name)??null;},
-    querySelector(key){if(!children.has(key))children.set(key,{});return children.get(key);},
-    getElementsByClassName(){return [];},prepend(item){this.options.unshift(item);},
-    replaceChildren(...items){this.options=items;}});
+function createPane(sidecar,recap) {
+  const nodes=new Map();
+  for(const [,id] of read('index.html').matchAll(/\bid="([^"]+)"/g)){
+    const children=new Map(),classes=new Set(),attributes=new Map();
+    nodes.set(id,{id,options:[],classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);}},
+      setAttribute(name,value){attributes.set(name,String(value));},
+      getAttribute(name){return attributes.get(name)??null;},
+      querySelector(key){if(!children.has(key))children.set(key,{});return children.get(key);},
+      getElementsByClassName(){return [];},prepend(item){this.options.unshift(item);},
+      replaceChildren(...items){this.options=items;}});
+  }
+  const element=id=>{assert(nodes.has(id),id);return nodes.get(id);};
+  const records=new Map();
+  const localStorage={getItem:key=>records.get(key)??null,setItem:(key,value)=>records.set(key,value),removeItem:key=>records.delete(key)};
+  const document={hidden:false,getElementById:element,querySelectorAll(){return [];},
+    addEventListener(type,handler,capture){if(type==='click' && !capture)this.onClick=handler;}};
+  const window=Object.assign(new EventTarget(),{sidecar,scrollTo(){}});
+  let poll;
+  const context={window,document,modelKey,localStorage,computeDeltaSinceTurn,crypto,
+    setInterval(...args){return poll=setInterval(...args);},DOMException,recap,AbortController,setTimeout,clearTimeout,
+    Option:class {constructor(label,value){this.label=label;this.value=value;}}};
+  const ui=vm.runInNewContext([
+    section('const $ =','const CHANGE_LABEL'),section('function readBoundConversationId','const urlFlags'),
+    section('const state =','function reconcileBookmarkWithRecap'),section('const contains =','function renderBanners'),
+    read('features.js'),read('conversation.js'),read('reading.js'),
+    section("document.addEventListener('click', (e) => {",'// ==='),
+    'state.recap=recap;state.boundConvId=readBoundConversationId();',
+    'function render(){renderTools();$("content").innerHTML=renderChatView();}',
+    '({smart,render,installFeatures,getBookmark,afterRecap,syncLive,setLiveModel,fetchCached,quickTarget,chooseModel,clearFeatures,pauseLive})'
+  ].join('\n'),context);
+  return {ui,element,document,dispose(){clearInterval(poll);clearTimeout(ui.smart.toast);}};
 }
-const element=id=>{assert(nodes.has(id),id);return nodes.get(id);};
-const document={hidden:false,getElementById:element,querySelectorAll(){return [];}};
+const testCatalog=()=>parseModels('fast-high\tFast (High)\nfast-low\tFast Low');
 const cid=randomUUID();
 const calls=[],startupEvidence=[];
 let hold;
@@ -44,6 +65,66 @@ async function until(test,label,limit=1750){
   const end=Date.now()+limit;
   while(Date.now()<end){if(test())return;await wait(5);}
   throw Error('Selection check timed out: '+label);
+}
+// Exercise the resolved shortcut through the real button and service. A local-only
+// refusal is required: no cached model response or inference can satisfy this check.
+async function checkQuickRange(root){
+  const conversationId=randomUUID(),logs=join(root,'brain',conversationId,'.system_generated','logs');
+  mkdirSync(logs,{recursive:true});
+  writeFileSync(join(logs,'transcript_full.jsonl'),testRows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+  const service=createRecapService({appDataDir:root,defaultConversationId:conversationId,lockDefaultConversation:true,allowModel:false});
+  assert.equal(service.handleHealth().inferenceEnabled,false);
+  const {recap}=service.handleRecap({conversationId});
+  assert.equal(recap.turnSummaries.length,5);
+  const submissions=[];
+  const sidecar={conversationId,async fetch(route,{method,body}){
+    const params=JSON.parse(body);
+    const request={route,method,params};
+    submissions.push(request);
+    request.reply=await service.handleAssist(params);
+    return Response.json(request.reply);
+  }};
+  const {ui,element,document,dispose}=createPane(sidecar,recap);
+  const click=dataset=>document.onClick({target:{closest:selector=>selector==='button'?{dataset}:null}});
+  const quick=element('quick-summary'),evidence=[];
+  try {
+    ui.installFeatures();
+    ui.smart.list=testCatalog();
+    const [high,low]=ui.smart.list;
+    click({bookmark:'2'});
+    assert.equal(ui.getBookmark(),2);
+    for(const base of [2,0]){
+      ui.chooseModel(high.id,false);
+      click({action:'toggle-since'});
+      assert.equal(element('quick-row').hidden,false);
+      assert.equal(quick.disabled,false);
+      assert.equal(quick.getAttribute('data-base'),String(base));
+      assert.equal(quick.querySelector('span').textContent,base?'快速复盘新增 · Fast 低':'快速复盘 · Fast 低');
+      assert.match(quick.title,base?/第 2 轮之后.*新增预计 1 批/:/当前会话.*全量预计 1 批/);
+      const turns=Array.from(element('content').innerHTML.matchAll(/id="turn-(\d+)"/g),m=>Number(m[1]));
+      assert.deepEqual(turns,base?[3,4,5]:[1,2,3,4,5]);
+      assert.equal(submissions.length,evidence.length);
+      quick.onclick();
+      await until(()=>!ui.smart.job && !ui.smart.fastLoading,'quick summary local refusal');
+      assert.equal(submissions.length,evidence.length+1);
+      const {route,method,params,reply}=submissions.at(-1);
+      assert.equal(route,'/api/assist');
+      assert.equal(method,'POST');
+      assert.match(params.reservationId,/^[a-f0-9]{32}$/);
+      assert.deepEqual(params,{conversationId,fingerprint:recap.fingerprint,action:'summary',model:low.id,
+        query:'',turn:0,...(base?{sinceTurn:2}:{}),confirm:true,deferStart:true,reservationId:params.reservationId});
+      assert.equal(reply.ok,false);
+      assert.equal(reply.error,'此环境只启用了本地复盘。');
+      assert.equal(ui.smart.issues[0],reply.error);
+      assert.equal(ui.smart.model,low.id);
+      assert.equal(ui.getBookmark(),2);
+      assert.equal(agyStats.requests,0);
+      evidence.push({model:params.model,action:params.action,turn:params.turn,sinceTurn:params.sinceTurn,
+        deferStart:params.deferStart,visible:turns,refused:!reply.ok});
+    }
+    assert.notEqual(submissions[0].params.reservationId,submissions[1].params.reservationId);
+    return {requests:submissions.length,evidence};
+  } finally {dispose();}
 }
 async function check(root,firstOpen=false){
   const logs=join(root,'brain',cid,'.system_generated','logs');
@@ -60,7 +141,7 @@ async function check(root,firstOpen=false){
   assert.equal(entries.length,1);
   assert.equal(entries[0].partial,false);
   const service=new RecapIntelligence(root,{allowModel:false,native:true});
-  const catalog=parseModels('fast-high\tFast (High)\nfast-low\tFast Low');
+  const catalog=testCatalog();
   const [high,low]=catalog;
   for(const model of catalog){
     service.last.set(model.id,model);
@@ -95,16 +176,7 @@ async function check(root,firstOpen=false){
     }
     return Response.json(result);
   }};
-  const context={window:{sidecar},document,modelKey,DOMException,recap,AbortController,setTimeout,clearTimeout,
-    Option:class {constructor(label,value){this.label=label;this.value=value;}}};
-  const ui=vm.runInNewContext([
-    section('const $ =','const CHANGE_LABEL'),section('function readBoundConversationId','const urlFlags'),
-    section('const state =','function writeBookmarkRecord'),section('const contains =','function renderBanners'),
-    read('features.js'),read('conversation.js'),
-    'state.recap=recap;state.boundConvId=readBoundConversationId();',
-    'function render(){renderTools();$("content").innerHTML=renderChatView();}',
-    '({smart,render,afterRecap,syncLive,setLiveModel,fetchCached,quickTarget,chooseModel,clearFeatures,pauseLive})'
-  ].join('\n'),context);
+  const {ui,element,document}=createPane(sidecar,recap);
   const {smart}=ui;
   const receive=createRecapReceiver(navigationAddress);
   async function select(label){
@@ -442,13 +514,15 @@ async function check(root,firstOpen=false){
   assert.equal(agyStats.requests,0);
   assert(calls.every(a=>a==='current'||a==='cached'));
   console.log(JSON.stringify({selectionReads:calls.filter(a=>a==='current').length,
-    cacheReads:calls.filter(a=>a==='cached').length,modelCalls:agyStats.requests,startupEvidence}));
+    cacheReads:calls.filter(a=>a==='cached').length,modelCalls:agyStats.requests,quickRange,startupEvidence}));
 }
 
 assert.equal(process.platform,'darwin','This test uses the macOS selection socket');
 const root=mkdtempSync(join(realpathSync('/tmp'),'rcs-'));
 const {dir}=navigationAddress(root,cid,'00000000');
+let quickRange;
 try {
+  quickRange=await checkQuickRange(join(root,'quick'));
   for(const mode of ['late-window','late-selector','offline','manual'])await check(root,mode);
   await check(root,'late-listener');
   await check(root,'reopen');

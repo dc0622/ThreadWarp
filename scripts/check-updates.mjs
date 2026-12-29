@@ -173,6 +173,13 @@ try{
     return Response.json([betaRecord,{...betaRecord,draft:true},{...betaRecord,html_url:signed},original,null]);
   };
   await assert.rejects(communityActivity('unknown',fetchFeed),ReleaseError);
+  for(const code of [404,500,200]){
+    await assert.rejects(communityActivity('commits',async()=>new Response('invalid',{status:code})),
+      e=>e instanceof ReleaseError && /社区动态/.test(e.message) && !/安装|版本|正式版/.test(e.message));
+  }
+  await assert.rejects(communityActivity('releases',async()=>new Response(null,{status:429,headers:{'retry-after':'120'}})),
+    e=>e instanceof ReleaseError && e.retryAfter===120000 && /限制/.test(e.message));
+  pass('动态加载失败不误报正式版或安装错误，限流仍保留 GitHub 等待时间');
   const releases=await communityActivity('releases',fetchFeed);
   assert.deepEqual(releases.map(x=>[x.id,x.preview]),[[tag,true],['v0.4.0',false]]);
   assert.equal(routes.length,1);
@@ -182,10 +189,15 @@ try{
   assert.deepEqual(notes.publication.highlights,['变更说明','新'.repeat(89)+'…','三']);
   const client=createUpdates({...deps,home:feedHome,lookup:async()=>notes,activity:feed=>communityActivity(feed,fetchFeed)});
   const update=data=>client.handle(data);
-  await update({action:'configure',enabled:false});
+  const shared=createUpdates({...deps,home:feedHome});
+  await shared.handle({action:'configure',enabled:false});
+  const refreshFeed=mode=>update({action:'activity',feed:'commits',mode});
+  assert.deepEqual(await refreshFeed('auto'),{ok:false,paused:true});
+  assert.equal(routes.length,1,'另一窗口关闭自动检查后，不得自动请求尚未缓存的列表');
   const priorStatus=await update({action:'check'});
   assert.deepEqual(priorStatus.publication,notes.publication);
-  for(const data of [{feed:'commits',url:signed},{feed:'commits',conversationId:'reject'},{feed:'latest'},{feed:null}]){
+  for(const data of [{feed:'commits',url:signed},{feed:'commits',conversationId:'reject'},{feed:'latest'},{feed:null},
+    {feed:'commits',mode:'force'},{feed:'commits',mode:true},{feed:'commits',mode:'refresh',url:signed}]){
     assert.equal((await update({action:'activity',...data})).ok,false);
   }
   const fetchCommits=()=>update({action:'activity',feed:'commits'});
@@ -193,6 +205,16 @@ try{
   assert.deepEqual(first,second);
   assert.equal(first.items[0].title,'主线说明');
   assert.equal(routes.length,2);
+  assert.equal((await shared.handle({action:'status'})).enabled,false);
+  assert.deepEqual(await refreshFeed('auto'),{ok:false,paused:true});
+  assert.deepEqual(await fetchCommits(),first);
+  assert.equal(routes.length,2);
+  const [refreshed,alsoRefreshed]=await Promise.all([refreshFeed('refresh'),refreshFeed('refresh')]);
+  assert.deepEqual(refreshed.items,first.items);
+  assert.deepEqual(alsoRefreshed,refreshed);
+  assert.equal(routes.length,3);
+  shared.dispose();
+  pass('自动刷新复查共享开关，手动刷新可绕过缓存，并发点击只发送一次');
   assert.equal((await update({action:'activity',feed:'releases'})).items[0].preview,true);
   assert.equal((await update({action:'install',version:tag})).ok,false);
   assert.deepEqual(await update({action:'status'}),priorStatus);
@@ -203,19 +225,27 @@ try{
   let tries=0;
   const limitedFeed=createUpdates({...deps,home:feedHome,activity:async()=>{
     if(++tries===1)throw new ReleaseError('限流',60000);
-    if(tries===2)throw Error('private path');
+    if(tries===2 || tries===4)throw Error('private path');
     return [];
   }});
   const activity=()=>limitedFeed.handle({action:'activity',feed:'commits'});
   assert.equal((await activity()).error,'限流');
   t+=59000;
   assert.equal((await activity()).error,'限流');
+  const retryFeed=()=>limitedFeed.handle({action:'activity',feed:'commits',mode:'refresh'});
+  assert.equal((await retryFeed()).error,'限流');
+  assert.equal(tries,1);
   t+=1001;
   const networkError=await activity();
   assert(!networkError.ok && !networkError.error.includes('private'));
+  assert.deepEqual(await activity(),networkError);
   t+=6000;
   assert.deepEqual((await activity()).items,[]);
   assert.equal(tries,3);
+  t+=15001;
+  assert.deepEqual(await activity(),networkError);
+  assert.deepEqual((await retryFeed()).items,[]);
+  assert.equal(tries,5);
   assert.equal((await limitedFeed.handle({action:'status'})).latest,priorStatus.latest);
   limitedFeed.dispose();
   pass('动态限流、断线恢复、空列表和错误脱敏与安装状态隔离');
@@ -244,7 +274,12 @@ try{
     await other('install',{version:available});
     const bad=await waitFor(s=>s.state==='error');
     assert(bad.canRetry && bad.latest===available && !bad.error.includes('private'));
+    const outdated=createUpdates({...deps,current:'0.3.9',installedVersion:()=>current});
+    assert.equal((await outdated.handle({action:'status'})).state,'unsupported');
+    outdated.dispose();
+    assert.deepEqual(await run('status'),bad,'旧窗口读取状态不得清除当前窗口的重试提示');
   }
+  pass('旧窗口等待重启时，不得清除实际安装版本的下载和安装错误');
   pass('下载和安装错误均可重试，保留确切版本，隐藏底层错误');
   fail='';
   const progress=await Promise.all([run('install',{version:available}),other('install',{version:available})]);

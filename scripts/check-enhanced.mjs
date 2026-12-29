@@ -3,6 +3,7 @@
 // bundle manager, detached graceful relaunch worker, and security boundaries.
 // Never touches live Antigravity, real ~/Applications, or network.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -84,6 +85,8 @@ try {
   // Host bundle discovery prefers active Electron Helper execPath.
   const helperExec = join(beta, 'Contents', 'Frameworks', 'Antigravity Helper.app', 'Contents', 'MacOS', 'Antigravity Helper');
   assert.equal(findAntigravityBundle({ homeDir: home, execPath: helperExec }), beta);
+  assert.equal(findAntigravityBundle({ homeDir: home, execPath: join(outside, 'Contents/MacOS/Antigravity') }), '',
+    '当前应用不在支持目录时不得代为重启其他渠道');
   checks += 1;
 
   // 2. Direct launcher lifecycle: CFBundleIconFile, atomic overwrite, running-instance guard, symlink/unmanaged protection.
@@ -248,11 +251,43 @@ try {
   assert.equal(onNeedsRestart.needsRestart, true);
   assert.equal(spawns.length, 1);
 
+  // A port disappearing between opening the card and clicking must leave
+  // a previously stored OFF unchanged until the user confirms a restart.
+  assert.equal((await controller.handle({ action: 'toggle', enabled: false })).ok, true);
+  const stalePort = await controller.handle({ action: 'toggle', enabled: true });
+  assert.equal(stalePort.needsRestart, true);
+  assert.equal(stalePort.enabled, false);
+  assert.equal(bridgeEnabled, false);
+  assert.equal(readEnhancedPreference(home).enabled, false);
+  assert.equal(spawns.length, 1);
+  const disappearing = createEnhancedController({
+    homeDir: home, platform: 'darwin', bundleFinder: () => beta, spawnFn: fakeSpawn,
+    desktop: { ...fakeDesktop, async renew() { portOpen = false; } },
+  });
+  portOpen = true;
+  const vanished = await disappearing.handle({ action: 'toggle', enabled: true });
+  assert.equal(vanished.needsRestart, true);
+  assert.equal(vanished.enabled, false, '重新连接中端口消失须恢复关闭偏好');
+  assert.equal(readEnhancedPreference(home).enabled, false);
+  assert.equal(bridgeEnabled, false);
+  const attaching = createEnhancedController({
+    homeDir: home, platform: 'darwin', bundleFinder: () => beta, spawnFn: fakeSpawn,
+    desktop: { ...fakeDesktop, status: () => ({ available: true, connected: false }) },
+  });
+  portOpen = true;
+  const waiting = await attaching.handle({ action: 'toggle', enabled: true });
+  assert.equal(waiting.portAvailable, true);
+  assert.equal(waiting.active, false);
+  assert.match(waiting.message, /尚未连接/);
+  portOpen = false;
+  checks += 1;
+
   // Loose-perm enhanced-prefs.json is ignored (falls back safely).
   const prefFile = join(home, 'Library', 'Application Support', 'ThreadWarp', 'enhanced-prefs.json');
   assert.equal(writeEnhancedPreference(home, false), true);
   fs.chmodSync(prefFile, 0o644);
   assert.equal(readEnhancedPreference(home).explicit, false, '权限过宽的偏好文件必须忽略');
+  assert.equal(readEnhancedPreference(home).enabled, false, '无法读取关闭偏好时不可自行恢复桥接');
   assert.equal(writeEnhancedPreference(home, true), true);
 
   // Unconfirmed or invalid relaunch must fail closed.
@@ -282,12 +317,36 @@ try {
   const lockBusy = await controller.handle({ action: 'relaunch', mode: 'on', confirm: true });
   assert.equal(lockBusy.ok, false);
   assert.match(lockBusy.error, /另一个窗口/);
+  assert.equal(readEnhancedPreference(home).enabled, false, '锁冲突不可改变已关闭偏好');
 
   // Async spawn error event is caught safely without crashing process.
   spawnMode = 'error';
   const spawnFail = await controller.handle({ action: 'relaunch', mode: 'on', confirm: true });
   assert.equal(spawnFail.ok, false);
   assert.match(spawnFail.error, /无法启动后台重启助手/);
+  assert.equal(readEnhancedPreference(home).enabled, false, '重启助手启动失败不可更改偏好');
+  assert.equal(typeof closePortRel.requestId, 'string');
+  assert.equal(spawns[0].args.at(-1), closePortRel.requestId);
+  assert.notEqual(closePortRel.requestId, retiredOff.requestId);
+
+  // A real filesystem write error must also fail the instant relaunch shortcut.
+  fs.renameSync(prefFile, prefFile + '.bak');
+  fs.mkdirSync(prefFile);
+  try {
+    const blocked = await controller.handle({ action: 'relaunch', mode: 'off', confirm: true });
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.error, /无法保存/);
+    assert.equal(bridgeEnabled, false);
+    const calls = spawns.length;
+    const denied = await controller.handle({ action: 'relaunch', mode: 'on', confirm: true });
+    assert.equal(denied.ok, false);
+    assert.match(denied.error, /无法保存/);
+    assert.equal(spawns.length, calls, '偏好不可写时不得派生重启助手');
+  } finally {
+    fs.rmdirSync(prefFile);
+    fs.renameSync(prefFile + '.bak', prefFile);
+  }
+  checks += 1;
 
   // Non-macOS platform rejects mutations cleanly.
   const linuxCtrl = createEnhancedController({ platform: 'linux', homeDir: home });
@@ -295,7 +354,7 @@ try {
   assert.equal((await linuxCtrl.handle({ action: 'relaunch', mode: 'on', confirm: true })).ok, false);
   checks += 1;
 
-  // 4. Relaunch worker: P0-1 env scrubbing, P1-1 ps fail-closed + symlink realpath + helper drain, P1-2 TCC timeout vs -1743 fallback, P1-5 outcome validation.
+  // 4. Relaunch worker: P0-1 env scrubbing, P1-1 ps fail-closed + symlink realpath + helper drain, P1-2 TCC timeout and denial, P1-5 outcome validation.
   const realHomeLink = join(temp, 'link-home');
   fs.symlinkSync(home, realHomeLink);
   const linkedBeta = join(realHomeLink, 'Applications', 'Antigravity Beta.app');
@@ -418,37 +477,52 @@ try {
   assert.equal(tccOpens, 0);
   assert.equal(readLastOutcome(home)?.code, 'quit_timeout');
 
-  // 4e. Immediate osascript permission error (-1743) falls back to polite SIGTERM on root PID only (never SIGKILL).
-  const fbKills = [];
-  let fbStep = 0;
-  const fbOpens = [];
-  const fbRc = await runRelaunchWorker('off', beta, {
-    keepProcessEnv: true,
-    platform: 'darwin',
-    homeDir: home,
-    uid: myUid,
-    selfPid: 99999,
-    initialDelayMs: 0,
-    settleDelayMs: 0,
-    pollIntervalMs: 1,
-    quitTimeoutMs: 200,
-    delayFn: async () => {},
-    killFn: (pid, sig) => fbKills.push({ pid, sig }),
-    execFileSyncFn: (bin, args, opts) => {
-      if (bin === '/bin/ps') {
-        fbStep += 1;
-        return fbStep <= 2
-          ? `${301} ${myUid} 1 ${beta}/Contents/MacOS/Electron\n${302} ${myUid} 301 ${beta}/Contents/MacOS/Electron\n`
-          : '';
-      }
-      if (bin === '/usr/bin/osascript') throw new Error('Not authorized (-1743)');
-      if (bin === '/usr/bin/open') { fbOpens.push({ args, env: opts.env }); return ''; }
-      return '';
-    },
-  });
-  assert.equal(fbRc, 0);
-  assert.deepEqual(fbKills, [{ pid: 301, sig: 'SIGTERM' }], '仅应对顶层主进程发 SIGTERM，绝不发 SIGKILL');
-  assert.deepEqual(fbOpens[0].args, ['-a', beta], '关闭模式重启不得携带调试端口参数');
+  // 4e. Only a confirmed normal exit permits reopening. Permission
+  // denials, cancellations and unknown errors are terminal, with no signals.
+  const main = '301 ' + myUid + ' 1 ' + beta + '/Contents/MacOS/Electron\n';
+  const helper = '302 ' + myUid + ' 301 ' + beta + '/Contents/Frameworks/Antigravity Beta Helper.app/Contents/MacOS/Antigravity Beta Helper\n';
+  for (const [scenario, expected] of [
+    ['normal', ''], ['Not authorized (-1743)', 'quit_denied'], ['Cancelled (-128)', 'quit_cancelled'],
+    ['unknown error', 'quit_failed'], ['helper', 'helper_timeout'], ['ps failed during drain', 'ps_failed'],
+    ['reappeared', 'app_changed'], ['open failed', 'open_failed'],
+  ]) {
+    assert.equal(writeEnhancedPreference(home, true), true);
+    const requestId = randomUUID();
+    const fbKills = [], fbOpens = [];
+    let fbStep = 0, clock = Date.now();
+    const fbRc = await runRelaunchWorker('off', beta, {
+      keepProcessEnv: true, platform: 'darwin', homeDir: home, uid: myUid, selfPid: 99999,
+      requestId, initialDelayMs: 0, settleDelayMs: 0, pollIntervalMs: 10, quitTimeoutMs: 200, helperDrainMs: 50,
+      nowFn: () => clock, delayFn: async (ms) => { clock += ms; },
+      killFn: (pid, sig) => fbKills.push({ pid, sig }),
+      execFileSyncFn: (bin, args, opts) => {
+        if (bin === '/bin/ps') {
+          if (++fbStep === 1) return main;
+          if (scenario === 'helper') return helper;
+          if (scenario === 'ps failed during drain') {
+            if (fbStep === 2) return helper;
+            throw Error('ps failed');
+          }
+          if (scenario === 'reappeared' && fbStep > 2) return main;
+          return '';
+        }
+        if (bin === '/usr/bin/osascript' && expected.startsWith('quit_')) throw Error(scenario);
+        if (bin === '/usr/bin/open') {
+          fbOpens.push({ args, env: opts.env });
+          if (scenario === 'open failed') throw Error('open failed');
+        }
+        return '';
+      },
+    });
+    assert.equal(fbRc, expected ? 1 : 0, scenario);
+    assert.deepEqual(fbKills, [], '任何情况下不得补发退出信号 ' + scenario);
+    assert.equal(fbOpens.length, !expected || scenario === 'open failed' ? 1 : 0, scenario);
+    if (fbOpens.length) assert.deepEqual(fbOpens[0].args, ['-a', beta], '关闭模式重启不得携带调试端口参数');
+    assert.equal(readLastOutcome(home)?.requestId, requestId);
+    assert.equal(readLastOutcome(home)?.code, expected, scenario);
+    assert.equal(readEnhancedPreference(home).enabled, Boolean(expected), '失败应保留原偏好 ' + scenario);
+    checks += 1;
+  }
 
   // 4f. Forged outcome strings or loose file permissions are ignored.
   const stateFile = join(home, 'Library', 'Application Support', 'ThreadWarp', 'enhanced-state.json');

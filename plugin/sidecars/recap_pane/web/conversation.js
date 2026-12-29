@@ -60,11 +60,17 @@ function sideBlock(ts,side,data,aiInfo,match) {
   const key=anchor?registerRef(anchor,who):null;
   const link=anchor ? '<button type="button" data-ref="'+key+'" class="chip-btn read-source" title="'+esc(tip)+
     '" aria-label="查看第 '+ts.turnIndex+' 轮'+who+'原文">原文'+icon('ic-pop')+'</button>' : '';
-  const hitBadge=match?.hitCount>1?' ('+match.hitCount+'处)':'';
+  const repeated=match?.hitCount>1;
+  const hitBadge=repeated?' ('+match.hitCount+(match.hitCountCapped?'+':'')+'处)':'';
   const matchHtml=match?(typeof match.contextBefore==='string' && typeof match.contextAfter==='string'
     ? esc(match.contextBefore)+'<mark>'+esc(match.exactQuote)+'</mark>'+esc(match.contextAfter)
     : marked(match.exactQuote)):'';
-  const matching=match?refChip(match,icon('ic-target')+'原文'+hitBadge+' · '+matchHtml,'chip-btn search-hit'):'';
+  const navigation=repeated?'<div class="hit-nav">'+
+    '<button type="button" data-occurrence="-1" aria-label="此发言上一处">‹</button>'+
+    '<span role="status">第 '+match.occurrence+' 处</span>'+
+    '<button type="button" data-occurrence="1" aria-label="此发言下一处">›</button></div>':'';
+  const matching=match?'<div class="hit-group" data-side="'+side+'" data-hit="'+ts.turnIndex+'-'+side+'">'+
+    refChip(match,icon('ic-target')+'原文'+hitBadge+' · '+matchHtml,'chip-btn search-hit')+navigation+'</div>':'';
   const details=state.tier==='detailed' && aiInfo ? anchors.map(ref=>{
     const excerpt=cleanExcerpt(ref.exactQuote,190);
     if (!excerpt || excerpt===data.text) return '';
@@ -74,7 +80,7 @@ function sideBlock(ts,side,data,aiInfo,match) {
   const status=isMe?'':(aiInfo?.label || BADGE_LABEL[ts.aiSide.displayBadge] || '回复');
   const badge=status?'<span class="state-tag '+esc(kind)+'">'+esc(status)+'</span>':'';
   const bubble='<div class="bubble" title="'+esc(tip)+'"'+(anchor?' data-bubble="'+key+'"':'')+'>'+
-    inlineSources(data.text,data.links)+'</div>';
+    (state.query && state.searchSpeaker!=='all' && state.searchSpeaker!==side ? esc(data.text) : inlineSources(data.text,data.links))+'</div>';
   return '<div class="talk '+(isMe?'mine':'ai')+'"><div class="face"><span class="who">'+label+'</span>'+badge+link+'</div>'+
     bubble+details+matching+'</div>';
 }
@@ -102,9 +108,10 @@ function renderTurn(ts,bm) {
     (enhanced.pairs.every(p=>p.source==='local'||p.status==='unchecked')?'本地摘录':'含本地摘录'):
     review?'部分待核对':'AI 复盘';
   const pinned=isPinned(num);
+  const marker=bm===num?' at-bookmark':bm && bm+1===num?' first-unread':'';
   const mark='<div class="marker"><span class="num">'+smallLabel(num)+'</span>'+
     (source?'<span class="source-tag">'+icon('ic-spark')+source+'</span>':'')+
-    '<button type="button" class="bookmark-btn" data-bookmark="'+num+'" aria-pressed="'+(bm===num)+'" title="标记已读至此轮 · 快捷键 b">'+
+    '<button type="button" class="bookmark-btn" data-bookmark="'+num+'" aria-pressed="'+(bm===num)+'" aria-keyshortcuts="b" title="'+(bm===num?'取消已读标记':'标记已读至此轮')+' · 快捷键 b">'+
     icon('ic-save')+'<span>'+(bm===num?'已读至此':'标记已读')+'</span></button>'+
     '<button type="button" class="pin-btn" data-pin="'+num+'" aria-pressed="'+pinned+'" title="'+(pinned?'取消收藏':'收藏此轮')+' · 快捷键 p">'+
     icon('ic-pin')+'<span>'+(pinned?'已收藏':'收藏')+'</span></button></div>';
@@ -132,7 +139,9 @@ function renderTurn(ts,bm) {
       refChip(p.user?.anchors?.[0],'查看提问','text-link')+'</div>').join('')+'</details>':'';
   const missing=review?'<p class="recheck">'+(enhanced?'部分要求还需核对。':'暂时无法逐问确认，保留本地摘录。')+
     refChip(a.anchors?.[0],'查看完整答复','text-link')+'</p>':'';
-  return '<article class="turn" id="turn-'+num+'" data-index="'+num+'">'+mark+body+missed+missing+turnFooter(ts)+'</article>';
+  const unread=marker===' first-unread' && !state.query && !smart.pendingOnly && state.chatFilter==='all' ?
+    '<div class="unread-line"><span>从这里续读</span></div>':'';
+  return unread+'<article class="turn'+marker+'" id="turn-'+num+'" data-index="'+num+'">'+mark+body+missed+missing+turnFooter(ts)+'</article>';
 }
 function needsReply(t) {
   return t.replyState!=='answered' || entryFor(t.turnIndex)?.pairs.some(p=>p.status==='missing'||p.status==='partial');
@@ -275,6 +284,7 @@ function renderChatView() {
     if (!smart.pendingOnly && state.chatFilter && state.chatFilter !== 'all' && !matchesChatFilter(ts, state.chatFilter)) return false;
     if (!state.query || state.searchHits.has(ts.turnIndex)) return true;
     const u=ts.userSide,a=ts.aiSide;
+    if (state.searchSpeaker !== 'all') return false;
     return [u.brief,u.medium,u.detailed,a.brief,a.medium,a.detailed].some(v=>contains(v)) ||
       (entryFor(ts.turnIndex)?.pairs||ts.localPairs)?.some(p=>contains(p.ask)||contains(p.answer)) ||
       a.evidenceSummary?.some(e=>contains(e.summary)||contains(e.targetPaths.join(' ')));
@@ -282,7 +292,8 @@ function renderChatView() {
   const rows=bm?matches.filter(t=>t.turnIndex>bm):matches;
   const earlier=state.query?matches.length-rows.length:0;
   if (!rows.length && state.searchNote) return '';
-  const exact=smart.pendingOnly?'<div class="query-line pending-view"><span>'+(review?'待核对':'答复不完整')+' · '+rows.length+' 轮</span><button class="text-link" data-pending="toggle">返回全部</button></div>':state.query?'<div class="query-line"><span>“'+esc(shortText(state.query,30))+'” · '+(bm?'第 '+bm+' 轮之后 · ':'')+rows.length+' 轮</span>'+
+  const filters=(state.searchSpeaker==='user'?'我的提问 · ':state.searchSpeaker==='assistant'?'AI 回复 · ':'')+(state.matchCase?'Aa · ':'');
+  const exact=smart.pendingOnly?'<div class="query-line pending-view"><span>'+(review?'待核对':'答复不完整')+' · '+rows.length+' 轮</span><button class="text-link" data-pending="toggle">返回全部</button></div>':state.query?'<div class="query-line"><span>“'+esc(shortText(state.query,30))+'” · '+filters+(bm?'第 '+bm+' 轮之后 · ':'')+rows.length+' 轮</span>'+
     '<button data-action="reset-filters" class="text-link">清除</button></div>':'';
   const expand=earlier?'<div class="query-line"><span>已读部分匹配 '+earlier+' 轮</span>'+
     '<button class="text-link" data-action="expand-search">查看全部匹配</button></div>':'';
@@ -293,5 +304,6 @@ function renderChatView() {
   const back=smart.searchBack && canReturnToSearch()?'<div class="query-line search-back">'+
     '<button class="text-link" data-action="back-to-search">← 返回搜索结果</button>'+
     '<span>'+esc(smart.searchBack.results.query)+'</span></div>':'';
-  return back+exact+expand+renderHeadline(rows)+rows.map(t=>renderTurn(t,getBookmark())).join('');
+  const bookmark=getBookmark();
+  return back+exact+expand+renderHeadline(rows)+rows.map(t=>renderTurn(t,bookmark)).join('');
 }

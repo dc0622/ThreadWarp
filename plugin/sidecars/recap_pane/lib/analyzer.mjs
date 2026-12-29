@@ -17,7 +17,7 @@
  *     avoids mechanical `…` mid-word truncation, and summarizes awaiting/running turns honestly!
  */
 import {isSource, answerBlocks, alignClauses, alignQuestions, sourceLabels} from './evidence.mjs';
-import { buildVerifiedAnchor, dedupeAnchors } from './anchor.mjs';
+import { buildVerifiedAnchor, dedupeAnchors, sourceSlice } from './anchor.mjs';
 
 // =========================================================================
 // 1. Markdown Cleaning & Contrast-Aware Semantic Clause Extraction
@@ -53,6 +53,9 @@ const NEGATED_REJECTION_RE =
 const ROLLBACK_RE = /(?:回滚|撤回|退回|revert)/i;
 const RESULT_ACCEPT_RE = /(?:效果认可|验收通过|认可保留|认可，保留|测试通过认可|满意保留|审核通过|核实.*合入)/;
 const APPROVAL_RE = /(?:同意|认可|批准|确认|选\s*[A-D]|采用|保留|可以开始|可以先改|先改代码|改代码|允许)/;
+// Approval of an implementation still needs evidence. A choice of design
+// ("确认接入方案") alone should not create an outstanding implementation task.
+const IMPLEMENTATION_RE = /(?<!不|未|已|已经|不要|无需|不必)(?:接入|补建|新建|新增|增加|实现|开发|修改|改代码|改用|改为|改成|设置?为|调至|调整为|修复|重构|合入|引入|迁移|启用|部署|交付|编写|执行|打包|补测)(?!方案|计划|策略|建议|思路)/;
 const CONDITIONAL_OFFER_RE =
   /(?:如果|若|要是|倘若).{0,26}(?:的话|时)?[^。！？\n]{0,16}(?:可以提供|我可以提供|能提供|可以给你|我可以给|可以帮忙)|(?:需要.{1,20}(?:的话|时).{0,10}可以提供)/;
 const QUESTION_ONLY_RE = /(?:怎么样|可行吗|有没有|是否可行|请问|可以吗|行不行)\s*[？?]?$/;
@@ -104,11 +107,35 @@ function detectClausePolarity(clean) {
   return 'neutral';
 }
 
+// A question can quote any of the verbs above, including approval, rollback
+// and rejection. Test the speech act before interpreting those verbs. Keep
+// this separate from quote selection so a question retains its exact source.
+const STATUS_QUERY_RE = /[?？]$|(?:吗|么|呢|了没|过没|没有|行不行|好不好|如何|怎么样|多少|多久)[。！!，,；;]?$|^(?:请问|如何|哪些|什么时候)|是否|有没有|能否|可否|是不是|可不可以|为什么|怎么回事/;
+const REVIEW_REQUEST_RE = /^(?:(?:请(?!问)你?|帮我|麻烦你?|务必|需要|必须|先|再|重新|发布前|上线前|交付前|这轮|本轮)[^，,]{0,16}?)?(?:核对|复核|复查|核查|检查|核实|排查|梳理|评估|查明|确认是否)/;
+const HISTORICAL_RE = /(?:以前|之前|此前|曾经|上次|上轮|原先|当时|过去).{0,20}(?:否决|批准|暂缓|回滚|拒绝|放弃|同意)|(?:否决|批准|暂缓|回滚|拒绝|放弃)过的/;
+const RESTORE_RE = /^(?:(?:我|我们)?(?:同意|确认|批准|决定|请|现在|立即))?(?:恢复|改为保留|重新(?:采用|启用|启动|接入|支持)|取消暂缓|解除暂缓)|(?:现在|现已|决定)改为保留/;
+const ACTION_LEAD_RE = /^(?:请(?!问)|帮我|务必|必须|记得|我(?:同意|确认|批准)|同意|批准|确认|授权|改用|改为|改成|换成|采用|改回|先|再|暂时不要|不要|禁止|不得|保留|继续|重新|撤回|回滚|否决|修复|实现|修改|补充|增加|交付|部署|核对|核查|复查|排查|检查|验证|执行)/;
+
+function decisionPolarity(clean) {
+  // "请核实是否已批准" requests a check. It neither approves nor lifts a hold.
+  if (REVIEW_REQUEST_RE.test(clean) && !/(?:吗|了没|过没|没有)[？?。]?$/.test(clean) &&
+      (!/[？?]$/.test(clean) || /^(?:请|麻烦|帮我|先|再|务必|必须)/.test(clean))) return 'review';
+  if (STATUS_QUERY_RE.test(clean)) return 'question';
+  if (CONDITIONAL_OFFER_RE.test(clean)) return 'offer';
+  if (HISTORICAL_RE.test(clean)) {
+    if (RESTORE_RE.test(clean)) return 'retain_correction';
+    if (/复查|核对|核查|检查|梳理|复核/.test(clean)) return 'review';
+    if (!NEGATED_REJECTION_RE.test(clean) && !/^(?:我)?(?:现(?:在)?|重新|改为|恢复|确认|同意|批准|撤销|保留)/.test(clean)) return 'question';
+  }
+  return detectClausePolarity(clean);
+}
+
 /**
  * Splits a sentence across commas ONLY when adjacent clauses carry contrasting action polarities
  * or explicit transition markers (general rule — works for INDEP-01/02/03/04 & real chats alike!).
  */
-function splitContrastingSubclauses(rawSentence, absSentenceStart, origText) {
+function splitContrastingSubclauses(rawSentence, absSentenceStart, origText, ledger) {
+  const classify = ledger ? decisionPolarity : detectClausePolarity;
   const commaParts = [];
   const commaRe = /[^，,]+[，,]?/g;
   let cm;
@@ -124,7 +151,7 @@ function splitContrastingSubclauses(rawSentence, absSentenceStart, origText) {
       end: start + trimmed.length,
       raw: trimmed,
       clean,
-      polarity: detectClausePolarity(clean),
+      polarity: classify(clean),
     });
   }
   if (commaParts.length <= 1) {
@@ -138,8 +165,32 @@ function splitContrastingSubclauses(rawSentence, absSentenceStart, origText) {
   for (let i = 1; i < commaParts.length; i++) {
     const prevGroup = groups[groups.length - 1];
     const prevCombinedClean = prevGroup.map((x) => x.clean).join('，');
-    const prevPol = detectClausePolarity(prevCombinedClean);
+    const prevPol = classify(prevCombinedClean);
     const cur = commaParts[i];
+
+    if (ledger) {
+      // Split a directive from a trailing question even if either is short.
+      // A context prefix like "共用连接池时，为什么…" belongs to the question.
+      const directive = (pol, text) => !['question','offer'].includes(pol) && !/^(?:如果|倘若|假如|若|假设)/.test(text) &&
+        (pol !== 'neutral' || ACTION_LEAD_RE.test(text));
+      if (prevPol === 'question' || cur.polarity === 'question') {
+        if (directive(prevPol,prevCombinedClean) || directive(cur.polarity,cur.clean)) groups.push([cur]);
+        else prevGroup.push(cur);
+        continue;
+      }
+      const replacement = ['reject','rollback','defer'].includes(prevPol) &&
+        /^(?:改用|改为|改成|换成|换用|采用|转用|保留|同意|确认|批准)/.test(cur.clean);
+      if (replacement) {
+        groups.push([cur]);
+        continue;
+      }
+      // A formatting detail attached to a turn-only instruction expires with it.
+      if (TURN_ONLY_RE.test(prevCombinedClean) && cur.polarity === 'approve' && /保留/.test(cur.clean) &&
+          !/以后|今后|长期|永久|始终|后续|另外|但是|确认|批准|同意/.test(cur.clean)) {
+        prevGroup.push(cur);
+        continue;
+      }
+    }
 
     const startsContrast = /^(?:但是|但|不过|另外|同时|至于|而|记住|记得|先别|别改|不要|严禁|禁止)/.test(cur.clean);
     const startsDiscourseShift =
@@ -188,7 +239,7 @@ function splitContrastingSubclauses(rawSentence, absSentenceStart, origText) {
 // data, even at the beginning of a Markdown line or a new sentence.
 const numberedPrefix=/^\s*(?:(?:\d+|[一二三四五六七八九十]+)(?:\.(?!\p{Nd})|[、)）])|[①②③④⑤⑥⑦⑧⑨⑩])\s*/u;
 const bulletPrefix=/^\s*(?:[*•]|-(?!\.?\p{Nd}))\s*/u;
-function extractSalientClauses(block, speaker) {
+function extractSalientClauses(block, speaker, ledger = false) {
   const orig = String(block?.text || '');
   if (!orig.trim()) return [];
 
@@ -207,18 +258,19 @@ function extractSalientClauses(block, speaker) {
     const sentenceRe = /[^。！？!?\n；;]+[。！？!?；;]?/g;
     let m;
     while ((m = sentenceRe.exec(rawLine)) !== null) {
-      const subclauses = splitContrastingSubclauses(m[0], lineStart + m.index, orig);
+      const subclauses = splitContrastingSubclauses(m[0], lineStart + m.index, orig, ledger);
       for (const sc of subclauses) {
         const plain = stripMarkdownNoise(sc.raw);
-        const clean = plain.replace(numberedPrefix.test(plain)?numberedPrefix:bulletPrefix, '')
+        let clean = plain.replace(numberedPrefix.test(plain)?numberedPrefix:bulletPrefix, '')
           .replace(/\s+/g, ' ')
           .trim();
+        if (ledger) clean = clean.replace(/[，,；;]$/, '');
         if (clean.length < 3) continue;
 
         const isHeading = /^\s*#{1,4}\s+/.test(rawLine);
         const isNumbered = numberedPrefix.test(rawLine) || /^\s*[-*•]\s+\*\*/.test(rawLine);
         const isBoldLead = /^\s*(?:[-*•]\s+)?\*\*[^*]{2,40}\*\*/.test(rawLine);
-        const polarity = detectClausePolarity(clean);
+        const polarity = ledger ? decisionPolarity(clean) : detectClausePolarity(clean);
 
         let score = 1.0;
         if (clauses.length === 0 && clean.length >= 6 && clean.length <= 50) score += 1.8;
@@ -237,6 +289,7 @@ function extractSalientClauses(block, speaker) {
         if (clean.length > 180) score -= 0.8;
 
         if (speaker === 'user') {
+          if (ledger && (polarity === 'review' || ACTION_LEAD_RE.test(clean))) score += 1;
           if (['constraint', 'retain_correction', 'rollback', 'defer', 'reject'].includes(polarity)) score += 3.2;
           if (['accept', 'approve'].includes(polarity)) score += 2.6;
           if (/纠正|修正|更正|遗漏|误判|改回|重新|改成|调整/.test(clean)) score += 2.8;
@@ -252,14 +305,14 @@ function extractSalientClauses(block, speaker) {
         }
 
         let quoteText = sc.raw.trim();
-        if (quoteText.length > 110) quoteText = quoteText.slice(0, 100).trim();
+        if (quoteText.length > 110) quoteText = sourceSlice(quoteText, 0, 100).trim();
         const exactOffset = orig.indexOf(quoteText, Math.max(0, sc.start - 2));
 
         clauses.push({
           block,
           clean,
           polarity,
-          verbatim: exactOffset !== -1 ? quoteText : sc.raw.trim().slice(0, 80),
+          verbatim: exactOffset !== -1 ? quoteText : sourceSlice(sc.raw.trim(), 0, 80),
           offset: exactOffset !== -1 ? exactOffset : sc.start,
           score,
           isHeading,
@@ -716,7 +769,7 @@ function readableClauses(blocks, speaker) {
       if (/^(?:主要的?功能是|我想要|我希望|希望能)/.test(clean)) score += 1.2;
       if (/^(?:在当前|这主要解决|首先说明)/.test(clean)) score -= 1;
     }
-    const full = c.block.text.slice(c.offset,c.offset+Math.min(500,c.verbatim.length>=96?500:c.verbatim.length)).split(/[\n。！？；]/)[0].trim();
+    const full = sourceSlice(c.block.text,c.offset,c.offset+(c.verbatim.length>=96?500:c.verbatim.length)).split(/[\n。！？；]/)[0].trim();
     return {...c,clean,score,order,verbatim:full.startsWith(c.verbatim) ? full : c.verbatim};
   });
 }
@@ -928,7 +981,7 @@ function summarizeTurn(turn) {
   // User 3-tier distillation (clean complete clauses, strictly <= 35 chars for brief!)
   let uBrief = buildBriefSummary(userClauses, fullUserText, 35);
   let uMedium = smartJoinClauses(pickTopClauses(userClauses, 4), 139) || compressClauseCleanly(fullUserText, 130);
-  let uDetailed = smartJoinClauses(pickTopClauses(userClauses, 6), 340) || stripMarkdownNoise(fullUserText).slice(0, 320);
+  let uDetailed = smartJoinClauses(pickTopClauses(userClauses, 6), 340) || sourceSlice(stripMarkdownNoise(fullUserText), 0, 320);
 
   if (turn.attachments.length > 0 && !uBrief.includes('附件') && !uBrief.includes('图片') && turn.userBlocks[0]?.origin === 'user_attachment_only') {
     uBrief = finalizeBriefLength(`发送 ${turn.attachments.length} 个图片附件（未调视觉模型）`, 35);
@@ -943,7 +996,7 @@ function summarizeTurn(turn) {
     pickTopClauses(userClauses, 6).map((c) => buildVerifiedAnchor(turn.turnIndex, 'user', c.block, c.verbatim, c.offset)),
   );
   if (uAnchors.length === 0 && turn.userBlocks[0]) {
-    const fallbackQ = turn.userBlocks[0].text.trim().slice(0, 48);
+    const fallbackQ = sourceSlice(turn.userBlocks[0].text.trim(), 0, 48);
     const a = buildVerifiedAnchor(turn.turnIndex, 'user', turn.userBlocks[0], fallbackQ, 0);
     if (a) uAnchors.push(a);
   }
@@ -1018,7 +1071,7 @@ function summarizeTurn(turn) {
   const answerAnchors = dedupeAnchors(aiClauses.slice(0,6)
     .map(c => buildVerifiedAnchor(turn.turnIndex,'assistant',c.block,c.verbatim,c.offset)));
   if (!answerAnchors.length && answers[0]) {
-    const a = buildVerifiedAnchor(turn.turnIndex,'assistant',answers[0],answers[0].text.trim().slice(0,120),0);
+    const a = buildVerifiedAnchor(turn.turnIndex,'assistant',answers[0],sourceSlice(answers[0].text.trim(),0,120),0);
     if (a) answerAnchors.push(a);
   }
   const labels = (sides,anchors) => Object.fromEntries(Object.entries(sides).map(([k,text])=>[k,sourceLabels(text,anchors)]));
@@ -1030,6 +1083,7 @@ function summarizeTurn(turn) {
     turnIndex: turn.turnIndex,
     turnId: turn.turnId,
     prefixHash: turn.prefixHash,
+    contentHash: turn.contentHash,
     turnFingerprint: turn.turnFingerprint,
     createdAt: turn.createdAt,
     replyState: turn.replyState,
@@ -1095,7 +1149,7 @@ function expandCoordinatedMultiObjectClauses(clauses) {
     /^([^，。！？；;]{0,16}?)([A-Za-z][A-Za-z0-9_-]{1,14}|[\u4e00-\u9fff]{2,6})\s*(?:和|与|及|、|\/)\s*([A-Za-z][A-Za-z0-9_-]{1,14}|[\u4e00-\u9fff]{2,6})\s*(两种|两个|两项|两套|两类)?([^，。！？；;]{1,14})/;
 
   for (const c of clauses) {
-    if (['offer', 'question', 'constraint', 'defer', 'reject', 'rollback'].includes(c.polarity)) {
+    if (['offer', 'question', 'review', 'constraint', 'defer', 'reject', 'rollback'].includes(c.polarity)) {
       out.push(c);
       continue;
     }
@@ -1127,8 +1181,10 @@ function expandCoordinatedMultiObjectClauses(clauses) {
   return out;
 }
 
-function extractItemsFromTurns(turns) {
-  const items = [];
+function extractItemsFromTurns(turns, previous = null) {
+  // Only a strict append may resume the ledger. Revisions mutate prior items,
+  // so keep the snapshot already returned to the client untouched.
+  const items = previous ? structuredClone(previous.items) : [];
   const evById = new Map();
   const analyzedThroughTurn = turns.length ? turns[turns.length - 1].turnIndex : 0;
 
@@ -1136,7 +1192,8 @@ function extractItemsFromTurns(turns) {
     let best = null;
     let bestSim = 0;
     for (const it of items) {
-      if (it.holdFamily || it.scope === 'turn_scoped' || it.status4D.requirementStatus === 'superseded') continue;
+      if (it.holdFamily || it.scope === 'turn_scoped' ||
+          ['superseded','discussion_only'].includes(it.status4D.requirementStatus)) continue;
       if (preferredKinds && !preferredKinds.includes(it.kind)) continue;
       const sim = Math.max(
         topicSimilarity(`${it.title} ${it.currentStatement}`, text),
@@ -1151,12 +1208,14 @@ function extractItemsFromTurns(turns) {
   };
 
   for (const turn of turns) {
-    // Only extract requirements from real user_explicit / ask_question_answer blocks (NEVER attachment-only placeholders)
-    const substantiveUserBlocks = turn.userBlocks.filter(isSource);
-    const userClauses = expandCoordinatedMultiObjectClauses(substantiveUserBlocks.flatMap((b) => extractSalientClauses(b, 'user')));
-    const aiClauses = answerBlocks(turn).flatMap((b) => extractSalientClauses(b, 'assistant'));
+    // Later deferrals distinguish an actual write from a read-only check.
     const evs = turn.executionEvidence || [];
     for (const e of evs) evById.set(e.evidenceId, e);
+    if (previous && turn.turnIndex <= previous.analyzedThroughTurn) continue;
+    // Only extract requirements from real user_explicit / ask_question_answer blocks (NEVER attachment-only placeholders)
+    const substantiveUserBlocks = turn.userBlocks.filter(isSource);
+    const userClauses = expandCoordinatedMultiObjectClauses(substantiveUserBlocks.flatMap((b) => extractSalientClauses(b, 'user', true)));
+    const aiClauses = answerBlocks(turn).flatMap((b) => extractSalientClauses(b, 'assistant'));
     const okWrites = evs.filter((e) => isWriteEv(e) && e.outcomeStatus === 'succeeded');
     const failWrites = evs.filter((e) => isWriteEv(e) && e.outcomeStatus === 'failed');
     const okVerifies = evs.filter((e) => isVerifyEv(e) && e.outcomeStatus === 'succeeded');
@@ -1167,14 +1226,15 @@ function extractItemsFromTurns(turns) {
     // (so earlier temporary holds like "先别开始设计研发" are cleanly superseded when dev is authorized!)
     const liftedFamilies = new Map();
     for (const c of userClauses) {
+      if (!['neutral','approve','accept'].includes(c.polarity)) continue;
       for (const fam of detectLiftFamilies(c.clean)) {
         if (!liftedFamilies.has(fam)) liftedFamilies.set(fam, c);
       }
     }
     // A scoped assignment can authorize isolated work and still forbid the
     // next phase in another sentence of the same turn.
-    if (substantiveUserBlocks.some(b =>
-      /(?:禁止|暂不|不要|不得|不能|不允许)(?:启动|开展|进入|开始|做)?[^。！？，\n]{0,40}(?:完整插件研发|插件研发|M1\b)/i.test(b.text))) {
+    if (userClauses.some(c => !['question','offer','review'].includes(c.polarity) &&
+      /(?:禁止|暂不|不要|不得|不能|不允许)(?:启动|开展|进入|开始|做)?[^。！？，\n]{0,40}(?:完整插件研发|插件研发|M1\b)/i.test(c.clean))) {
       liftedFamilies.delete('dev_implementation');
     }
     for (const [fam, liftClause] of liftedFamilies.entries()) {
@@ -1200,7 +1260,10 @@ function extractItemsFromTurns(turns) {
     }
 
     // Step A: Process every salient user semantic unit (already contrast-split & multi-object expanded!)
-    const candidateUserClauses = pickTopClauses(userClauses, 6, 1.4);
+    const actions = userClauses.filter(c => !['question','offer'].includes(c.polarity));
+    const discussions = userClauses.filter(c => ['question','offer'].includes(c.polarity));
+    const selected = pickTopClauses(actions, 5, 1.4);
+    const candidateUserClauses = [...selected, ...pickTopClauses(discussions, 6-selected.length, 1.4)];
     for (const c of candidateUserClauses) {
       if (COUNTEREXAMPLE_RE.test(c.clean) && !/测试|补测|增加.*反例|复现/.test(c.clean)) continue;
       if (META_AUDIT_REF_RE.test(c.clean) && !/(?:请先|必须|修复|修改|去掉|改为|改成)/.test(c.clean)) continue;
@@ -1255,12 +1318,13 @@ function extractItemsFromTurns(turns) {
       const isRejection = pol === 'reject';
       const isResultAccept = pol === 'accept';
       const isApproval = pol === 'approve';
+      const implementation = (isApproval || pol === 'neutral') && IMPLEMENTATION_RE.test(c.clean);
       const isCorrection = isRetainCorrection || /纠正|修正|更正|误判|遗漏|改回/.test(c.clean);
 
       // 2. Match & update an existing item from an earlier turn (e.g. threshold 120->60, accept virtual scroll,
       //    rollback sticky columns, retroactive correction restoring PDF, defer P2 Prometheus, etc.!)
-      const gate = detectHoldFamily(c.clean);
-      const existing = isTurnScoped || gate || detectLiftFamilies(c.clean).length
+      const gate = pol === 'review' ? null : detectHoldFamily(c.clean);
+      const existing = pol === 'review' || isTurnScoped || gate || detectLiftFamilies(c.clean).length
         ? null : findMatchingItem(c.clean);
       if (existing && existing.introducedAtTurn < turn.turnIndex) {
         const prevStmt = existing.currentStatement;
@@ -1270,10 +1334,13 @@ function extractItemsFromTurns(turns) {
         const matchedFailVer = findMatchedEvidences(`${existing.title} ${c.clean}`, failVerifies, () => true);
 
         let changeType = 'refined';
-        if (isRetainCorrection) {
+        if (isRetainCorrection || (RESTORE_RE.test(c.clean) &&
+            ['rejected','deferred'].includes(existing.status4D.requirementStatus))) {
           changeType = 'retroactive_correction';
           existing.status4D.requirementStatus = 'active';
           existing.status4D.userEndorsementStatus = 'explicitly_approved';
+          if (existing.scope === 'conditional') existing.scope = 'item_scoped';
+          existing.title = compressClauseCleanly(c.clean, 40);
           existing.currentStatement = c.clean;
         } else if (isRollback) {
           changeType = 'rolled_back';
@@ -1334,6 +1401,12 @@ function extractItemsFromTurns(turns) {
 
         // Attach ONLY object-matched execution/verification evidence (NEVER carpet-bomb unrelated tools!)
         if (!isDeferral && !isRejection && !isRollback && !isRetainCorrection && existing.kind !== 'persistent_constraint') {
+          if (implementation && existing.status4D.requirementStatus === 'active' &&
+              existing.status4D.executionStatus === 'not_applicable') {
+            existing.kind = 'execution_task';
+            existing.status4D.executionStatus = 'not_started';
+            existing.status4D.verificationStatus = 'unverified';
+          }
           if (matchedWrites.length > 0) {
             existing.status4D.executionStatus = matchedFailWrites.length > 0 ? 'partially_executed' : 'executed';
             existing.evidenceIds = [...new Set([...existing.evidenceIds, ...matchedWrites.map((e) => e.evidenceId)])];
@@ -1373,7 +1446,7 @@ function extractItemsFromTurns(turns) {
       let verStatus = 'unverified';
       let endStatus = 'explicitly_approved';
       let evIds = [];
-      const holdFamily = detectHoldFamily(c.clean);
+      const holdFamily = gate;
 
       if (isTurnScoped) {
         kind = 'persistent_constraint';
@@ -1409,7 +1482,7 @@ function extractItemsFromTurns(turns) {
         }
       } else {
         const NON_READ_DELIVERABLE_RE = /(?:迁移|草案|方案|实现|开发|修改|改代码|编写|打包|修复|重构|合入|引入|支持|导出|执行|写库|sql|ddl|脚本)/i;
-        const isPureReadTask = /(?:查|排查|调研|评估|分析|对比|核实|查看|梳理|读取)/.test(c.clean) && !NON_READ_DELIVERABLE_RE.test(c.clean);
+        const isPureReadTask = !implementation && /(?:查|排查|调研|评估|分析|对比|核实|查看|梳理|读取)/.test(c.clean) && !NON_READ_DELIVERABLE_RE.test(c.clean);
         const matchedWrites = findMatchedEvidences(c.clean, okWrites, () => true);
         const matchedFailWrites = findMatchedEvidences(c.clean, failWrites, () => true);
         const matchedOkVer = findMatchedEvidences(c.clean, okVerifies, () => true);
@@ -1436,7 +1509,7 @@ function extractItemsFromTurns(turns) {
           // Turn had writes, but we could NOT match them to this item's object -> stay honest (not_started, never fake credit!)
           execStatus = 'not_started';
           verStatus = 'unverified';
-        } else if (isApproval && evs.length === 0) {
+        } else if (isApproval && !implementation && evs.length === 0) {
           kind = 'design_decision';
           execStatus = 'not_applicable';
           verStatus = 'not_applicable';
@@ -1587,6 +1660,7 @@ export function computeDeltaSinceTurn(recap, baselineTurn) {
   if (!Number.isInteger(base) || base < 1) return null;
   const items = recap.items || [];
   const turns = recap.turnSummaries || [];
+  if (turns[base - 1]?.turnIndex !== base) return null;
   const newTurns = turns.filter((t) => t.turnIndex > base).map((t) => t.turnIndex);
   const addedItemIds = items.filter((i) => i.introducedAtTurn > base).map((i) => i.id);
   const changedItemIds = items.filter((i) => i.introducedAtTurn <= base && i.lastUpdatedAtTurn > base).map((i) => i.id);
@@ -1633,6 +1707,7 @@ export class RecapCache {
         if (prev.recap.fingerprint === parsed.fingerprint) {
           return {
             ...prev.recap,
+            stats: parsed.stats,
             cacheMeta: { refreshMode: 'cached_unchanged', reusedTurnCount: turns.length, rebuiltTurnCount: 0, divergedAtTurn: null },
           };
         }
@@ -1657,7 +1732,16 @@ export class RecapCache {
       turnSummaries = turns.map((t) => summarizeTurn(t));
     }
 
-    const { items, effectiveDecisionsView, moduleEvolutionCards } = extractItemsFromTurns(turns);
+    // A physically shifted log can have identical content and bookmarks.
+    // Never reuse the old coordinates for summaries, decisions or citations.
+    for (let i = reusedTurnCount - 1; i >= 0; i--) {
+      if (turnSummaries[i].turnFingerprint !== turns[i].turnFingerprint) {
+        turnSummaries[i] = summarizeTurn(turns[i]);
+        reusedTurnCount--;
+      }
+    }
+    const append = refreshMode === 'incremental_append' && reusedTurnCount === prev.prefixHashes.length;
+    const { items, effectiveDecisionsView, moduleEvolutionCards } = extractItemsFromTurns(turns, append ? prev.recap : null);
     effectiveDecisionsView.isFinal = Boolean(parsed.isHistoryComplete);
 
     const recap = {

@@ -39,7 +39,6 @@ function installUpdateControls() {
     brand.toggleAttribute('data-badge',badge);
     shortcut.toggleAttribute('data-badge',badge);
     shortcut.title='关于与更新 · '+label;
-    community.sync(info);
     brand.title='ThreadWarp '+runtimeVersion+' · '+label;
     brand.setAttribute('aria-description',brand.title);
     write($('update-label'),label);
@@ -67,6 +66,7 @@ function installUpdateControls() {
     later.hidden=skip.hidden=!ready;
     write(install,retry?'重试更新':stage==='installing'?'正在更新…':'立即更新');
     $('community').hidden=$('update-settings').hidden=stage==='installed' || stage==='unsupported';
+    community.sync(info,!active && !busy);
     write(check,stage==='checking'?'正在检查…':stage==='error'?'重新检查':'检查更新');
     if(active?.action!=='configure')auto.checked=info.enabled===true;
     const locked=busy || !!active && !active.read;
@@ -254,28 +254,80 @@ function communityPanel(){
   const format=(ms,clock=false)=>Number.isFinite(ms) && ms>0 && !isNaN(new Date(ms))
     ?new Date(ms).toLocaleString('zh-CN',clock?{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}:
       {year:'numeric',month:'2-digit',day:'2-digit'}):'';
-  let latest={}, previous='', active=null, nextRefresh=0;
-  function row(text,meta){
-    const item=document.createElement('div'), title=document.createElement('strong'), date=document.createElement('small');
-    title.textContent=text;
-    date.textContent=meta;
-    item.append(date,title);
-    list.append(item);
+  let latest={}, previous='', active=null, lastRefresh=0;
+  function row(kind,{id,title,date}){
+    const item=document.createElement('div'), meta=document.createElement('small'), badge=document.createElement('span');
+    const heading=document.createElement('strong'), stamp=document.createElement('time');
+    const label=kind==='commit'?id.slice(0,7):({stable:'稳定版',release:'正式版',preview:'预发布'})[kind]+' '+id;
+    item.className='activity-row';
+    item.dataset.kind=kind;
+    item.dataset.id=id;
+    badge.className='activity-badge';
+    badge.textContent=label;
+    if(kind==='commit')badge.title=id;
+    stamp.textContent=format(date);
+    if(stamp.textContent)stamp.dateTime=new Date(date).toISOString();
+    meta.append(badge,stamp);
+    const action=document.createElement(kind==='stable'?'button':'a');
+    if(kind==='stable'){
+      // Keep the stable release and its plain-text notes tied to the single
+      // verified tag link in the footer.
+      action.type='button';
+      action.setAttribute('role','link');
+      action.onclick=()=>link.click();
+    }else{
+      action.href=repo+(kind==='commit'?'commit/':'releases/tag/')+id;
+      action.target='_blank';
+      action.rel='noopener noreferrer';
+      action.referrerPolicy='no-referrer';
+    }
+    action.className='activity-title';
+    action.textContent=title;
+    action.setAttribute('aria-label',title+'，'+label+'，在新窗口打开 GitHub 记录');
+    action.append(link.querySelector('svg').cloneNode(true));
+    heading.append(action);
+    item.append(meta,heading);
+    return item;
+  }
+  function renderFeed(feed,items){
+    const commits=feed==='commits';
+    const records=items.slice(0,5).filter(item=>
+      typeof item?.id==='string' && typeof item.title==='string' && item.title.trim() && format(item.date) &&
+      (commits?/^[a-f0-9]{40}$/.test(item.id):
+        typeof item.preview==='boolean' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(item.id)));
+    const key=JSON.stringify([feed,records]);
+    // A different check time alone must not replace a keyboard user's link
+    // or announce the whole list again via its live region.
+    if(previous===key)return 0;
+    const old=[...list.querySelectorAll('.activity-row')];
+    const focused=old.find(el=>el.contains(document.activeElement));
+    const before=focused?.getBoundingClientRect().top;
+    const rows=records.map(record=>row(commits?'commit':record.preview?'preview':'release',record));
+    list.replaceChildren(...rows);
+    if(!rows.length)list.textContent='暂无公开记录。';
+    if(focused){
+      const next=rows.find(el=>el.dataset.id===focused.dataset.id);
+      (next?.querySelector('a') || selector).focus({preventScroll:true});
+      if(next)$('update-card').scrollTop+=next.getBoundingClientRect().top-before;
+    }
+    previous=key;
+    return old.length?rows.filter(el=>!old.some(prior=>prior.dataset.id===el.dataset.id)).length:0;
   }
   function stable(){
     const {publication:pub,latest:version,checkedAt}=latest;
-    const key=JSON.stringify([version,pub,checkedAt]);
+    const key=JSON.stringify([version,pub]);
+    const syncTime=checkedAt?'上次同步 '+format(checkedAt,true):'';
+    if(time.textContent!==syncTime)time.textContent=syncTime;
     if(previous===key)return;
     previous=key;
     list.replaceChildren();
     link.href=repo+'releases';
-    time.textContent=checkedAt?'上次同步 '+format(checkedAt,true):'';
-    if(!version || !pub){
+    if(!version || !pub || !/^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(version)){
       list.textContent='点「检查更新」获取 GitHub 正式版说明。';
       return;
     }
     link.href=repo+'releases/tag/v'+version;
-    row(pub.title || 'ThreadWarp v'+version,'稳定版 v'+version+'  ·  '+format(pub.date));
+    list.append(row('stable',{title:pub.title || 'ThreadWarp v'+version,id:'v'+version,date:pub.date}));
     if(Array.isArray(pub.highlights) && pub.highlights.length){
       const ul=document.createElement('ul');
       for(const line of pub.highlights.slice(0,3)){
@@ -286,51 +338,64 @@ function communityPanel(){
       list.append(ul);
     }
   }
-  async function load(){
+  async function load(mode){
     active?.abort();
     active=null;
-    previous='';
+    const automatic=mode==='auto';
+    if(!automatic)previous='';
     const feed=selector.value, commits=feed==='commits';
     refresh.hidden=feed==='stable';
     refresh.disabled=false;
-    if(refresh.hidden)return stable();
+    if(refresh.hidden){
+      list.removeAttribute('aria-busy');
+      return stable();
+    }
     const task=active=new AbortController();
-    refresh.disabled=true;
+    refresh.disabled=!automatic;
+    list.setAttribute('aria-busy','true');
     link.href=repo+(commits?'commits/main/':'releases');
-    time.textContent='仅供浏览';
-    list.textContent='正在读取 GitHub…';
+    if(!automatic){
+      time.textContent='仅供浏览';
+      list.textContent='正在读取 GitHub…';
+    }
+    function failed(message){
+      // Keep the last readable result on a background failure. Manual
+      // refreshes and source changes always get their own explicit result.
+      if(automatic && list.childElementCount)time.textContent='刷新失败，显示上次结果';
+      else {previous='';list.textContent=message;}
+    }
     const timeout=setTimeout(()=>task.abort(),18000);
     try{
-      const data=await postTo('update',{action:'activity',feed},task.signal);
-      if(active!==task)return;
+      const data=await postTo('update',{action:'activity',feed,mode},task.signal);
+      if(active!==task || (automatic && data?.paused))return;
       if(!data?.ok || !Array.isArray(data.items)){
-        list.textContent=data?.error || '无法读取社区动态，请稍后重试。';
+        failed(data?.error || '无法读取社区动态，请稍后重试。');
         return;
       }
-      list.replaceChildren();
-      for(const item of data.items.slice(0,5)){
-        const id=commits?item.id.slice(0,7):(item.preview?'预发布 ':'正式版 ')+item.id;
-        row(item.title,id+'  ·  '+format(item.date));
-      }
-      if(!list.childElementCount)list.textContent='暂无公开记录。';
-      time.textContent='仅供浏览 · '+format(data.checkedAt,true);
+      const count=renderFeed(feed,data.items);
+      time.textContent='仅供浏览 · '+(count?'新增 '+count+' 条 · ':'')+format(data.checkedAt,true);
     }catch{
-      if(active===task)list.textContent='未能读取社区动态，请稍后重试。';
+      if(active===task)failed('未能读取社区动态，请稍后重试。');
     }finally{
       clearTimeout(timeout);
       if(active===task){
         active=null;
-        nextRefresh=Date.now()+120000;
+        list.removeAttribute('aria-busy');
+        lastRefresh=Date.now();
         refresh.disabled=false;
       }
     }
   }
-  selector.onchange=refresh.onclick=load;
+  selector.onchange=()=>void load();
+  refresh.onclick=()=>void load('refresh');
   return {
-    sync(info){
+    sync(info,canRefresh){
       latest=info;
       if(selector.value==='stable')stable();
-      else if(info.enabled && !active && !$('update-card').hidden && !document.hidden && Date.now()>=nextRefresh)void load();
+      else if(canRefresh && info.enabled && !active && !document.hidden && !$('community').hidden && !$('update-card').hidden){
+        const age=Date.now()-lastRefresh;
+        if(age>=120000 || age < -60000)void load('auto');
+      }
     },
     reset(){
       selector.value='stable';

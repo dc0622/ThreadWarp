@@ -2,9 +2,25 @@
 
 增强模式提供输入框旁的开关、主聊天模型跟随和原句跳转。标准侧栏读取日志、显示原文和手动选择模型不依赖这条连接。
 
-## 连接哪个窗口
+## 开关与启动入口
 
-[enhanced.mjs](../../plugin/sidecars/recap_pane/lib/enhanced.mjs) 为 Mac 原生侧栏提供 `/api/enhanced` 控制接口，支持零重启热开关（偏好持久化于 `~/Library/Application Support/ThreadWarp/enhanced-prefs.json` 并跨窗口同步至 `connectDesktop.setEnabled()`）、按需优雅重启，以及管理个人直启应用 `~/Applications/Antigravity (ThreadWarp).app`。仅当未开放调试端口时开启、插件换版，或用户主动点击关闭底层端口并确认后，才经 `lockf` 启动独立后台进程（在 Electron Helper 下注入 `ELECTRON_RUN_AS_NODE=1` 与 `ELECTRON_NO_ASAR=1`，并在重启子进程前清洗环境），以 AppleScript 请求正常退出（超时或遇未保存弹窗绝不补发信号，仅在权限明确拒绝时对主进程发 `SIGTERM`），待主进程与 Helper 排空后再拉起客户端并在 `enhanced-state.json` 记录白名单结果码。直启图标仅操作带 `.threadwarp-launcher` 标记的受管目录，拒绝覆写或删除符号链接及非受管应用。[启动脚本](../../启动增强模式.command)保留作命令行与排查兜底，`--check` 只检查连接。其他同机程序也可能访问调试接口，使用条件见[安全说明](../../SECURITY.md)。
+[原生侧栏](../../plugin/sidecars/recap_pane/main.mjs)仅在经认证的本机 macOS 环境提供 `POST /api/enhanced`。[开关控制器](../../plugin/sidecars/recap_pane/lib/enhanced.mjs)将偏好写入 `~/Library/Application Support/ThreadWarp/enhanced-prefs.json`。服务启动时先读偏好，随后每秒复核，隐藏窗口也会同步。关闭立即释放本窗口的桥接并丢弃切换前的异步探测结果。调试端口可用时可直接重开，当前会话连接后才显示「增强已开」。
+
+| 入口 | 对客户端的影响 |
+| --- | --- |
+| 侧栏「增强模式」 | 关闭桥接保留端口。开启时缺少端口、插件换版或主动关闭端口时，需用户确认重启。 |
+| 个人直启应用 `~/Applications/Antigravity (ThreadWarp).app` | 冷启动时请求开放端口。只管理带 `.threadwarp-launcher` 标记的目录，拒绝覆盖或删除符号链接及非受管应用。 |
+| [启动脚本](../../启动增强模式.command) | 冷启动前通过官方 CLI `agy` 核对插件。加 `--check` 只检查接口与候选窗口。 |
+
+直启应用和脚本都保留开关偏好。其他同机程序也可能访问调试接口，见[安全说明](../../SECURITY.md)。
+
+## 重启与结果确认
+
+确认后，`lockf` 保护独立后台任务。Electron Helper 使用 `ELECTRON_RUN_AS_NODE=1` 和 `ELECTRON_NO_ASAR=1`，调用外部工具前清除这两项。任务通过 AppleScript 请求目标应用正常退出。取消、拒绝授权、超时或无法核对进程时终止任务，不向客户端补发信号。主进程与 Helper 均退出且复核通过，才保存目标偏好并调用 `open`。打开失败时尝试恢复原偏好。
+
+同目录的 `enhanced-state.json` 记录请求编号、模式、时间与结果码。[面板](../../plugin/sidecars/recap_pane/web/enhanced.js)按编号和模式核对本次重启，隐藏时保留失败提示。成功回执仅说明系统已接受打开请求。成功结果在 5 分钟内有效，失败结果在 24 小时内有效。
+
+## 连接哪个窗口
 
 [host.mjs](../../plugin/bridge/host.mjs) 从 `DevToolsActivePort` 读取端口。可用 `ANTIGRAVITY_USER_DATA_DIR` 指定用户数据目录，或用 `ANTIGRAVITY_CDP_PORT_FILE` 直接指定端口文件。连接前检查目录和文件权限，按完整目录和应用路径匹配进程，异步执行 `lsof`、`ps` 核对监听地址、进程和应用路径。进程识别也接受 Next、Insiders 的路径，这两种渠道不在启动脚本的查找范围内。
 
@@ -28,4 +44,4 @@
 
 `desktop.status(id)` 通常返回 `available` 和 `connected`。确认磁盘换版并释放入口后，旧进程还返回 `retiredVersion`。诊断原因通过 `desktop.reason(id)` 单独提供给 `/api/compat`。端口可用只表示已找到调试接口，当前会话是否接入要看 `connected`。
 
-[连接与换版测试](../../scripts/check-host.mjs) · [增强开关测试](../../scripts/check-enhanced.mjs) · [导航测试](../../scripts/check-navigation.cjs) · [客户端升级排查](../cookbook/adapt-antigravity-upgrade.md)
+[连接与换版测试](../../scripts/check-host.mjs) · [增强开关测试](../../scripts/check-enhanced.mjs) · [增强界面测试](../../scripts/check-enhanced-ui.cjs) · [导航测试](../../scripts/check-navigation.cjs) · [客户端升级排查](../cookbook/adapt-antigravity-upgrade.md)

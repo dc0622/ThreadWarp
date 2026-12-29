@@ -20,12 +20,13 @@ SCRIPTS = {
     'build.mjs', 'manage.mjs', 'release.mjs', 'desktop-link.mjs', 'package-mac.py', 'package-source.py', 'test-public.mjs',
     'verify-release.py', 'check-distribution.py', 'check-docs.py', 'check-governance.mjs', 'doc-budgets.json',
     'prepare-next.mjs', 'check-version.mjs', 'doc-images.json', 'test-browser.cjs', 'check-interactions.cjs', 'check-stop.cjs',
-    'check-source.mjs', 'check-bridge.mjs', 'check-navigation.cjs', 'check-editorial.mjs', 'check-usage.mjs',
-    'recap-cases.mjs', 'plugin-files.json', 'check-paragraphs.mjs', 'check-headline.mjs', 'check-host.mjs', 'check-privacy.mjs', 'check-selection.mjs',
+    'check-source.mjs', 'check-windows.mjs', 'check-bridge.mjs', 'check-navigation.cjs', 'check-editorial.mjs', 'check-usage.mjs',
+    'preview.mjs', 'recap-cases.mjs', 'plugin-files.json', 'check-paragraphs.mjs', 'check-headline.mjs', 'check-host.mjs', 'check-privacy.mjs', 'check-selection.mjs',
     'check-updates.mjs', 'check-update-install.mjs', 'check-update-ui.cjs', 'check-enhanced.mjs', 'check-enhanced-ui.cjs', 'test-shell.cjs',
 }
 IMAGES = {'docs/images/' + name + '.png' for name in
-          ('recap', 'search', 'dark', 'keyword-menu', 'source-highlight', 'decisions', 'entry-wide', 'entry-compact', 'update-prompt', 'workflow')}
+          ('recap', 'search', 'dark', 'keyword-menu', 'source-highlight', 'decisions', 'entry-wide', 'entry-compact', 'update-prompt', 'workflow',
+           'resume', 'read-line', 'export', 'follow-up', 'enhanced')}
 PANE = 'plugin/sidecars/recap_pane/'
 inventory = ROOT / 'scripts/plugin-files.json'
 if inventory.resolve() != inventory or not inventory.is_file():

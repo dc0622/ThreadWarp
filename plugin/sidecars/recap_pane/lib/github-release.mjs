@@ -121,7 +121,16 @@ export async function latestRelease(request=fetch){
 // Preview releases and commits never enter releaseInfo or the install path.
 export async function communityActivity(feed,request=fetch){
   if(!feeds.has(feed))throw new ReleaseError('未知的社区动态类型。');
-  const data=await readMetadata(feeds.get(feed),request);
+  let data;
+  try{
+    data=await readMetadata(feeds.get(feed),request);
+  }catch(error){
+    // The shared metadata reader otherwise describes a missing release or
+    // installer even when only the read-only commit list is unavailable.
+    if(error instanceof ReleaseError && !error.retryAfter)
+      throw new ReleaseError('暂时无法读取 GitHub 社区动态，请稍后重试。');
+    throw error;
+  }
   if(!Array.isArray(data))throw new ReleaseError('无法读懂 GitHub 返回的社区动态。');
   const entries=[];
   for(const item of data.slice(0,5)){

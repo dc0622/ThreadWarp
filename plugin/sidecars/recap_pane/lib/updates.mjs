@@ -99,7 +99,8 @@ function validRequest(data){
     !Object.hasOwn(data,'action'))return false;
   const count=Object.keys(data).length;
   if(['status','poll','check'].includes(data.action))return count===1;
-  if(data.action==='activity')return count===2 && Object.hasOwn(data,'feed') && ['commits','releases'].includes(data.feed);
+  if(data.action==='activity')return Object.hasOwn(data,'feed') && ['commits','releases'].includes(data.feed) &&
+    (count===2 || count===3 && Object.hasOwn(data,'mode') && ['auto','refresh'].includes(data.mode));
   if(data.action==='configure')return count===2 && Object.hasOwn(data,'enabled') && typeof data.enabled==='boolean';
   return ['install','skip','later','shown'].includes(data.action) && count===2 &&
     Object.hasOwn(data,'version') && validVersion(data.version);
@@ -120,10 +121,12 @@ function finishInstall(s,now,issue,wait=0){
     delete s.issue;
   }
 }
-function normalize(s,now,readOutcome,current){
+function normalize(s,now,readOutcome,current,installedVersion){
   if(!validRelease(s.release))delete s.release;
-  // Clear stale install errors once this version is already up-to-date (e.g. after manual install).
-  if(current && s.issue?.install && (!newer(s.release,current) || (s.issue.from && s.issue.from!==current))){
+  // Only a window running the installed version can retire an earlier
+  // installation error. Old sidecars may keep polling until the next restart.
+  if(s.issue?.install && (!newer(s.release,current) || (s.issue.from && s.issue.from!==current)) &&
+    (!installedVersion || installedVersion()===current)){
     delete s.issue;
   }
   if(s.check && (!recent(s.check.until,now,minute) || processGone(s.check.owner)))delete s.check;
@@ -162,7 +165,7 @@ export function createUpdates({current,install,installedVersion,readOutcome,home
   let timer,stopped=false;
   const edit=fn=>transaction(home,s=>{
     const time=now();
-    normalize(s,time,readOutcome,current);
+    normalize(s,time,readOutcome,current,installedVersion);
     // Restoring a pre-update backup can start this version again without the
     // newer version ever having run. A stale journal is not proof of success.
     if(s.completed?.from===current && installedVersion?.()===current)delete s.completed;
@@ -260,16 +263,28 @@ export function createUpdates({current,install,installedVersion,readOutcome,home
   // Only an explicitly selected view uses this in-memory cache. A failed
   // activity fetch cannot mark an installation failed or suppress a release.
   const feeds=new Map();
-  function readActivity(feed){
+  function readActivity(feed,mode){
+    // The pane may still show the previous preference for one polling cycle.
+    // Consult the shared file without normalizing or writing install state.
+    if(mode==='auto'){
+      const s=readState(join(updateDirectory(home),'update-state.json'));
+      if(!s.enabled || s.install || s.completed?.from===current || (installedVersion && installedVersion()!==current))
+        return {ok:false,paused:true};
+    }
     const prior=feeds.get(feed);
-    if(prior && (prior.pending || recent(prior.until,now(),60*minute)))return prior.promise;
+    if(prior && (prior.pending || ((mode!=='refresh' || prior.limited) && recent(prior.until,now(),prior.ttl))))
+      return prior.promise;
     const entry={pending:true};
     entry.promise=Promise.resolve().then(()=>activity(feed)).then(items=>{
-      entry.until=now()+15_000;
-      return {ok:true,items,checkedAt:now()};
+      const checkedAt=now();
+      entry.ttl=15_000;
+      entry.until=checkedAt+entry.ttl;
+      return {ok:true,items,checkedAt};
     }).catch(error=>{
       const known=error instanceof ReleaseError;
-      entry.until=now()+(known && error.retryAfter || 5000);
+      entry.limited=known && error.retryAfter>0;
+      entry.ttl=entry.limited?error.retryAfter:5000;
+      entry.until=now()+entry.ttl;
       return {ok:false,error:known?error.message:connection};
     }).finally(()=>{entry.pending=false;});
     feeds.set(feed,entry);
@@ -279,7 +294,7 @@ export function createUpdates({current,install,installedVersion,readOutcome,home
     if(!validRequest(data))return failure(current,'不支持的更新操作。');
     const {action,version}=data;
     try{
-      if(action==='activity')return stopped?{ok:false,error:unavailable}:readActivity(data.feed);
+      if(action==='activity')return stopped?{ok:false,error:unavailable}:readActivity(data.feed,data.mode);
       if(action==='check')return await check(true);
       if(action==='configure'){
         const state=await edit((s,time)=>{

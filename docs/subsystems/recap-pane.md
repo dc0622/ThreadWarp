@@ -1,28 +1,40 @@
-# 侧栏、日志与原文核对
+# 侧栏如何复盘、续读和核对原文
 
-[main.mjs](../../plugin/sidecars/recap_pane/main.mjs) 在 Antigravity 内通过 `sidecar_sdk` 提供页面和接口。服务把本地脚本组合为 `/recap.js`，其中 [updates.js](../../plugin/sidecars/recap_pane/web/updates.js) 单独管理更新卡片和社区动态，[enhanced.js](../../plugin/sidecars/recap_pane/web/enhanced.js) 在 Mac 原生侧栏管理增强模式开关与直启图标卡片。独立预览通过本机 HTTP 提供，数据请求要求同源 JSON POST，不提供安装更新和增强模式重启接口。
+[main.mjs](../../plugin/sidecars/recap_pane/main.mjs) 通过 `sidecar_sdk` 提供页面和接口，把本地脚本组合为 `/recap.js`。宿主绑定会话后，服务拒绝跨会话读取。独立预览的数据请求使用同源 JSON POST。[安装更新](updates-and-packaging.md)和[增强模式开关](desktop-bridge.md)只在本机 Mac 原生侧栏提供。[Windows 预览](../cookbook/windows-preview.md)使用离线阅读模式。
 
-## 怎样读取当前会话
+## 从日志到决定清单
 
-1. [paths.mjs](../../plugin/sidecars/recap_pane/lib/paths.mjs) 按顺序检查 `ANTIGRAVITY_SIDECAR_APP_DATA_DIR`、`ANTIGRAVITY_EXECUTABLE_DATA_DIR`、`ANTIGRAVITY_APP_DATA_DIR` 与默认数据目录中的 `brain/`。宿主固定会话后，其他会话的读取请求会被拒绝。
-2. 会话 ID 可以是 UUID、十六进制标识，或符合格式约束的 `v1` 至 `v9` 分层路径。会话目录必须匹配规范化路径。只读取 `.system_generated/logs/` 下的 `transcript_full.jsonl` 或备用的 `transcript.jsonl`。打开文件时拒绝跟随符号链接，复核文件身份、所有者和链接数。只接受链接数为 1、大小不超过 96 MiB 的普通文件。
-3. [transcript.mjs](../../plugin/sidecars/recap_pane/lib/transcript.mjs) 只在同一批调用内配对工具结果。带 ID 的结果留给唯一对应的调用。无 ID 时，数量一致、已知 ID 未错位且内容匹配才按位置配对。其余结果要求双方都只有一个候选，不能据此推断 `ask_question` 的用户回答。
-4. 轮询与完整读取共用按数据目录、会话划分的解析缓存。轮询还要比对文件身份、时间、大小与客户端指纹。[analyzer.mjs](../../plugin/sidecars/recap_pane/lib/analyzer.mjs) 区分日志来源变化、轮次新增和截断，修订处之后的摘要需要重新核对。
+1. [路径解析](../../plugin/sidecars/recap_pane/lib/paths.mjs)在宿主内依次检查 `ANTIGRAVITY_SIDECAR_APP_DATA_DIR`、`ANTIGRAVITY_EXECUTABLE_DATA_DIR`、`ANTIGRAVITY_APP_DATA_DIR` 和默认目录中的 `brain/`。会话 ID 可用 UUID、十六进制标识或受限的 `v1` 至 `v9` 分层路径。
+2. 在会话的 `.system_generated/logs/` 中优先读取 `transcript_full.jsonl`，备选 `transcript.jsonl`。拒绝符号链接，打开后复核文件身份，只接受链接数为 1、大小不超过 96 MiB 的普通文件。支持用户 ID 的系统还核对所有者。
+3. [日志解析](../../plugin/sidecars/recap_pane/lib/transcript.mjs)在同批工具调用中优先核对唯一 ID，归属不明保留未知。答复分为已答、仅有进度、已中断和未答。轮询与读取按数据目录、会话及文件元数据复用解析结果。
+4. [本地分析](../../plugin/sidecars/recap_pane/lib/analyzer.mjs)区分要求是否生效、是否执行、是否验证和用户是否认可。确认实施后，若只有 AI 自述改动成功，仍显示「未见执行证据」和「未验证」。状态追问保留在对话和演变中。日志不完整时，结论只覆盖可读部分。
+
+## 从已读位置继续
+
+在轮次卡片标记「已读至此」后，[续读区](../../plugin/sidecars/recap_pane/web/resume.js)可跳到下一轮、展开新增问答与决定变化、只看新增，或直接预览增量简报。按 `b` 标记或取消已读，`r` 继续阅读，`p` 切换星标，`o` 打开原文。滚动、查原文和完成 AI 复盘都不推进已读位置。「标到最新」可撤销，前提是会话指纹和标记仍匹配。
+
+| 显示值 | 计算方式 |
+| --- | --- |
+| 未读轮数 | 已读轮之后的所有轮次，含进度和未答 |
+| 可复盘轮数 | 有最终答复，且有可见提问或附件的新增轮次 |
+| 预计批数 | 按未命中缓存的内容分批。一个长答复可以占多批，复用结果可减少调用 |
+
+[阅读状态](../../plugin/sidecars/recap_pane/web/app.js)在本机为最多 64 个会话保留已读位置和收藏。日志分叉或截断时，按保存的前缀指纹调整已读位置。星标按轮号和内容指纹核验，内容变化后隐藏失配的收藏。
 
 ## 哪些内容会交给模型
 
-[模型任务](../../plugin/sidecars/recap_pane/lib/intelligence.mjs)只在用户发起 AI 操作时提交。全量复盘选取有最终答复的可见问答，单轮复盘只取指定轮次，增量复盘只取已读基准之后符合条件的轮次。语义搜索提交搜索词，并分批检索全会话的可见问答及进度。
+[AI 复盘](../../plugin/sidecars/recap_pane/lib/intelligence.mjs)由用户触发。单轮只取指定轮，增量只取已读基准之后符合条件的轮次。选中「只看新增」时，[常规复盘和快速档](../../plugin/sidecars/recap_pane/web/features.js)都遵守该范围。确认快速档期间若已读范围改变，本次提交停止。「显示全部」恢复全量范围。
 
-[本地过滤](../../plugin/sidecars/recap_pane/lib/evidence.mjs)会移除元数据和可识别的敏感字段，无法保证清除全部机密。[agy.mjs](../../plugin/sidecars/recap_pane/lib/agy.mjs) 在临时目录启动 CLI，核对初始化结果后才发送文本。引用需要在相应轮次的原文块中验证。复制原句或跳转前还要核对消息版本与字符位置。
+语义搜索针对整个会话，会提交搜索词、可见问答和进度。精确搜索、增量估算与导出都在本机完成。超过 1,000 轮或可见文本超过 2,000,000 个 UTF-16 码元时，侧栏只显示可复盘轮数，不预报具体批数。
 
-侧栏依次查找 `ANTIGRAVITY_CLI_BIN`、常用安装目录和正式版客户端内置的 `agy`。Mac [安装工具](../../scripts/release.mjs)只查找 `~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`。排查安装问题时需要单独确认这三个位置。
+[过滤器](../../plugin/sidecars/recap_pane/lib/evidence.mjs)移除元数据和可识别的敏感字段，无法保证清除全部机密。附件只标记存在，不发送文件内容。[agy.mjs](../../plugin/sidecars/recap_pane/lib/agy.mjs) 在临时目录启动 CLI，先核对初始化结果。侧栏查找 `ANTIGRAVITY_CLI_BIN`、常用安装目录和客户端内置的 `agy`。[Mac 安装工具](../../scripts/release.mjs)只检查 `~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`。
 
-## 界面与状态
+## 查原文与导出
 
-- **查原文**　精确搜索按发言侧展示前后文和命中次数。每项只高亮一个目标词，避免把相邻的同名词当成定位目标。
-- **读到哪里**　收藏、已读和打开原文的快捷键跟随当前阅读轮次。已读与星标在本机最多保留 64 个会话。改动已读位置只重算本地范围，日志分叉时回退到能核实的已读位置。
-- **导出**　[app.js](../../plugin/sidecars/recap_pane/web/app.js) 区分完整问答、决定清单和增量简报。增量只含基准后的问答和在此之后更新的决定。未设置基准时禁用增量复制与下载。
-- **自检**　「导出 → 环境与客户端兼容自检」检查版本、CLI 文件、会话根目录和桥接状态，不读取模型目录或发送会话。目录存在不代表当前日志完整可用。
-- **小窗口**　右侧工具栏保留 12 键，增强模式、更新与导出位于顶部状态行。切换会话后丢弃旧会话的迟到响应。
+- [精确搜索](../../plugin/sidecars/recap_pane/lib/search.mjs)可限定发言方、区分大小写。同一轮同一侧超过 50 处显示 `50+`，仍可逐处查看。[原文核对](../../plugin/sidecars/recap_pane/lib/anchor.mjs)校验块指纹、原句和字符位置，位置不确定时停止自动跳转。
+- [Markdown 导出](../../plugin/sidecars/recap_pane/web/export.js)可选完整复盘、仅收藏或自选轮次。自选按原序去重。决定清单单列生效、待确认、暂缓、已过期和已替代或否决的事项。「隐藏会话编号」只移除标题和文件名中的短编号，分享前请核对正文。
+- 增量简报需要已读标记和后续轮次。它收录已读位置后的问答，以及此后新增或更新的决定，包括已替代或否决的事项。过期的单轮要求只在决定清单中单列。交接简报汇总全会话的生效、待确认和暂缓事项，附收藏问答。
+- 两份简报都列出范围内答复不完整、待核对或原句明确说明当时仍待验证的轮次。点击续读区的待跟进轮数，或从简报切换到「追问草稿」，可在本机整理问题并返回简报。生成草稿不调用模型，也不会自动发送。
+- 「导出」下的环境自检核对本机版本与日志状态。Mac 还显示 CLI 和桥接状态。切换会话时丢弃迟到的旧结果。
 
-[解析回归](../../scripts/check-source.mjs) · [增强开关测试](../../scripts/check-enhanced.mjs) · [增强界面测试](../../scripts/check-enhanced-ui.cjs) · [隐私用例](../../scripts/check-privacy.mjs) · [界面回归](../../scripts/check-interactions.cjs) · [测试环境](../../CONTRIBUTING.md)
+[解析与缓存约定](../../.agents/notes/implemented/engine/2026-12-29-evidence-and-decisions.md) · [界面回归](../../scripts/check-interactions.cjs) · [测试环境](../../CONTRIBUTING.md)

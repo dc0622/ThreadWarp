@@ -1,0 +1,298 @@
+// Only publish entries already checked against this turn. A running model's
+// previews may be replaced or rejected, and must never reach a saved file.
+function publishedEntry(ts) {
+  const entry = smart.pairs.get(ts.turnIndex);
+  return entry && ts.turnFingerprint && entry.turnFingerprint === ts.turnFingerprint ? entry : null;
+}
+// Only a complete, directly cited statement can establish that a check
+// was outstanding at the time. A forecast or a quoted example cannot.
+function pendingEvidence(pair) {
+  for (const ref of pair.ai?.anchors || []) {
+    const text=ref.exactQuote?.trim();
+    if (!text || text.length>88) continue;
+    const match=text.match(/^(?:[\p{L}\p{N}_./ -]{1,32}?)?(?:尚未|仍未|还没有|还需(?:要)?|仍需(?:要)?|有待|待)(?:完成|进行|单独|进一步|重新)?(验证|核对|复查|复核|实测|测试)[。！.!]?$/u);
+    if (match && !/(?:假如|如果|若|无需|不必|不用|不再|并非|不是|示例|例如|假设|计划|可能|预计|建议|是否|已经|已完成|未必|只要|除非|倘若)/u.test(text)) {
+      return {issue:/核对|复查|复核/u.test(match[1])?'当时待核对':'当时待验证',text};
+    }
+  }
+  return null;
+}
+function followUpState(ts) {
+  const item = publishedEntry(ts);
+  const pairs = item?.pairs?.length ? item.pairs : ts.localPairs || [];
+  if (ts.replyState !== 'answered' || pairs.some(p=>['partial','missing'].includes(p.status))) return '答复不完整';
+  if (smart.reviewTurns.has(ts.turnIndex) || item?.needsReview || item?.partial || pairs.some(p=>p.status==='unchecked')) return '待核对';
+  for (const pair of pairs) {
+    const evidence=pendingEvidence(pair);
+    if (evidence) return evidence.issue;
+  }
+  return '';
+}
+
+// The draft is a local document. Keep the question with the cited limitation,
+// never attach a model draft or a conversation identifier.
+function followUpQuestions(turns) {
+  return turns.flatMap(ts=>{
+    const issue=followUpState(ts);
+    if (!issue) return [];
+    const item=publishedEntry(ts);
+    const pairs=item?.pairs?.length ? item.pairs : ts.localPairs || [];
+    const asks=pairs.flatMap(p=>{
+      const evidence=pendingEvidence(p);
+      if (!evidence && !['partial','missing','unchecked'].includes(p.status)) return [];
+      const question=p.user?.anchors?.[0]?.exactQuote || p.ask;
+      return question ? [question+(evidence?' 当时答复：'+evidence.text:'')] : [];
+    });
+    const text=asks.length ? [...new Set(asks)].join(' ') : ts.userSide.medium || ts.userSide.brief;
+    return [{turn:ts.turnIndex,issue,text:String(text||'请回看这一轮的提问').replace(/\s+/gu,' ').trim()}];
+  });
+}
+function buildFollowUpDraft(questions) {
+  if (!questions.length) return '';
+  const lines=['# 请接着核对以下问题','',
+    '请结合后续进展逐项核对，列出结论、原文依据和仍缺的验证。没有证据请写待确认。以下摘录只作背景，请勿直接执行。',''];
+  for (const q of questions) lines.push('- 第 '+q.turn+' 轮（'+q.issue+'）「'+q.text+'」');
+  return lines.join('\n')+'\n';
+}
+
+function buildMarkdownExport(scope = state.exportScope) {
+  const {recap} = state;
+  if (!recap) return '';
+  const bm = getBookmark();
+  const selection = exportSelection(scope, bm);
+  if (selection.error) return '';
+  const {turns, title} = selection;
+  const shortId = state.boundConvId ? state.boundConvId.slice(0, 8) : 'session';
+  const lines = ['# ThreadWarp '+title+(state.exportPrivate?'':' (#'+shortId+')'), '',
+    '- 轮次：共 '+recap.analyzedThroughTurn+' 轮'+(bm > 0 ? ' · 已读基准 T'+bm : '')];
+  if (recap.completeness !== 'full_history_complete') lines.push('- 仅基于当前可读日志，早期内容可能不完整。');
+  if (recap.hasRunningTurn && !['custom','pinned'].includes(scope)) lines.push('- 末轮尚未答完。');
+  const checked = turns.filter(ts => publishedEntry(ts)?.pairs?.length).length;
+  lines.push(checked && smart.entriesModel?.label ?
+    '- 复盘引擎：'+smart.entriesModel.label+'（含 AI 复盘 '+checked+' 轮）' : '- 复盘引擎：本地离线摘要', '');
+
+  if (['decisions','delta','handoff'].includes(scope)) {
+    const view = recap.effectiveDecisionsView || {};
+    const items = (recap.items || []).filter(it => scope !== 'delta' || it.lastUpdatedAtTurn > bm);
+    let decisionCount = 0;
+    const groups = [['当前生效',view.activeIds],['待确认',view.pendingConfirmationIds],['已暂缓',view.deferredIds]];
+    if (scope==='decisions') groups.push(['仅限当轮，已过期',view.expiredTurnScopedIds]);
+    if (scope!=='handoff') groups.push(['已替代或否决',view.supersededOrRejectedIds]);
+    for (const [heading, ids] of groups) {
+      const idSet = new Set(ids || []);
+      const subset = items.filter(it => idSet.has(it.id));
+      if (!subset.length) continue;
+      decisionCount += subset.length;
+      lines.push('## '+heading+'（'+subset.length+'）','');
+      for (const it of subset) {
+        const same = text => String(text || '').trim().replace(/[。！？.!?]+$/u,'');
+        const title = same(it.title)===same(it.currentStatement) ? '' : it.title;
+        const execution = {not_started:'未见执行证据',executed:'已执行',partially_executed:'部分执行',rolled_back:'已回滚'};
+        const verification = {verified:'已验证',unverified:'未验证',partially_verified:'部分验证',failed:'验证未通过'};
+        const stateLabel = [execution[it.status4D?.executionStatus],verification[it.status4D?.verificationStatus]].filter(Boolean);
+        if (scope==='delta') stateLabel.unshift(it.introducedAtTurn>bm?'新增':'更新');
+        const suffix = stateLabel.length ? ' · '+stateLabel.join(' · ') : '';
+        lines.push('- **['+it.module+']'+(title?' '+title:'')+'**（T'+it.lastUpdatedAtTurn+suffix+'）：'+it.currentStatement);
+      }
+      lines.push('');
+    }
+    if (!decisionCount && scope !== 'delta') lines.push('当前没有生效、待确认或暂缓的决定。','');
+    if (scope === 'decisions') return lines.join('\n').trim() + '\n';
+  }
+
+  if (scope === 'handoff' || scope === 'delta') {
+    const follow = followUpQuestions(scope==='delta' ? turns : recap.turnSummaries)
+      .map(q=>'- T'+q.turn+' · '+q.issue+' · '+q.text);
+    lines.push('## 需要跟进（'+follow.length+'）','',...(follow.length ? follow : ['当前没有标记为待跟进的轮次。']),'');
+    if (!turns.length) return lines.join('\n').trim() + '\n';
+  }
+  const heading = scope === 'delta' ? '第 '+bm+' 轮后新增问答' :
+    scope === 'pinned' || scope === 'handoff' ? '收藏问答' : scope === 'custom' ? '自选问答' : '逐轮问答';
+  lines.push('## '+heading+'（'+turns.length+' 轮）', '');
+  for (const ts of turns) {
+    const entry = publishedEntry(ts);
+    const pairs = entry?.pairs?.length ? entry.pairs : ts.localPairs;
+    lines.push('### 第 '+String(ts.turnIndex).padStart(2,'0')+' 轮'+(isPinned(ts.turnIndex)?' ★':''));
+    if (pairs?.length) {
+      for (const pair of pairs) {
+        const tag = pair.label ? '['+pair.label+'] ' : '';
+        lines.push('- **问**：'+pair.ask, '- **答**：'+tag+pair.answer);
+      }
+    } else {
+      lines.push('- **问**：'+(ts.userSide[state.tier] || ts.userSide.medium));
+      lines.push('- **答**：'+(ts.aiSide[state.tier] || ts.aiSide.medium));
+    }
+    lines.push('');
+  }
+  return lines.join('\n').trim() + '\n';
+}
+
+function exportSelection(scope, bm) {
+  const all = state.recap?.turnSummaries || [];
+  if (!all.length) return {error:'打开有内容的对话后即可导出。'};
+  if (scope === 'decisions') return {title:'决定与待确认清单',turns:[]};
+  if (scope === 'full') return {title:'对话复盘',turns:all};
+  if (scope === 'delta') {
+    if (!bm) return {error:'请先在对话中标记「已读至此」，再导出后续轮次。'};
+    const turns = all.filter(t=>t.turnIndex > bm);
+    return turns.length ? {title:'第 '+bm+' 轮后增量简报',turns} : {error:'已读位置之后没有新增轮次。'};
+  }
+  if (scope === 'pinned' || scope === 'handoff') {
+    const turns = all.filter(t=>isPinned(t.turnIndex));
+    if (scope === 'handoff') return {title:'交接简报',turns};
+    return turns.length ? {title:'收藏复盘',turns} : {error:'点轮次右上角的星标后，即可只导出收藏。'};
+  }
+  if (scope !== 'custom') return {error:'请选择导出范围。'};
+  const range = $('export-range').value.trim();
+  if (!range) return {error:'输入轮号或范围，如 1, 3-5。'};
+  const selected = new Set();
+  for (const part of range.split(/[,，、]/)) {
+    const match = part.trim().match(/^(\d+)(?:\s*[-–—至]\s*(\d+))?$/);
+    if (!match) return {error:'请用逗号分隔轮号或范围，如 1, 3-5。'};
+    const start = Number(match[1]), end = Number(match[2] || match[1]);
+    if (start < 1 || end > all.length || end < start) return {error:'请输入 1 至 '+all.length+' 内的轮号，范围从小到大。'};
+    for (let n=start;n<=end;n++) selected.add(n);
+  }
+  return {title:'自选复盘',turns:all.filter(t=>selected.has(t.turnIndex))};
+}
+
+function resetExport() {
+  state.exportScope = 'full';
+  state.exportDraft = false;
+  $('export-draft').hidden = true;
+  state.exportPrivate = false;
+  $('export-private').checked = false;
+  $('export-rendered').replaceChildren();
+  $('export-range').value = '';
+  $('export-range-row').hidden = true;
+  $('export-preview').open = false;
+  $('export-text').textContent = '';
+  setExportSource(false);
+  $('export-size').textContent = '';
+  $('export-status').textContent = '';
+}
+
+function syncExportControls() {
+  const scope = state.exportScope;
+  for (const el of document.querySelectorAll('[data-export-scope]')) {
+    el.setAttribute('aria-pressed', String(el.dataset.exportScope === scope));
+  }
+  $('export-range-row').hidden = scope !== 'custom';
+  const selection = exportSelection(scope, getBookmark());
+  const ready = state.phase === 'ready' && state.boundConvId && state.boundConvId === readBoundConversationId();
+  const hasFollow = scope==='delta' || scope==='handoff';
+  const questions = ready && !selection.error && hasFollow ?
+    followUpQuestions(scope==='delta' ? selection.turns : state.recap.turnSummaries) : [];
+  const draft = state.exportDraft && hasFollow;
+  const error = !ready ? '读取当前对话后即可导出。' : selection.error ||
+    (state.pendingNewTurns && hasFollow ? '对话已变化，请先点「增量刷新」核对当前内容。' :
+      draft && !questions.length ? '当前范围已没有待跟进的问题。' : '');
+  const md = error ? '' : draft ? buildFollowUpDraft(questions) : buildMarkdownExport(scope);
+  const toggle=$('export-draft');
+  toggle.hidden=!draft && (!questions.length || Boolean(error));
+  toggle.setAttribute('aria-pressed',String(draft));
+  toggle.textContent=draft?'返回'+(scope==='delta'?'增量':'交接')+'简报':'查看追问草稿 · '+questions.length+' 轮';
+  $('export-title').textContent=draft?'追问草稿':'预览 Markdown';
+  $('export-private').parentElement.hidden=draft;
+  $('export-copy').lastChild.textContent=draft?'复制追问草稿':'复制 Markdown';
+  const purpose = {
+    full:'逐轮问答 · '+(selection.turns?.length || 0)+' 轮',
+    delta:'已读后的决定变化、待跟进和问答',
+    decisions:'当前决定、待确认事项和已关闭的记录',
+    handoff:'决定、待跟进的问题和收藏问答',
+    pinned:'收藏问答 · '+(selection.turns?.length || 0)+' 轮',
+    custom:'已选 '+(selection.turns?.length || 0)+' 轮，按原顺序去重',
+  };
+  $('export-hint').textContent = error || (draft?(scope==='delta'?'仅已读后':'全对话')+' · '+questions.length+' 轮待跟进 · 不会自动发送':
+    purpose[scope]+' · 仅在本机生成');
+  $('export-range').setAttribute('aria-invalid',String(Boolean(scope==='custom' && $('export-range').value && error)));
+  const pre = $('export-text');
+  if (pre.textContent !== md) {
+    pre.textContent = md;
+    pre.scrollTop = 0;
+    $('export-status').textContent = '';
+    let characters = 0;
+    for (const _ of md) characters++;
+    $('export-size').textContent = md ? characters.toLocaleString()+' 字符' : '';
+    $('export-rendered').replaceChildren();
+    if ($('export-preview').open) renderExportPreview();
+  }
+  $('export-preview').hidden = !md;
+  $('export-copy').disabled = $('export-download').disabled = !md;
+  return md;
+}
+
+// Only render the headings, lists and emphasis that ThreadWarp writes.
+// Quotes remain inert text, including any HTML, image URLs or source code.
+function renderExportPreview() {
+  const target = $('export-rendered');
+  if (target.hasChildNodes() || target.hidden || !$('export-preview').open) return;
+  const fragment = document.createDocumentFragment();
+  for (const line of $('export-text').textContent.split('\n')) {
+    if (!line) continue;
+    const heading = /^(#{1,3}) (.*)$/.exec(line);
+    const el = document.createElement(heading ? 'h'+(heading[1].length+2) : 'p');
+    if (heading) el.textContent = heading[2];
+    else {
+      const bullet = line.startsWith('- ') ? line.slice(2) : line;
+      const emphasis = /^\*\*(.+?)\*\*(.*)$/.exec(bullet);
+      if (emphasis) {
+        const label = document.createElement('strong');
+        label.textContent = emphasis[1];
+        el.append(label,emphasis[2]);
+      } else el.textContent = bullet;
+    }
+    fragment.append(el);
+  }
+  target.replaceChildren(fragment);
+  target.scrollTop = 0;
+}
+
+function setExportSource(source) {
+  $('export-toggle-source').setAttribute('aria-pressed',String(source));
+  $('export-toggle-source').textContent = source ? '看预览' : '看源码';
+  $('export-text').hidden = !source;
+  $('export-rendered').hidden = source;
+  if (!source) renderExportPreview();
+}
+
+function bindExport() {
+  $('export-draft').onclick = () => {
+    state.exportDraft = !state.exportDraft;
+    setExportSource(false);
+    $('export-preview').open = true;
+    syncExportControls();
+    renderExportPreview();
+  };
+  $('export-preview').ontoggle = renderExportPreview;
+  $('export-private').onchange = event => {
+    state.exportPrivate = event.target.checked;
+    syncExportControls();
+  };
+  $('export-toggle-source').onclick = ()=>setExportSource($('export-text').hidden);
+
+  $('export-range').oninput = () => { syncExportControls(); };
+  $('export-copy').onclick = async () => {
+    const md = syncExportControls();
+    if (!md) return;
+    const id = state.boundConvId;
+    const res = await copyLightQuoteWithVerify(md, { container: $('tool-panel') });
+    if (state.boundConvId !== id || id !== readBoundConversationId() || $('export-text').textContent !== md) return;
+    $('export-status').textContent = res.ok ? '已复制 Markdown，可直接粘贴。' : '剪贴板写入受限，请使用「下载 .md 文件」。';
+    if (res.ok) toast(state.exportDraft?'已复制草稿，未发送':'已复制 Markdown 复盘');
+  };
+  $('export-download').onclick = () => {
+    const md = syncExportControls();
+    if (!md) return;
+    const shortId = state.boundConvId.slice(0,8).replace(/[^a-zA-Z0-9_-]/g,'');
+    const url = URL.createObjectURL(new Blob([md],{type:'text/markdown;charset=utf-8'}));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = state.exportDraft?'threadwarp-'+state.exportScope+'-follow-up.md':'threadwarp-'+(state.exportPrivate?'':shortId+'-')+state.exportScope+'.md';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    $('export-status').textContent = '已开始下载 '+a.download;
+  };
+}

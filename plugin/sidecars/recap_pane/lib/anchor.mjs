@@ -4,7 +4,7 @@
  * Guarantees:
  *  - Verifies exact verbatim UTF-16 substring match inside the target block.
  *  - Binds coordinates to `expectedBlockHash` so edits/forks invalidate stale offsets.
- *  - Disambiguates repeated quotes with progressive contextHint window tightening;
+ *  - Preserves version-bound offsets and uses context hints for unpositioned quotes;
  *    returns `ambiguous_user_pick_required` (no blind jump) if unresolved, and
  *    `not_found_no_jump` on zero hit.
  */
@@ -12,6 +12,15 @@ import { createHash } from 'node:crypto';
 
 export function hashBlockText(text) {
   return createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex').slice(0, 16);
+}
+
+// Preserve UTF-16 source coordinates while keeping each bounded excerpt valid.
+// Offsets between the two halves of a surrogate pair move inward.
+export function sourceSlice(text, start, end) {
+  start = Math.max(0, start);
+  if (start > 0 && /[\uDC00-\uDFFF]/.test(text[start])) start++;
+  if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+  return text.slice(start, end);
 }
 
 export function findVerbatimHits(text, quote) {
@@ -48,6 +57,19 @@ export function resolveAnchorLocally(turns, rawAnchor) {
   const hits = findVerbatimHits(blk.text, rawAnchor.exactQuote);
   if (hits.length === 0) {
     return { status: 'not_found_no_jump', autoJumpAllowed: false, resolvedCharOffset: null, resolvedMatchIndex: null, hitCount: 0, candidates: [], blockHash };
+  }
+  // An explicit, hash-bound selection is stronger than a nearby context hint.
+  // Never redirect it to another occurrence, even if the quote is unique.
+  if (rawAnchor.expectedBlockHash && rawAnchor.charOffset != null) {
+    const index = hits.indexOf(rawAnchor.charOffset);
+    if (index === -1) {
+      return { status: 'stale_source_edited', autoJumpAllowed: false, resolvedCharOffset: null, resolvedMatchIndex: null, hitCount: hits.length, candidates: hits, blockHash };
+    }
+    return {
+      status: hits.length === 1 ? 'resolved_unique' : 'resolved_by_exact_offset',
+      autoJumpAllowed: true, resolvedCharOffset: hits[index], resolvedMatchIndex: index,
+      hitCount: hits.length, candidates: hits, blockHash,
+    };
   }
   if (hits.length === 1) {
     return { status: 'resolved_unique', autoJumpAllowed: true, resolvedCharOffset: hits[0], resolvedMatchIndex: 0, hitCount: 1, candidates: hits, blockHash };
@@ -107,22 +129,22 @@ export function buildVerifiedAnchor(turnIndex, speaker, block, exactQuote, prefe
   const quote = String(exactQuote ?? '').trim();
   if (!block || block.isSource === false || !quote) return null;
   const text = String(block.text ?? '');
-  const hits = findVerbatimHits(text, quote);
-  if (hits.length === 0) return null;
-
-  let chosenOffset = hits[0];
+  const first = text.indexOf(quote);
+  if (first < 0) return null;
+  const chosenOffset = Number.isInteger(preferredOffset) && preferredOffset >= first &&
+    text.startsWith(quote, preferredOffset) ? preferredOffset : first;
+  // Most refs point at the first occurrence. Never allocate an array of all
+  // later occurrences just to learn whether a context hint is needed.
   let matchIndex = 0;
-  if (preferredOffset !== null && hits.includes(preferredOffset)) {
-    chosenOffset = preferredOffset;
-    matchIndex = hits.indexOf(preferredOffset);
+  for (let pos = first; pos < chosenOffset; pos = text.indexOf(quote, pos + 1)) {
+    matchIndex++;
   }
   const blockHash = hashBlockText(text);
   let contextHint;
-  if (hits.length > 1) {
-    // Capture nearby unique context slice for deterministic disambiguation
-    const before = text.slice(Math.max(0, chosenOffset - 14), chosenOffset).trim();
-    const after = text.slice(chosenOffset + quote.length, Math.min(text.length, chosenOffset + quote.length + 14)).trim();
-    contextHint = (before || after || '').slice(0, 24) || undefined;
+  if (matchIndex || text.indexOf(quote, first + 1) >= 0) {
+    const before = sourceSlice(text, chosenOffset - 14, chosenOffset).trim();
+    const after = sourceSlice(text, chosenOffset + quote.length, chosenOffset + quote.length + 14).trim();
+    contextHint = before || after || undefined;
   }
   return {
     turnIndex,

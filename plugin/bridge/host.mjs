@@ -442,18 +442,20 @@ function trackWindows(root,updates=null) {
 
 export function connectDesktop(root,updates=null,opts={}) {
   const tracker=trackWindows(root,updates);
-  let timer,stopped=false,enabled=opts?.enabled!==false,current=0,stamp='',lastCheck=0,polling;
+  const readEnabled=opts?.readEnabled;
+  let timer,preferenceTimer,stopped=false,enabled=readEnabled?readEnabled():opts?.enabled!==false;
+  let current=0,stamp='',lastCheck=0,polling,generation=0;
   let candidate='',firstSeen=0,retired=false;
-  async function probePort() {
-    if(retired || process.platform!=='darwin')return false;
-    if(enabled && current)return true;
+  async function probePort({fresh=false}={}) {
+    if(stopped || process.platform!=='darwin')return false;
+    if(!fresh && enabled && current)return true;
     try{
       const s=lstatSync(portFile());
       if(!s.isFile())return false;
       return Boolean(await macPortAsync());
     }catch{return false;}
   }
-  async function refresh() {
+  async function refresh(epoch) {
     if(stopped)return;
     const version=installedVersion();
     if(version && runtimeVersion && version!==runtimeVersion){
@@ -464,7 +466,7 @@ export function connectDesktop(root,updates=null,opts={}) {
       if(updates){
         let result;
         try{result=await updates.handle({action:'status'});}catch{}
-        if(stopped)return;
+        if(stopped || epoch!==generation)return;
         if(!['installed','unsupported'].includes(result?.state) || result.current!==runtimeVersion ||
            result.latest!==version || installedVersion()!==version){
           candidate='';
@@ -487,23 +489,27 @@ export function connectDesktop(root,updates=null,opts={}) {
       try{const s=lstatSync(portFile());latest=s.ino+'-'+s.mtimeMs;}catch{}
       if(!latest || latest!==stamp || Date.now()-lastCheck>30000 || !current){
         const next=latest?await macPortAsync():0;
-        if(stopped || !enabled)return;
+        if(stopped || !enabled || epoch!==generation)return;
         if(next!==current||stamp!==latest)tracker.clear();
         current=next;stamp=latest;lastCheck=Date.now();
       }
       if(!current || !enabled)return;
       const targets=await windows(current);
-      if(stopped || !enabled)return;
+      if(stopped || !enabled || epoch!==generation)return;
       tracker.attach(current,targets.slice(0,16));
-    }catch{current=0;tracker.clear();}
+    }catch{if(epoch===generation){current=0;tracker.clear();}}
   }
   function renew(){
-    if(stopped || !enabled)return;
+    if(stopped)return;
     if(polling)return polling;
     clearTimeout(timer);
-    polling=refresh().finally(()=>{
+    const epoch=generation;
+    polling=refresh(epoch).finally(()=>{
+      if(epoch!==generation)return;
       polling=null;
-      if(!stopped && enabled){timer=setTimeout(renew,current?(tracker.connected()?4700:1150):7500);timer.unref?.();}
+      // Disabled sidecars still need to notice a plugin replacement, but
+      // refresh() never probes the port or opens a window in that state.
+      if(!stopped){timer=setTimeout(renew,current?(tracker.connected()?4700:1150):7500);timer.unref?.();}
     });
     return polling;
   }
@@ -511,18 +517,27 @@ export function connectDesktop(root,updates=null,opts={}) {
     const flag=Boolean(next);
     if(stopped || retired || flag===enabled)return;
     enabled=flag;
+    // An old async discovery must not attach stale windows after OFF → ON.
+    generation++;
+    polling=null;
     if(!enabled){
       current=0;stamp='';lastCheck=0;clearTimeout(timer);
       tracker.clear();
-    }else if(process.platform==='darwin'){
-      void renew();
     }
+    if(process.platform==='darwin')void renew();
   }
   function dispose(){
-    stopped=true;current=0;clearTimeout(timer);
+    stopped=true;generation++;current=0;clearTimeout(timer);clearInterval(preferenceTimer);
     tracker.clear();
   }
-  if(process.platform==='darwin' && enabled)void renew();
+  if(process.platform==='darwin'){
+    // Keep hidden windows in sync independently of renderer timer throttling.
+    if(readEnabled){
+      preferenceTimer=setInterval(()=>setEnabled(readEnabled()),1000);
+      preferenceTimer.unref?.();
+    }
+    void renew();
+  }
   return {
     status:id=>retired?{available:false,connected:false,retiredVersion:runtimeVersion}:
       !enabled?{available:false,connected:false,disabled:true}:

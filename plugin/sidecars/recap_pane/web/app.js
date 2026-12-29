@@ -4,7 +4,11 @@ const $ = (id) => document.getElementById(id);
 const esc = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const icon = (id) => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
-const shortText = (s, n = 16) => (s.length <= n ? s : `${s.slice(0, n - 1)}…`);
+const shortText = (s, n = 16) => {
+  if (s.length <= n) return s;
+  const cut = s.slice(0,n-1).replace(/[\uD800-\uDBFF]$/,'');
+  return cut+'…';
+};
 
 const BADGE_LABEL = {
   executed_change: '已修改',
@@ -27,7 +31,7 @@ const STATUS_LABEL = {
   discussion_only: '讨论中',
   not_applicable: '不适用',
   executed: '已执行',
-  not_started: '未执行',
+  not_started: '未见执行证据',
   rolled_back: '已回滚',
   partially_executed: '部分执行',
   verified: '已验证',
@@ -115,12 +119,19 @@ const state = {
   index: null,
   recap: null,
   delta: null,
+  resumeExpanded: false,
+  readUndo: null,
   bookmarkNotice: '',
   pendingNewTurns: 0,
   view: 'chat', // chat | decisions | history
   tier: 'medium', // brief | medium | detailed
   chatFilter: 'all', // all | changed | failed | attached | pinned
-  exportScope: 'full', // full | decisions | delta
+  exportScope: 'full',
+  exportPrivate: false,
+  exportDraft: false,
+  pins: new Set(),
+  searchSpeaker: 'all',
+  matchCase: false,
   decisionFilter: 'active', // active | pending | deferred | closed | all
   moduleFilter: 'all',
   sinceBookmark: false,
@@ -162,39 +173,67 @@ function touchStorageLru(convId) {
   } catch {}
 }
 
-function getPins(convId = state.boundConvId) {
-  if (!convId) return [];
-  try {
-    const raw = JSON.parse(localStorage.getItem(pinStorageKey(convId)) || '[]');
-    if (!Array.isArray(raw)) return [];
-    return [...new Set(raw.filter((n) => Number.isInteger(n) && n >= 1))].sort((a, b) => a - b);
-  } catch {
-    return [];
-  }
+// Cache validated turn numbers in memory. Older releases only stored numbers,
+// so they can be bound to the current content once, at first successful load.
+function readPins() {
+  const raw = JSON.parse(localStorage.getItem(pinStorageKey(state.boundConvId)) || '[]');
+  if (Array.isArray(raw)) return raw.map(turn => ({turn, legacy:true}));
+  return raw?.version === 2 && Array.isArray(raw.items) ? raw.items : [];
 }
 
-function isPinned(turnNum, convId = state.boundConvId) {
-  return getPins(convId).includes(turnNum);
+function savePins(items) {
+  const key = pinStorageKey(state.boundConvId);
+  if (items.length) {
+    localStorage.setItem(key, JSON.stringify({version:2, items}));
+    touchStorageLru(state.boundConvId);
+  } else localStorage.removeItem(key);
+}
+
+function refreshPins(migrate = false) {
+  state.pins.clear();
+  const turns = state.recap?.turnSummaries || [];
+  if (!turns.length || !state.boundConvId) return;
+  try {
+    const items = readPins();
+    const valid = [];
+    for (const item of items) {
+      const n = item?.turn;
+      if (!Number.isSafeInteger(n) || n < 1 || state.pins.has(n)) continue;
+      const hash = turns[n - 1]?.contentHash;
+      if (!hash || (!item.legacy && item.hash !== hash)) continue;
+      state.pins.add(n);
+      valid.push({turn:n, hash});
+    }
+    if (migrate && items.some(item => item?.legacy)) savePins(valid);
+    if (migrate && items.length > valid.length) toast('原文已变更或截断，已隐藏不匹配的收藏。');
+  } catch {
+    if (migrate) toast('无法读取或迁移本地收藏，请检查存储空间。');
+  }
+  if (state.chatFilter === 'pinned' && !state.pins.size) state.chatFilter = 'all';
+}
+
+function isPinned(turnNum) {
+  return state.pins.has(turnNum);
 }
 
 function togglePin(turnNum) {
-  if (!state.boundConvId || !Number.isInteger(turnNum) || turnNum < 1) return;
-  const current = new Set(getPins(state.boundConvId));
-  if (current.has(turnNum)) current.delete(turnNum);
-  else current.add(turnNum);
-  const next = [...current].sort((a, b) => a - b);
+  const hash = state.recap?.turnSummaries[turnNum - 1]?.contentHash;
+  if (!hash || !state.boundConvId || readBoundConversationId() !== state.boundConvId || !Number.isInteger(turnNum)) return;
   try {
-    if (next.length) {
-      touchStorageLru(state.boundConvId);
-      localStorage.setItem(pinStorageKey(state.boundConvId), JSON.stringify(next));
-    } else {
-      localStorage.removeItem(pinStorageKey(state.boundConvId));
-      if (state.chatFilter === 'pinned') state.chatFilter = 'all';
+    // An older window may have a shorter snapshot. Preserve unrelated pins.
+    const items = readPins().filter(item => Number.isSafeInteger(item?.turn) && item.turn > 0);
+    const next = items.filter(item => item.turn !== turnNum).map(item => item.legacy ?
+      {turn:item.turn, hash:state.recap.turnSummaries[item.turn - 1]?.contentHash} : item)
+      .filter(item => typeof item.hash === 'string');
+    if (!items.some(item => item.turn === turnNum && (item.legacy || item.hash === hash))) {
+      next.push({turn:turnNum, hash});
     }
+    savePins(next.sort((a,b)=>a.turn-b.turn));
+    refreshPins();
+    retainPlace();
   } catch {
-    toast('本地存储空间不足，无法保存收藏状态。');
+    toast('本地存储不可用，无法保存收藏状态。');
   }
-  retainPlace();
 }
 
 function getBookmarkRecord(convId = state.boundConvId) {
@@ -221,38 +260,51 @@ function getBookmarkRecord(convId = state.boundConvId) {
 }
 
 function getBookmark(convId = state.boundConvId) {
-  return getBookmarkRecord(convId)?.turn || 0;
+  const record = getBookmarkRecord(convId);
+  if (!record) return 0;
+  if (state.recap && convId === state.boundConvId) {
+    const turn = state.recap.turnSummaries[record.turn - 1];
+    if (!turn || (record.prefixHash && record.prefixHash !== turn.prefixHash)) return 0;
+  }
+  return record.turn;
 }
 
 function writeBookmarkRecord(convId, record) {
   if (!convId) return;
   try {
     if (record && Number.isInteger(record.turn) && record.turn >= 1) {
-      touchStorageLru(convId);
       localStorage.setItem(storageKey(convId), JSON.stringify(record));
+      touchStorageLru(convId);
     } else {
       localStorage.removeItem(storageKey(convId));
     }
+    return true;
   } catch {
-    toast('本地存储空间不足，无法保存已读位置。');
+    toast('本地存储不可用，无法保存已读位置。');
+    return false;
   }
 }
 
-function setBookmark(turnNum) {
-  if (!state.boundConvId) return;
+function setBookmark(turnNum, {undo=false}={}) {
+  if (!state.boundConvId || readBoundConversationId()!==state.boundConvId || !state.recap) return;
+  cancelPendingQuick();
+  const before=getBookmark();
   state.bookmarkNotice = '';
   if (turnNum > 0) {
     const summaries = state.recap?.turnSummaries || [];
     const prefixHashes = summaries.slice(0, turnNum).map((t) => t.prefixHash || '');
     const prefixHash = prefixHashes[turnNum - 1] || '';
-    writeBookmarkRecord(state.boundConvId, { turn: turnNum, prefixHash, prefixHashes });
+    if (!prefixHash || !writeBookmarkRecord(state.boundConvId, { turn: turnNum, prefixHash, prefixHashes })) return;
   } else {
-    writeBookmarkRecord(state.boundConvId, null);
+    if (!writeBookmarkRecord(state.boundConvId, null)) return;
     state.sinceBookmark = false;
   }
+  state.readUndo=undo ? {before,after:turnNum,fingerprint:state.recap.fingerprint} : null;
+  state.resumeExpanded=false;
+  if (turnNum>=state.recap.turnSummaries.length) state.sinceBookmark=false;
   // Compute delta locally so toggling a bookmark never interrupts an active AI job.
   if (state.recap) {
-    state.delta = turnNum > 0 ? computeLocalDelta(state.recap, turnNum) : null;
+    state.delta = turnNum > 0 ? computeDeltaSinceTurn(state.recap, turnNum) : null;
     retainPlace();
   } else {
     render();
@@ -302,20 +354,19 @@ function reconcileBookmarkWithRecap(convId, recap) {
   return { changed: true, effectiveTurn: 0 };
 }
 
-function computeLocalDelta(recap, baselineTurn) {
-  const base = Number(baselineTurn);
-  if (!recap || !Number.isInteger(base) || base < 1) return null;
-  const items = recap.items || [];
-  const turns = recap.turnSummaries || [];
-  return {
-    baselineTurn: base,
-    newTurns: turns.filter((t) => t.turnIndex > base).map((t) => t.turnIndex),
-    addedItemIds: items.filter((i) => i.introducedAtTurn > base).map((i) => i.id),
-    changedItemIds: items.filter((i) => i.introducedAtTurn <= base && i.lastUpdatedAtTurn > base).map((i) => i.id),
-    completedItemIds: items.filter((i) => i.lastUpdatedAtTurn > base && ['executed', 'rolled_back'].includes(i.status4D?.executionStatus)).map((i) => i.id),
-    newPendingItemIds: items.filter((i) => i.lastUpdatedAtTurn > base && (i.status4D?.requirementStatus === 'pending_confirmation' || i.status4D?.userEndorsementStatus === 'plan_approved_result_pending')).map((i) => i.id),
-  };
-}
+window.addEventListener('storage', event => {
+  const id = state.boundConvId;
+  if (!id || !state.recap || readBoundConversationId() !== id) return;
+  if (event.key !== null && ![pinStorageKey(id),storageKey(id)].includes(event.key)) return;
+  refreshPins();
+  if (event.key!==pinStorageKey(id)) cancelPendingQuick();
+  state.readUndo=null;
+  // Never move another window's bookmark back using an older snapshot.
+  const bm = getBookmark();
+  state.delta = computeDeltaSinceTurn(state.recap, bm);
+  if (!state.delta?.newTurns.length) state.sinceBookmark = false;
+  retainPlace();
+});
 
 async function sidecarGetJson(path, signal) {
   if (!window.sidecar?.fetch) throw new Error('宿主连接尚未就绪，请重新打开 ThreadWarp。');
@@ -357,8 +408,14 @@ function resetForSessionSwitch(nextConvId) {
     $('turn-rail').innerHTML = '';
   }
   if ($('export-status')) $('export-status').textContent = '';
-  if ($('compat-summary')) $('compat-summary').textContent = '点击下方按钮检查 Node、CLI 与增强模式状态。';
+  if ($('compat-summary')) $('compat-summary').textContent = smart.offline ? '检查本机版本与日志读取状态。' : '点击下方按钮检查 Node、CLI 与增强模式状态。';
 
+  state.pins.clear();
+  state.readUndo=null;
+  state.resumeExpanded=false;
+  state.searchSpeaker = 'all';
+  state.matchCase = false;
+  resetExport();
   state.boundConvId = nextConvId;
   state.phase = 'boot';
   state.index = null;
@@ -382,6 +439,7 @@ function resetForSessionSwitch(nextConvId) {
   state.activeDrawerTurn = 0;
   state.activeDrawerTotalTurns = 0;
   $('search-input').value = '';
+  $('turn-find').value = '';
   // Synchronously wipe old session DOM immediately before any async fetch!
   $('banner-slot').innerHTML = '';
   $('content').innerHTML = '<div class="empty">正在切换会话并加载轻量索引…</div>';
@@ -494,9 +552,12 @@ async function refreshRecap({ force = false, silent = false, reqGenOverride = nu
 
     const previous=state.recap?.fingerprint;
     state.recap = data.recap;
+    if (previous!==data.recap.fingerprint) state.readUndo=null;
+    refreshPins(true);
     searchOriginals();
     const bmSync = reconcileBookmarkWithRecap(convId, data.recap);
-    state.delta = bmSync.changed ? computeLocalDelta(data.recap, bmSync.effectiveTurn) : data.deltaSinceBookmark || computeLocalDelta(data.recap, bmSync.effectiveTurn);
+    state.delta = computeDeltaSinceTurn(data.recap, bmSync.effectiveTurn);
+    if (!state.delta?.newTurns.length) state.sinceBookmark=false;
     state.pendingNewTurns = 0;
     state.phase = 'ready';
 
@@ -536,7 +597,13 @@ async function pollIndexChanges() {
     if (res.ok && !res.unchanged && res.fingerprint !== state.recap.fingerprint) {
       const diff = Math.max(0, (res.stats?.turnCount || 0) - (state.recap.analyzedThroughTurn || 0));
       state.pendingNewTurns = diff > 0 ? diff : -1; // -1 means edit/fork/update on existing turns
+      cancelPendingQuick();
       renderBanners();
+      renderTools();
+    } else if (res.ok && state.pendingNewTurns && (res.unchanged || res.fingerprint===state.recap.fingerprint)) {
+      state.pendingNewTurns=0;
+      renderBanners();
+      renderTools();
     }
   } catch {} finally {
     state.pollInFlight = false;
@@ -546,11 +613,12 @@ async function pollIndexChanges() {
 // =========================================================================
 // Rendering
 // =========================================================================
-const contains = (s, q = state.query) => String(s ?? '').toLowerCase().includes(q.toLowerCase());
+const contains = (s, q = state.query) => state.matchCase ? String(s ?? '').includes(q)
+  : String(s ?? '').toLowerCase().includes(q.toLowerCase());
 function marked(text) {
   if (!state.query) return esc(text);
   try {
-    const re = new RegExp(`(${state.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'giu');
+    const re = new RegExp(`(${state.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, state.matchCase ? 'gu' : 'giu');
     return String(text ?? '')
       .split(re)
       .map((p, i) => (i % 2 ? `<mark>${esc(p)}</mark>` : esc(p)))
@@ -644,7 +712,7 @@ function renderTopMeta() {
   const controls = [];
   if (state.view === 'chat' && state.recap && !smart.results) {
     const turns = state.recap.turnSummaries || [];
-    const pinCount = turns.filter((t) => isPinned(t.turnIndex)).length;
+    const pinCount = state.pins.size;
     const changedCount = turns.filter((t) => matchesChatFilter(t, 'changed')).length;
     const failedCount = turns.filter((t) => matchesChatFilter(t, 'failed')).length;
     const attachedCount = turns.filter((t) => matchesChatFilter(t, 'attached')).length;
@@ -665,7 +733,7 @@ function renderTopMeta() {
       ['pending', `待确认 ${viewData.pendingConfirmationIds.length}`],
       ['deferred', `暂缓 ${viewData.deferredIds.length}`],
       ['closed', `过期/否决 ${viewData.expiredTurnScopedIds.length + viewData.supersededOrRejectedIds.length}`],
-      ['all', `全部 ${state.recap.items.length}`],
+      ['all', `全部 ${state.recap.items.filter(it=>it.status4D?.requirementStatus!=='discussion_only').length}`],
     ];
     controls.push(...opts.map(([k, l]) => `<button type="button" data-dfilter="${k}" aria-pressed="${state.decisionFilter === k}">${esc(l)}</button>`));
   } else if (state.view === 'history' && state.recap) {
@@ -676,18 +744,7 @@ function renderTopMeta() {
         .join('')}</select>`,
     );
   }
-  if (bm > 0 && state.recap) {
-    const d = state.delta;
-    const newCount = d?.newTurns?.length || 0;
-    const deltaLabel = d
-      ? `仅看 T${bm} 后变化 (+${newCount}轮/${d.addedItemIds.length + d.changedItemIds.length}项)`
-      : `仅看 T${bm} 后变化`;
-    controls.push(
-      `<button type="button" data-action="toggle-since" aria-pressed="${state.sinceBookmark}">${esc(deltaLabel)}</button>`,
-      ...(newCount > 0 ? [`<button type="button" data-assist="summary" data-since-turn="${bm}" title="仅对第 ${bm} 轮之后的新增 ${newCount} 轮发起 AI 复盘，节省额度">AI 复盘新增 ${newCount} 轮</button>`] : []),
-      `<button type="button" data-action="clear-bookmark">清除已读</button>`,
-    );
-  }
+  renderResume(bm);
   $('sub-controls').innerHTML = controls.join('');
 
   const rail = $('turn-rail');
@@ -700,9 +757,10 @@ function renderTopMeta() {
         turns
           .map(
             (t) =>
-              `<button type="button" class="turn-pill" data-jump-turn="${t.turnIndex}" title="跳至第 ${t.turnIndex}/${turns.length} 轮"><span>${String(t.turnIndex).padStart(2, '0')}</span>${esc(shortText(t.userSide.brief,32))}</button>`,
+              `<button type="button" class="turn-pill" data-jump-turn="${t.turnIndex}" title="跳至第 ${t.turnIndex}/${turns.length} 轮"><span>${String(t.turnIndex).padStart(2, '0')}</span>${esc(shortText(t.userSide.brief,32))}${bm===t.turnIndex?'<span class="rail-bookmark">已读至此</span>':''}${isPinned(t.turnIndex)?'<span class="rail-star" aria-label="已收藏">★</span>':''}</button>`,
           )
           .join('');
+      if (smart.panel==='turns') filterTurnRail();
     } else {
       rail.hidden = true;
       rail.innerHTML = '';
@@ -765,6 +823,7 @@ function renderDecisionsOrHistory() {
     .filter((it) => {
       if (bm > 0 && it.lastUpdatedAtTurn <= bm) return false;
       if (state.view === 'decisions') {
+        if (it.status4D?.requirementStatus === 'discussion_only') return false;
         if (state.decisionFilter === 'active' && !activeSet.has(it.id)) return false;
         if (state.decisionFilter === 'pending' && !pendingSet.has(it.id)) return false;
         if (state.decisionFilter === 'deferred' && !deferredSet.has(it.id)) return false;
@@ -793,16 +852,18 @@ function renderDecisionsOrHistory() {
         ? `<div class="meta-strip"><span>直接证据：</span>${it.evidenceIds.map((e) => `<span class="meta-tag">${esc(e)}</span>`).join('')}</div>`
         : '';
       const chainHtml = renderRevisionChain(it, bm);
+      const normalize = text => String(text || '').trim().replace(/[。！？.!?]+$/u,'');
+      const detail = normalize(it.title) === normalize(it.currentStatement) ? '' : '<p>'+marked(it.currentStatement)+'</p>';
 
       return `<article class="card">
-        <div class="card-mod">${marked(it.module)} · ${esc(it.id)}${it.reaffirmedAtTurns?.length ? ` · 重申于 T${it.reaffirmedAtTurns.join(', T')}` : ''}</div>
+        <div class="card-mod" title="${esc(it.id)}">${marked(it.module)}${it.reaffirmedAtTurns?.length ? ` · 重申于 T${it.reaffirmedAtTurns.join(', T')}` : ''}</div>
         <div class="row-head">
           <h3>${marked(it.title)}</h3>
           <button type="button" class="tiny" data-jump-turn="${it.lastUpdatedAtTurn}">T${it.lastUpdatedAtTurn} ${icon('ic-arrow')}</button>
         </div>
         ${
           state.view === 'decisions'
-            ? `<p>${marked(it.currentStatement)}</p>${renderStatusTags(it, expiredSet)}${evHtml}${anchorsHtml ? `<div class="chips">${anchorsHtml}</div>` : ''}${
+            ? `${detail}${renderStatusTags(it, expiredSet)}${evHtml}${anchorsHtml ? `<div class="chips">${anchorsHtml}</div>` : ''}${
                 chainHtml ? `<details class="fold"${state.query ? ' open' : ''}><summary>变化与原因（${it.revisionHistory.length} 条）</summary>${chainHtml}</details>` : ''
               }`
             : `${renderStatusTags(it, expiredSet)}${chainHtml}`
@@ -952,8 +1013,12 @@ function jumpToTurnCard(turnNum, fromResults=false) {
   leaveSearch();
   smart.searchBack=saved;
   smart.readingTarget=n;
+  state.chatFilter = 'all';
   state.view = 'chat';
-  state.sinceBookmark = false;
+  if (state.sinceBookmark && n<=getBookmark()) {
+    cancelPendingQuick();
+    state.sinceBookmark = false;
+  }
   state.query = '';
   searchOriginals();
   $('search-input').value = '';
@@ -1235,70 +1300,7 @@ $('drawer').onclose = () => {
 $('btn-copy').onclick = () => performVerifiedCopy('ref');
 if ($('btn-copy-raw')) $('btn-copy-raw').onclick = () => performVerifiedCopy('raw');
 
-let searchTimer;
-let searchController;
-// Narrow panes put the question above the answer, reversing their DOM order.
-// Keep the filter count with the first visible source whenever both will fit.
-function revealSearchMatch() {
-  if(!state.query || state.view!=='chat')return window.scrollTo(0,0);
-  if(smart.results || smart.source || $('drawer').open)return;
-  const line=$('content').querySelector('.query-line');
-  const first=$('content').querySelector('.turn');
-  const hits=Array.from(first?.querySelectorAll('.search-hit mark')||[]);
-  const match=hits.map(el=>el.getBoundingClientRect()).sort((a,b)=>a.top-b.top)[0] ||
-    first?.querySelector('.bubble mark')?.getBoundingClientRect();
-  if(!line || !match)return line?.scrollIntoView({block:'nearest',behavior:'instant'});
-  const top=line.getBoundingClientRect().top;
-  if(top>=0 && match.bottom<=innerHeight-12)return;
-  // A long pasted quote needs room below its first line. Keep it all in view
-  // when possible, otherwise start at the top and let the page scroll normally.
-  const inset=Math.max(12,Math.min(innerHeight*.35,(innerHeight-match.height)/2));
-  window.scrollBy({top:match.bottom-top<=innerHeight-28?top-12:match.top-inset,behavior:'instant'});
-}
-function searchOriginals(reveal=false) {
-  clearTimeout(searchTimer);
-  searchController?.abort();
-  state.searchHits.clear();
-  state.searchNote = '';
-  const {query, boundConvId, recap, view} = state;
-  if (!query || !recap || view !== 'chat') return;
-  const ctrl = searchController = new AbortController();
-  state.searchNote = '正在搜索当前会话原文…';
-  const isCurrent = () => !ctrl.signal.aborted && state.recap === recap && state.query === query &&
-    state.view === 'chat' && readBoundConversationId() === boundConvId;
-  // A manual scroll can precede the request. Filtering itself can shrink
-  // the page, so leave the scroll position check until the request starts.
-  const readAtStart=smart.readRevision;
-  searchTimer = setTimeout(async () => {
-    if (!isCurrent()) return;
-    const position=window.scrollY;
-    const params = new URLSearchParams({ conversationId:boundConvId, search:query, fingerprint:recap.fingerprint });
-    try {
-      const result = await sidecarGetJson('/api/original?' + params.toString(), ctrl.signal);
-      if (!isCurrent() || result.conversationId !== boundConvId) return;
-      for (const hit of result.hits) {
-        const pair = state.searchHits.get(hit.turnIndex) || {};
-        pair[hit.speaker] = hit;
-        state.searchHits.set(hit.turnIndex, pair);
-      }
-      state.searchNote = '';
-    } catch (error) {
-      if (!isCurrent()) return;
-      state.searchNote = '当前只显示摘要匹配。' + error.message;
-    }
-    const align=reveal && smart.readRevision===readAtStart && window.scrollY===position;
-    render();
-    if(align)revealSearchMatch();
-  }, 140);
-}
-$('search-input').oninput = (e) => {
-  smart.pendingOnly=false;
-  leaveSearch();
-  smart.readingTarget=0;
-  state.query = e.target.value.trim();
-  searchOriginals(true);
-  render();
-};
+bindReading();
 
 document.addEventListener('change', (e) => {
   if (e.target.id === 'mod-select') {
@@ -1311,11 +1313,13 @@ document.addEventListener('click', (e) => {
   const btn = e.target.closest('button');
   if (!btn) return;
   const d = btn.dataset;
+  if (d.occurrence) return void stepMatch(Number(d.occurrence),btn.closest('.hit-group'));
   if (d.ref !== undefined) return openOriginalDrawer(state.links[Number(d.ref)]);
   if (d.view) {
     smart.pendingOnly=false;
     smart.viewScroll[state.view]=window.scrollY;
     state.view = d.view;
+    if (state.view !== 'chat') state.searchSpeaker = 'all';
     searchOriginals();
     render();
     window.scrollTo(0, smart.viewScroll[state.view]||0);
@@ -1338,12 +1342,11 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.exportScope) {
+    state.exportDraft = false;
     state.exportScope = d.exportScope;
-    for (const el of document.querySelectorAll('[data-export-scope]')) {
-      el.setAttribute('aria-pressed', String(el.dataset.exportScope === state.exportScope));
-    }
     $('export-status').textContent = '';
     syncExportControls();
+    if (d.exportScope === 'custom') $('export-range').focus();
     return;
   }
   if (d.dfilter) {
@@ -1367,20 +1370,26 @@ document.addEventListener('click', (e) => {
     renderBanners();
     return;
   }
+  if (['continue-reading','resume-outline','resume-export','resume-follow','read-latest','undo-read'].includes(d.action)) return resumeAction(d.action);
   if (d.action === 'toggle-since') {
+    cancelPendingQuick();
     state.sinceBookmark = !state.sinceBookmark;
     render();
     return;
   }
   if (d.action === 'expand-search') {
+    cancelPendingQuick();
     state.sinceBookmark=false;
     render();
     return;
   }
   if (d.action === 'clear-bookmark') return setBookmark(0);
   if (d.action === 'reset-filters') {
+    cancelPendingQuick();
     smart.pendingOnly=false;
     state.chatFilter = 'all';
+    state.searchSpeaker = 'all';
+    state.matchCase = false;
     state.query = '';
     searchOriginals();
     $('search-input').value = '';
@@ -1394,72 +1403,6 @@ document.addEventListener('click', (e) => {
 // =========================================================================
 // Structured Markdown Export & Read-Only Environment Compatibility Check
 // =========================================================================
-const localExportHint = $('export-hint').textContent;
-function syncExportControls() {
-  const missing = state.exportScope === 'delta' && !getBookmark();
-  $('export-hint').textContent = missing ? '请先在对话中标记「已读至此」，再导出后续轮次。' : localExportHint;
-  $('export-copy').disabled = $('export-download').disabled = missing || !state.recap;
-}
-
-function buildMarkdownExport(scope = state.exportScope) {
-  const recap = state.recap;
-  if (!recap) return '';
-  const shortId = state.boundConvId ? state.boundConvId.slice(0, 8) : 'session';
-  const bm = getBookmark();
-  // Another pane can clear the bookmark after the export panel opens.
-  if (scope === 'delta' && !bm) {
-    syncExportControls();
-    return '';
-  }
-  const lines = [];
-  const titleMap = { full: '对话复盘', decisions: '决定与待确认清单', delta: `第 ${bm} 轮后增量简报` };
-  lines.push(`# ThreadWarp ${titleMap[scope] || '对话复盘'} (#${shortId})`, '');
-  lines.push(`- 轮次：共 ${recap.analyzedThroughTurn} 轮${bm > 0 ? ` · 已读基准 T${bm}` : ''}`);
-  if (smart.entriesModel?.label) lines.push(`- 复盘引擎：${smart.entriesModel.label}（AI 已核对 ${smart.pairs.size} 轮）`);
-  else lines.push('- 复盘引擎：本地离线摘要');
-  lines.push('');
-
-  if (scope === 'decisions' || scope === 'delta') {
-    const view = recap.effectiveDecisionsView || {};
-    const items = (recap.items || []).filter((it) => scope !== 'delta' || it.lastUpdatedAtTurn > bm);
-    const groups = [
-      ['当前生效', new Set(view.activeIds || [])],
-      ['待确认', new Set(view.pendingConfirmationIds || [])],
-      ['已暂缓', new Set(view.deferredIds || [])],
-    ];
-    for (const [heading, idSet] of groups) {
-      const subset = items.filter((it) => idSet.has(it.id));
-      if (!subset.length) continue;
-      lines.push(`## ${heading}（${subset.length}）`, '');
-      for (const it of subset) {
-        lines.push(`- **[${it.module}] ${it.title}**（T${it.lastUpdatedAtTurn}）：${it.currentStatement}`);
-      }
-      lines.push('');
-    }
-    if (scope === 'decisions') return lines.join('\n').trim() + '\n';
-  }
-
-  const turns = (recap.turnSummaries || []).filter((ts) => scope !== 'delta' || ts.turnIndex > bm);
-  lines.push(scope === 'delta' ? `## 第 ${bm} 轮后新增问答（${turns.length} 轮）` : `## 逐轮问答（${turns.length} 轮）`, '');
-  for (const ts of turns) {
-    const enhanced = entryFor(ts.turnIndex);
-    const pairs = enhanced?.pairs?.length ? enhanced.pairs : ts.localPairs?.length ? ts.localPairs : null;
-    lines.push(`### 第 ${String(ts.turnIndex).padStart(2, '0')} 轮${isPinned(ts.turnIndex) ? ' ★' : ''}`);
-    if (pairs) {
-      for (const p of pairs) {
-        const tag = p.label ? `[${p.label}] ` : '';
-        lines.push(`- **问**：${p.ask}`);
-        lines.push(`- **答**：${tag}${p.answer}`);
-      }
-    } else {
-      lines.push(`- **问**：${ts.userSide[state.tier] || ts.userSide.medium}`);
-      lines.push(`- **答**：${ts.aiSide[state.tier] || ts.aiSide.medium}`);
-    }
-    lines.push('');
-  }
-  return lines.join('\n').trim() + '\n';
-}
-
 async function runCompatCheck() {
   const box = $('compat-summary');
   if (!box) return;
@@ -1479,10 +1422,12 @@ async function runCompatCheck() {
     const rows = [
       ['插件版本', `v${res.version}${res.versionAligned ? '（与磁盘一致）' : `（磁盘 v${res.installedVersion}，需重启）`}`, res.versionAligned],
       ['Node.js', `v${res.node}`, res.nodeOk],
-      ['Antigravity', res.antigravityVersion || '未检测', true],
-      ['官方 CLI (agy)', res.cliAvailable ? '可用' : '未找到（仅本地模式）', res.cliAvailable],
+      ...(smart.offline ? [['运行模式', '仅本机 · '+res.platform, true]] : [
+        ['Antigravity', res.antigravityVersion || '未检测', true],
+        ['官方 CLI (agy)', res.cliAvailable ? '可用' : '未找到（仅本地模式）', res.cliAvailable],
+      ]),
       ['会话目录', res.storageReady ? '只读就绪' : '未检测到 brain/', res.storageReady],
-      ['主对话桥接', bridgeMap[res.bridge?.reason] || (res.bridge?.connected ? '已连接' : '标准模式'), res.bridge?.reason !== 'retired'],
+      ...(!smart.offline ? [['主对话桥接', bridgeMap[res.bridge?.reason] || (res.bridge?.connected ? '已连接' : '标准模式'), res.bridge?.reason !== 'retired']] : []),
     ];
     box.innerHTML = rows.map(([k, v, ok]) =>
       `<div class="compat-row"><span>${esc(k)}</span><b class="${ok ? 'compat-ok' : 'compat-warn'}">${esc(v)}</b></div>`
@@ -1492,37 +1437,7 @@ async function runCompatCheck() {
   }
 }
 
-if ($('export-copy')) {
-  $('export-copy').onclick = async () => {
-    const md = buildMarkdownExport(state.exportScope);
-    if (!md) return;
-    const status = $('export-status');
-    const res = await copyLightQuoteWithVerify(md, { container: $('tool-panel') });
-    if (res.ok) {
-      status.textContent = `已复制 Markdown（${md.length} 字），可直接粘贴。`;
-      toast('已复制 Markdown 复盘');
-    } else {
-      status.textContent = '剪贴板写入受限，请改用下方「下载 .md 文件」。';
-    }
-  };
-}
-if ($('export-download')) {
-  $('export-download').onclick = () => {
-    const md = buildMarkdownExport(state.exportScope);
-    if (!md) return;
-    const shortId = (state.boundConvId || 'session').slice(0, 8).replace(/[^a-zA-Z0-9_-]/g, '');
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `threadwarp-${shortId}-${state.exportScope}.md`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    $('export-status').textContent = `已开始下载 ${a.download}`;
-  };
-}
+bindExport();
 if ($('compat-check')) {
   $('compat-check').onclick = () => void runCompatCheck();
 }

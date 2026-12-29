@@ -11,6 +11,7 @@
     "docs/subsystems/updates-and-packaging.md": 1400,
     "docs/cookbook/adapt-antigravity-upgrade.md": 1200,
     "docs/cookbook/release-checklist.md": 1000,
+    "docs/cookbook/windows-preview.md": 1400,
     "docs/postmortem/2026-12-29-v050-audit-and-regressions.md": 1600
   },
   "defaults": {

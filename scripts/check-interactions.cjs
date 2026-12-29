@@ -47,7 +47,7 @@ async function run() {
     chrome.on(sid+':Network.responseReceived',e=>{
       if(e.response.url.endsWith('/api/recap') && e.response.status===200) recapReplies++;
     });
-    chrome.on(sid+':Network.requestWillBeSent',({request:r})=>{
+    const observeRequest=({request:r})=>{
       if (!r.url.startsWith(server.baseUrl+'/')) external++;
       if (r.url.endsWith('/api/copy')) copyRequests++;
       const data=JSON.parse(r.postData||'{}');
@@ -55,7 +55,8 @@ async function run() {
       if (r.url.endsWith('/api/assist') && data.action==='jump') jumps.push(data.anchor);
       if (r.url.endsWith('/api/original') && data.search) searches.push('original');
       if (r.url.includes('/api/') && JSON.parse(r.postData||'{}').conversationId!==expectedId) wrongConversation++;
-    });
+    };
+    chrome.on(sid+':Network.requestWillBeSent',observeRequest);
     for (const domain of ['Page','Runtime','Network']) await send(domain+'.enable');
 
     // Hold one actual HTTP response until after the next user intent. Nothing is synthesized.
@@ -115,6 +116,16 @@ async function run() {
       for (const type of ['mousePressed','mouseReleased']) {
         await send('Input.dispatchMouseEvent',{...target,button:'left',type,clickCount:1});
       }
+    }
+    async function bringIntoView(selector) {
+      await wait('document.querySelector('+JSON.stringify(selector)+')?.checkVisibility()');
+      await js('document.querySelector('+JSON.stringify(selector)+').scrollIntoView({block:"center",behavior:"instant"})');
+      await frames();
+    }
+    async function activate(selector) {
+      await bringIntoView(selector);
+      await click(selector);
+      await frames();
     }
     async function scenario(name, task, width=760, height=760, turns=5) {
       try {
@@ -431,6 +442,133 @@ async function run() {
         hits.length===1 && hits[0].marks.length===1 && hits[0].marks[0]==='以前' &&
         hits[0].text.includes('2处') && hits[0].text.includes('25 日以前是不是一直沿用旧方法'),hits);
     });
+    async function readingKey(key,shift=false) {
+      const code={Enter:13,F3:114}[key];
+      for (const type of ['keyDown','keyUp']) await send('Input.dispatchKeyEvent',{
+        type,key,code:key,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code,modifiers:shift?8:0,
+        ...(type==='keyDown' && key==='Enter'?{text:'\r'}:{})
+      });
+      await frames();
+    }
+    async function typeOver(selector,text) {
+      await js('document.querySelector('+JSON.stringify(selector)+').select()');
+      await send('Input.insertText',{text});
+    }
+    async function exact(query) {
+      await click('#rail [data-panel=search]');
+      await click('[data-match=literal]');
+      await send('Input.insertText',{text:query});
+      await wait("document.querySelector('.search-hit mark')");
+      await click('#tray-close');
+    }
+    const occurrenceAt=n=>wait("document.querySelector('[data-hit=\"1-user\"] [role=status]')?.textContent==='第 "+n+" 处'");
+    const currentHit=()=>js("document.querySelector('.hit-group[aria-current=true]')?.dataset.hit");
+    async function pauseSecondHit() {
+      await exact('以前');
+      hold={match:data=>data.search==='以前' && data.speaker==='user' && Number(data.occurrence)===2};
+      await click('[data-occurrence="1"]');
+      await until(()=>hold.event,'未收到第二处原文的定位响应');
+      const {body,base64Encoded}=await send('Fetch.getResponseBody',{requestId:hold.event.requestId});
+      const result=JSON.parse(base64Encoded?Buffer.from(body,'base64').toString('utf8'):body);
+      const hit=result.hits?.[0];
+      if (!result.ok || result.conversationId!==id || hit?.turnIndex!==1 || hit.speaker!=='user' ||
+          hit.occurrence!==2 || hit.charOffset!==requests[0][0].lastIndexOf('以前') || !hit.expectedBlockHash) {
+        throw Error('未捕获第一轮提问第二处真实匹配');
+      }
+      return hit;
+    }
+    await scenario('逐处定位',async()=>{
+      const hit=await pauseSecondHit();
+      await release();
+      await occurrenceAt(2);
+      hold={match:data=>data.quote==='以前'};
+      await click('.mine .search-hit');
+      await until(()=>hold.event,'未捕获抽屉原文请求');
+      const req=JSON.parse(hold.event.request.postData);
+      await release();
+      await wait("document.querySelector('#drawer[open] .drawer-source pre mark')");
+      const mark=await js(`(()=>{
+        const hits=document.querySelectorAll('#drawer-body mark'), m=hits[0];
+        const box=m.getBoundingClientRect(), source=m.closest('.drawer-source').getBoundingClientRect();
+        return {count:hits.length,word:m.textContent,text:m.parentElement.textContent,
+          offset:m.previousSibling.textContent.length,visible:m.checkVisibility() && box.top<source.bottom && box.bottom>source.top};
+      })()`);
+      check('第二处原文从搜索到抽屉保留同一块、字符偏移和唯一高亮',
+        mark.visible && mark.count===1 && mark.text===requests[0][0] && mark.word==='以前' &&
+        mark.offset===mark.text.lastIndexOf(mark.word) && mark.offset>mark.text.indexOf(mark.word) &&
+        Number(req.offset)===mark.offset && req.blockHash===hit.expectedBlockHash && req.blockId===hit.blockId &&
+        Number(req.turn)===1 && req.speaker==='user',{mark,offset:req.offset});
+      await click('#drawer-close');
+      const order=[];
+      for (const [key,n] of [['-1',1],['F3',2],['Shift F3',1],['-1',2],['1',1]]) {
+        if(key.includes('F3')) await readingKey('F3',key.startsWith('Shift'));
+        else await click('[data-occurrence="'+key+'"]');
+        await occurrenceAt(n);
+        order.push(await currentHit());
+      }
+      check('上下处按钮可首尾循环，F3 与 Shift F3 在同侧按正确方向定位',order.every(k=>k==='1-user'),order);
+    });
+    await scenario('按发言方和大小写查找',async()=>{
+      await exact('4.6.1');
+      const sequence=[];
+      for(const shift of [false,false,true]) {
+        await readingKey('F3',shift);
+        sequence.push(await currentHit());
+      }
+      await click('#rail [data-panel=search]');
+      const speakers=[];
+      for (const side of ['user','assistant']) {
+        // Use the native select's label type-ahead, allowing Blink to forget
+        // the preceding prefix before typing the next option.
+        if(side==='assistant') await delay(1100);
+        await js("document.querySelector('#search-speaker').focus()");
+        const label=side==='user'?'我':'A';
+        await send('Input.dispatchKeyEvent',{type:'char',key:label,text:label,unmodifiedText:label});
+        await wait("document.querySelector('#search-speaker').value==='"+side+"' && document.querySelector('.hit-group[data-side="+side+"] mark')");
+        speakers.push(await js("Array.from(document.querySelectorAll('.hit-group'),g=>g.dataset.side)"));
+      }
+      check('F3 先提问再答复，反向回到提问，限定发言只显示所选一侧',
+        sequence.join()==='1-user,1-assistant,1-user' && speakers[0].join()==='user' && speakers[1].join()==='assistant',
+        {sequence,speakers});
+      await typeOver('#search-input','pdf');
+      await wait("document.querySelector('#turn-4 .ai .search-hit mark')?.textContent==='PDF'");
+      await click('#match-case');
+      await wait("document.querySelector('.query-line')?.textContent.includes('Aa · 0 轮')");
+      const none=await snapshot();
+      await typeOver('#search-input','PDF');
+      await wait("document.querySelector('#turn-4 .ai .search-hit mark')?.textContent==='PDF'");
+      const found=await snapshot();
+      check('小写 pdf 默认命中原文 PDF，区分大小写后仅大写匹配 AI 第四轮',
+        none.input==='pdf' && !none.turns.length && found.input==='PDF' && found.turns.join()==='4' &&
+        await js(`document.querySelector('#match-case').getAttribute('aria-pressed')==='true' &&
+          document.querySelector('#search-speaker').value==='assistant'`),{none,found});
+    });
+    await scenario('换词时逐处请求晚到',async()=>{
+      await pauseSecondHit();
+      await click('#rail [data-panel=search]');
+      await typeOver('#search-input','索引');
+      await wait("document.querySelector('#turn-2 .ai .search-hit mark')");
+      const response=await release({aborted:true});
+      const s=await snapshot();
+      check('换词取消上一处定位，保留新词命中和输入焦点',
+        s.input==='索引' && s.turns.join()==='2' && s.highlighted &&
+        await js(`document.activeElement.id==='search-input' && !document.querySelector('.hit-group[aria-current]') &&
+          !document.querySelector('#drawer').open`),{response,s});
+    });
+    await scenario('按轮号和提问标题定位',async()=>{
+      const selected=[];
+      for(const [query,turn] of [['#4',4],['索引',2]]) {
+        await click('#rail [data-panel=turns]');
+        await typeOver('#turn-find',query);
+        const choices=await js("Array.from(document.querySelectorAll('.turn-pill:not([hidden])'),el=>Number(el.dataset.jumpTurn))");
+        await readingKey('Enter');
+        await wait("document.querySelector('#tool-panel').hidden && document.querySelector('#turn-"+turn+".jump-flash')");
+        await wait("document.querySelector('#turn-counter').textContent==='"+turn+"/5'");
+        selected.push({turn,choices});
+      }
+      check('轮号和提问标题各筛出唯一一轮，回车跳到对应卡片',
+        selected.every(({turn,choices})=>choices.length===1 && choices[0]===turn),selected);
+    },378,540);
     await scenario('缺少已读基准',async()=>{
       const downloadPath=path.join(dir,'without-bookmark');
       fs.mkdirSync(downloadPath);
@@ -722,6 +860,160 @@ async function run() {
         requests[1][1].includes(after.mark) && during.note===after.note && !after.note.includes('主窗口'),
         {during,after,network});
     });
+    await scenario('精选导出与预览',async()=>{
+      const downloadPath=path.join(dir,'selected-exports');
+      fs.mkdirSync(downloadPath);
+      await chrome.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath});
+      const scope=async name=>{
+        if(await js("document.querySelector('#tool-panel').hidden")) await click('#btn-export');
+        await click('[data-export-scope='+name+']');
+      };
+      const disabled=()=>js(`document.querySelector('#export-copy').disabled &&
+        document.querySelector('#export-download').disabled && document.querySelector('#export-preview').hidden &&
+        !document.querySelector('#export-text').textContent && !document.querySelector('#export-rendered').textContent`);
+      async function download(filename) {
+        const file=path.join(downloadPath,filename);
+        await js("document.querySelector('#export-download').scrollIntoView({block:'nearest',behavior:'instant'})");
+        await frames();
+        await click('#export-download');
+        await until(()=>fs.existsSync(file),'未下载精选 Markdown '+filename);
+        return fs.readFileSync(file);
+      }
+      await click('#btn-export');
+      await scope('pinned');
+      check('没有收藏时禁用复制下载并清空预览',await disabled() && !fs.readdirSync(downloadPath).length);
+      await click('#tray-close');
+      try {
+        await click('#turn-2 [data-pin]');
+        await js("document.querySelector('#turn-4 [data-pin]').scrollIntoView({block:'center',behavior:'instant'})");
+        await frames();
+        await click('#turn-4 [data-pin]');
+        await js("window.scrollTo({top:0,behavior:'instant'})");
+        await frames();
+        await click('#btn-export');
+        const previews=[];
+        let handoffSource='';
+        const labels={pinned:'仅收藏',custom:'自选轮次按原序去重',handoff:'交接简报含决定、待核对和未完成答复'};
+        for (const name of Object.keys(labels)) {
+          await scope(name);
+          if (name==='custom') {
+            const invalid=[];
+            await typeOver('#export-range','1');
+            await wait("!document.querySelector('#export-download').disabled");
+            for (const text of ['3-2','2,,4','1,a','0','1,6','2-999999999']) {
+              await typeOver('#export-range',text);
+              const flagged=await js(`document.querySelector('#export-range').getAttribute('aria-invalid')==='true' &&
+                !!document.querySelector('#export-hint').textContent`);
+              invalid.push({text,blocked:await disabled() && flagged});
+            }
+            check('倒序、格式错误和越界轮号都撤销有效预览并禁用导出',invalid.every(item=>item.blocked),invalid);
+            await typeOver('#export-range','4,2-3,2');
+          }
+          if(!await js("document.querySelector('#export-preview').open")) await click('#export-preview summary');
+          await wait("document.querySelector('#export-rendered:not([hidden]) h3')?.checkVisibility()");
+          const headings=await js(`Array.from(document.querySelectorAll('#export-rendered :is(h3,h4,h5)'),h=>h.textContent)`);
+          await click('#export-toggle-source');
+          await wait("document.querySelector('#export-text').checkVisibility() && document.querySelector('#export-rendered').hidden");
+          const md=await js("document.querySelector('#export-text').innerText");
+          const sourceHeadings=md.split('\n').filter(line=>line.startsWith('#')).map(h=>h.replace(/^#+ /,''));
+          previews.push({name,headings,matched:headings.length>1 && JSON.stringify(headings)===JSON.stringify(sourceHeadings)});
+          if (name==='handoff') handoffSource=md;
+          await click('#export-toggle-source');
+          await wait("document.querySelector('#export-rendered').checkVisibility() && document.querySelector('#export-text').hidden");
+          const downloaded=await download('threadwarp-'+id.slice(0,8)+'-'+name+'.md');
+          const order=Array.from(md.matchAll(/^### 第 (\d+) 轮/gm),m=>Number(m[1]));
+          const correct=name==='custom' ? order.join()==='2,3,4' && md.includes('自选问答（3 轮）') :
+            order.join()==='2,4' && md.includes('收藏问答（2 轮）') && !md.includes('### 第 03 轮');
+          const handoff=name!=='handoff' || (md.startsWith('# ThreadWarp 交接简报') &&
+            md.includes('尚未经用户确认') && md.includes('## 需要跟进（3）') &&
+            md.includes('T2 · 当时待验证 · 上线验证过没有？ 当时答复：生产环境尚未验证。') &&
+            md.includes('T1 · 待核对') && md.includes('T5 · 答复不完整'));
+          const identical=downloaded.equals(Buffer.from(md));
+          check(labels[name]+'，预览与下载逐字节一致',
+            correct && handoff && identical && !md.includes(id) && md.includes('第 02 轮 ★') && md.includes('第 04 轮 ★'),
+            {order,bytes:downloaded.length,identical});
+        }
+        check('阅读预览默认可见，切换 Markdown 源码前后三种导出标题与轮次一致',
+          previews.length===3 && previews.every(view=>view.matched),previews);
+        await scope('handoff');
+        if(!await js("document.querySelector('#export-preview').open")) await click('#export-preview summary');
+        await click('#export-private');
+        const hiddenTitle=await js("document.querySelector('#export-rendered h3').innerText");
+        await click('#export-toggle-source');
+        const source=await js("document.querySelector('#export-text').innerText");
+        const redacted=await download('threadwarp-handoff.md');
+        const suffix=' (#'+id.slice(0,8)+')';
+        check('隐藏会话编号同时更新阅读标题、Markdown 源码和文件名，正文保持不变',
+          handoffSource.split('\n')[0].endsWith(suffix) && source===handoffSource.replace(suffix,'') &&
+          !source.includes(id.slice(0,8)) && hiddenTitle==='ThreadWarp 交接简报' && redacted.equals(Buffer.from(source)),
+          {hiddenTitle,bytes:redacted.length,filename:'threadwarp-handoff.md'});
+      } finally {
+        await js("localStorage.removeItem('recap:v1:"+id+":pins')");
+      }
+    },900,1300);
+    await scenario('收藏迁移、跨窗和同轮改写',async()=>{
+      const file=path.join(logs,'transcript_full.jsonl'), original=fs.readFileSync(file);
+      const pins='recap:v1:'+id+':pins', bookmark='recap:v1:'+id+':bookmark';
+      const pinned="Array.from(document.querySelectorAll('[data-pin][aria-pressed=true]'),el=>Number(el.dataset.pin))";
+      let peer;
+      try {
+        // Seed the exact integer-array format written by older plugin versions.
+        await js("localStorage.setItem('"+pins+"','[2,4]')");
+        await send('Page.reload');
+        await wait("document.querySelectorAll('.turn').length===5 && JSON.parse(localStorage.getItem('"+pins+"'))?.version===2");
+        const migrated=await js("JSON.parse(localStorage.getItem('"+pins+"'))");
+        const hashes=server.service.handleRecap({conversationId:id}).recap.turnSummaries.map(t=>t.contentHash);
+        check('旧整数星标首次读取后绑定实际轮次内容指纹',
+          migrated.items.map(p=>p.turn).join()==='2,4' && migrated.items.every(p=>p.hash && p.hash===hashes[p.turn-1]) &&
+          (await js(pinned)).join()==='2,4',{turns:migrated.items.map(p=>p.turn),version:migrated.version});
+
+        // Two real pages on the same origin. Only the first writes state.
+        peer=await chrome.send('Target.createTarget',{url:'about:blank',newWindow:true});
+        const {sessionId:other}=await chrome.send('Target.attachToTarget',{targetId:peer.targetId,flatten:true});
+        chrome.on(other+':Runtime.exceptionThrown',e=>report.errors.push(e.exceptionDetails.text));
+        chrome.on(other+':Network.requestWillBeSent',observeRequest);
+        for(const domain of ['Page','Runtime','Network'])await chrome.send(domain+'.enable',{},other);
+        await chrome.send('Page.navigate',{url:server.baseUrl+'/?conversationId='+id},other);
+        await waitFor(chrome,other,pinned+".join()==='2,4'");
+        await send('Page.bringToFront');
+        await frames();
+        await activate('#turn-3 [data-pin]');
+        await activate('#turn-2 [data-bookmark]');
+        const activeBookmark="document.querySelector('[data-bookmark][aria-pressed=true]')?.dataset.bookmark";
+        await waitFor(chrome,other,pinned+".join()==='2,3,4' && "+activeBookmark+"==='2'");
+        const synced=await evalJs(chrome,other,`({pins:${pinned},bookmark:${activeBookmark},
+          delta:document.querySelector('[data-since-turn]')?.textContent,
+          progress:document.querySelector('#resume-panel [role=progressbar]')?.getAttribute('aria-valuenow')})`);
+        // The resume panel adds height above the third turn after marking T2.
+        // Scroll to the actual button before repeating the pointer hit test.
+        await activate('#turn-3 [data-pin]');
+        await activate('#turn-2 [data-bookmark]');
+        await waitFor(chrome,other,pinned+".join()==='2,4' && !("+activeBookmark+")");
+        check('另一窗口自动同步收藏、已读和新增轮数，取消后同步撤销',
+          synced.pins.join()==='2,3,4' && synced.bookmark==='2' && synced.delta==='AI 复盘新增 3 轮' &&
+          synced.progress==='2' && await evalJs(chrome,other,
+            "!document.querySelector('[data-since-turn]') && document.querySelector('#resume-panel').hidden"),synced);
+        await chrome.send('Target.closeTarget',{targetId:peer.targetId});
+        peer=null;
+        await js("window.scrollTo({top:0,behavior:'instant'})");
+        await frames();
+        const edited=testRows.map((row,i)=>i===3?{...row,content:'查询已改用另一份测试数据，结果待复核。'}:row);
+        fs.writeFileSync(file,edited.map(row=>JSON.stringify(row)).join('\n')+'\n');
+        await reloadTranscript();
+        const remaining=await js(pinned);
+        const revised=server.service.handleRecap({conversationId:id}).recap.turnSummaries;
+        await click('#btn-export');
+        await click('[data-export-scope=pinned]');
+        const exported=await js("document.querySelector('#export-text').textContent");
+        check('同一轮答复改写后隐藏失配星标，保留未变轮次并只导出有效收藏',
+          remaining.join()==='4' && revised[1].contentHash!==hashes[1] && revised[3].contentHash===hashes[3] &&
+          exported.includes('第 04 轮 ★') && !exported.includes('第 02 轮'),{remaining});
+      } finally {
+        if (peer) await chrome.send('Target.closeTarget',{targetId:peer.targetId});
+        fs.writeFileSync(file,original);
+        await js("localStorage.removeItem('"+pins+"');localStorage.removeItem('"+bookmark+"')");
+      }
+    },900,1300);
     // Replace only this temporary synthetic transcript. Keep all original five-turn tests unchanged.
     const samples = [
       ['-17%', '-17% 是订单量的同比变化吗？', '-17% 是订单量的同比变化。'],
@@ -1096,6 +1388,410 @@ async function run() {
         !report.modelCalls && !external && !wrongConversation && process.env.RECAP_DISABLE_OS_CLIPBOARD==='1',
         {...s,intact,reopened,response,copyRequests,modelCalls:report.modelCalls,external,wrongConversation});
     });
+    fs.writeFileSync(path.join(logs,'transcript_full.jsonl'),testRows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+    await scenario('逐处查找时切换会话',async()=>{
+      await pauseSecondHit();
+      await switchSession();
+      const response=await release({aborted:true});
+      const s=await snapshot();
+      check('切换会话取消旧命中，即使新会话原文相同也不带入上个查询和定位',
+        allTurns(s) && !await js("document.querySelector('.hit-group,.query-line,#drawer[open]')!==null") &&
+        !external && !wrongConversation && !agyStats.requests && copyRequests===11,{response,s,external,wrongConversation,copyRequests});
+    });
+    // Reuse both same-origin sessions, with identical transcripts so a
+    // bookmark keyed only by turn number or content cannot pass.
+    const resumeCalls=[];
+    chrome.on(sid+':Network.requestWillBeSent',({request:r})=>{
+      if (!r.url.endsWith('/api/assist')) return;
+      const {action,confirmStart}=JSON.parse(r.postData);
+      if (['summary','search','start'].includes(action) || confirmStart) resumeCalls.push(action);
+    });
+    const readKey=cid=>'recap:v1:'+cid+':bookmark';
+    const savedRead=(cid=id)=>js("JSON.parse(localStorage.getItem('"+readKey(cid)+"'))");
+    const panelText=()=>js("document.querySelector('#resume-panel')?.innerText.replace(/\\s+/g,'') || ''");
+    const resumeAction=action=>activate('[data-action='+action+']');
+    async function resumeCase(name,task,{turn=2,width=378,height=620,turns=5}={}) {
+      await scenario(name,async()=>{
+        try {
+          await activate('#turn-'+turn+' [data-bookmark]');
+          if((await savedRead())?.turn!==turn) throw Error('已读基准未保存到当前会话');
+          await task();
+        } finally {
+          const keys=[readKey(id),readKey(otherId),'recap:v1:'+id+':pins'];
+          await js(JSON.stringify(keys)+'.forEach(k=>localStorage.removeItem(k))');
+        }
+      },width,height,turns);
+    }
+    async function landed(turn) {
+      await wait("document.querySelector('#turn-counter').textContent==='"+turn+"/5' && "+
+        "document.querySelector('#turn-"+turn+"')?.getBoundingClientRect().top<innerHeight && "+
+        "document.querySelector('#turn-"+turn+"').getBoundingClientRect().bottom>0");
+      return (await savedRead())?.turn===2 && await js("!!document.querySelector('#turn-2 [data-bookmark][aria-pressed=true]')");
+    }
+    await resumeCase('续读统计与筛选',async()=>{
+      const panel=await panelText();
+      const plan=await js("document.querySelector('#resume-plan')?.innerText.replace(/\\s+/g,'') || ''");
+      check('第 2 轮后有 3 轮未读，仅 2 轮可复盘，预计 1 批',
+        await js("document.querySelector('#resume-panel')?.checkVisibility() && document.querySelector('#resume-plan')?.checkVisibility()") &&
+        panel.includes('已读至第2轮') && /3轮未读|未读3轮/.test(panel) &&
+        /2轮可复盘|可复盘2轮/.test(plan) && plan.includes('预计1批'),{panel,plan});
+      await resumeAction('toggle-since');
+      const filtered=await snapshot();
+      await resumeAction('toggle-since');
+      const restored=await snapshot();
+      check('仅看未读与全部可往返切换，保留第 2 轮基准',
+        filtered.turns.join()==='3,4,5' && restored.turns.join()==='1,2,3,4,5' && (await savedRead())?.turn===2,
+        {filtered:filtered.turns,restored:restored.turns});
+    });
+    await resumeCase('续读解除筛选',async()=>{
+      await activate('#turn-1 [data-pin]');
+      await activate('[data-cfilter=pinned]');
+      const pinned=await snapshot();
+      await resumeAction('continue-reading');
+      const moved=await landed(3), resumed=await snapshot();
+      check('从仅收藏继续阅读会解除遮挡筛选，定位首轮未读且不推进基准',
+        pinned.turns.join()==='1' && moved && resumed.turns.join()==='1,2,3,4,5',{pinned:pinned.turns,resumed});
+      await exact('索引');
+      const matched=await snapshot();
+      await letter('r');
+      const viaKey=await landed(3), after=await snapshot();
+      check('R 从当前精确查找返回首轮未读，清除旧词但保留基准',
+        matched.turns.join()==='2' && viaKey && !after.input && after.turns.join()==='1,2,3,4,5',{matched,after});
+    });
+    await resumeCase('续读目录',async()=>{
+      await resumeAction('resume-outline');
+      const outline=await js("Array.from(document.querySelectorAll('#resume-outline [data-jump-turn]'),el=>el.checkVisibility()?Number(el.dataset.jumpTurn):0)");
+      await activate('#resume-outline [data-jump-turn="4"]');
+      const jumped=await landed(4);
+      await activate('#resume-panel [data-jump-turn="2"]');
+      check('未读目录仅列第 3 至 5 轮，点第 4 轮后可从已读标题回到第 2 轮',
+        outline.join()==='3,4,5' && jumped && await landed(2),{outline,jumped,position:(await snapshot()).counter});
+    });
+    await resumeCase('续读增量预览',async()=>{
+      await resumeAction('resume-export');
+      await wait("document.querySelector('#export-preview[open] #export-rendered h3')?.checkVisibility()");
+      const selected=await js("document.querySelector('[data-export-scope][aria-pressed=true]')?.dataset.exportScope");
+      const md=await js("document.querySelector('#export-text').textContent");
+      const headings=await js("Array.from(document.querySelectorAll('#export-rendered h5'),el=>el.textContent)");
+      const turns=Array.from(md.matchAll(/^### 第 (\d+) 轮/gm),m=>Number(m[1]));
+      check('续读直接展开增量简报，阅读预览和源码都只包含基准后的问答',
+        selected==='delta' && turns.join()==='3,4,5' && headings.join()==='第 03 轮,第 04 轮,第 05 轮' &&
+        md.includes('第 2 轮后新增问答（3 轮）') && !md.includes('联合索引') && (await savedRead())?.turn===2,
+        {selected,headings,turns});
+    });
+    await resumeCase('已读撤销',async()=>{
+      const original=await savedRead();
+      await resumeAction('read-latest');
+      const latest=await savedRead();
+      await resumeAction('undo-read');
+      const undo=await savedRead(), restored=await panelText();
+      await resumeAction('clear-bookmark');
+      const visible=await js("Boolean(document.querySelector('#resume-panel')?.checkVisibility())");
+      check('标到最新后可撤销至原有前缀，清除已读同时清空保存位置和面板',
+        latest.turn===5 && latest.prefixHashes.length===5 && JSON.stringify(undo)===JSON.stringify(original) &&
+        restored.includes('已读至第2轮') && !visible && !await savedRead(),{latest:latest.turn,undo:undo.turn,restored,visible});
+    });
+    await resumeCase('未完成末轮',async()=>{
+      const blocked=await js("Array.from(document.querySelectorAll('[data-since-turn]')).every(el=>el.disabled || !el.checkVisibility())");
+      const panel=await panelText();
+      check('只剩第 5 轮未答完时仍可续读，增量 AI 复盘不可用',
+        blocked && /1轮未读|未读1轮/.test(panel) && await js("document.querySelector('[data-action=continue-reading]')?.checkVisibility()"),
+        {blocked,panel});
+    },{turn:4});
+    await resumeCase('窄栏已读标记',async()=>{
+      await bringIntoView('#turn-2 [data-bookmark]');
+      const label=await js("(()=>{const el=document.querySelector('#turn-2 [data-bookmark] span'),r=el.getBoundingClientRect();"+
+        "return {text:el.innerText,width:r.width,height:r.height,shown:el.checkVisibility(),"+
+        "inside:r.left>=0 && r.right<=document.querySelector('#rail').getBoundingClientRect().left && r.top>=0 && r.bottom<=innerHeight,"+
+        "hit:el.parentElement.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),overflow:document.documentElement.scrollWidth-innerWidth}})()");
+      check('280px 窄栏的已读文字实际可见、可点且不被工具栏遮住',
+        label.text.includes('已读') && label.width>0 && label.height>0 && label.shown && label.inside && label.hit && label.overflow<=0,label);
+    },{width:280,height:310});
+    await resumeCase('追加与分叉的续读基准',async()=>{
+      const file=path.join(logs,'transcript_full.jsonl'), original=fs.readFileSync(file);
+      const write=rows=>fs.writeFileSync(file,rows.map(r=>JSON.stringify(r)).join('\n')+'\n');
+      const initial=await savedRead();
+      try {
+        const appended=[...testRows,...testRows.slice(2,4).map((row,i)=>({...row,step_index:testRows.length+i}))];
+        write(appended);
+        await reloadTranscript();
+        const added=await panelText(), extended=await savedRead();
+        check('追加第 6 轮后保留已读前缀，未读数量从 1 更新为 2',
+          extended.turn===4 && extended.prefixHash===initial.prefixHash && /2轮未读|未读2轮/.test(added) &&
+          (await snapshot()).turns.join()==='1,2,3,4,5,6',{turn:extended.turn,added});
+        write(appended.map((row,i)=>i===5?{...row,content:'导航改到顶部，工具栏位置仍待核对。'}:row));
+        await reloadTranscript();
+        const fork=await savedRead(), panel=await panelText();
+        const notice=await js("document.querySelector('#banner-slot').innerText");
+        check('改写第 3 轮后回退到第 2 轮的已验证前缀，重算未读并提示用户',
+          fork.turn===2 && fork.prefixHash===initial.prefixHashes[1] && fork.prefixHashes.length===2 &&
+          panel.includes('已读至第2轮') && /4轮未读|未读4轮/.test(panel) && notice.includes('回退'),
+          {turn:fork.turn,panel,notice});
+      } finally {fs.writeFileSync(file,original);}
+    },{turn:4});
+    await resumeCase('跨会话续读',async()=>{
+      const first=await savedRead();
+      await switchSession();
+      // The preload changes its ID before the debounced UI has reloaded.
+      // Equal transcript text alone cannot distinguish these two sessions.
+      await wait("document.querySelector('#session-meta').title.includes('"+otherId.slice(0,8)+"')");
+      const clean=!await js("Boolean(document.querySelector('#resume-panel')?.checkVisibility() || document.querySelector('[data-bookmark][aria-pressed=true]'))");
+      await activate('#turn-4 [data-bookmark]');
+      const second=await savedRead(otherId);
+      expectedId=id;
+      await js("window.postMessage({type:'recap-set-conversation',conversationId:'"+id+"'},location.origin)");
+      await wait("document.querySelector('#session-meta').title.includes('"+id.slice(0,8)+"') && "+
+        "document.querySelector('#turn-2 [data-bookmark][aria-pressed=true]')");
+      const restored=await panelText();
+      check('同内容不同会话各自续读，返回原会话恢复正确位置，全程不发起推理、复制或外部请求',
+        clean && second.turn===4 && (await savedRead(otherId)).turn===4 && (await savedRead()).prefixHash===first.prefixHash &&
+        restored.includes('已读至第2轮') && !resumeCalls.length && !agyStats.requests && !external && !wrongConversation && copyRequests===11,
+        {clean,restored,other:second.turn,resumeCalls:[...resumeCalls],external,wrongConversation,copyRequests,modelCalls:agyStats.requests});
+    });
+    // Keep the real sidecar in local-only mode. Capture the outgoing payload
+    // from its actual HTTP response, before the pane can handle the refusal.
+    const modelSummary='[data-tools=model] [data-assist=summary]';
+    const filtered=()=>js("document.querySelector('[data-action=toggle-since]')?.getAttribute('aria-pressed')==='true'");
+    const displayRange=selector=>js(`(()=>{
+      const btn=document.querySelector(${JSON.stringify(selector)});
+      return {label:btn.innerText,title:btn.title,base:btn.dataset.base};
+    })()`);
+    const advertisesDelta=info=>info.base==='2' && info.label.includes('新增') &&
+      /第\s*2\s*轮之后/.test(info.title) && /新增预计\s*1\s*批/.test(info.title) && info.title.includes('账号额度');
+    async function captureAction(selector,action='summary') {
+      const offset=resumeCalls.length;
+      hold={match:data=>data.action===action};
+      await activate(selector);
+      await until(()=>hold.event,'未捕获已提交的 '+selector);
+      const req=JSON.parse(hold.event.request.postData);
+      const submitted=await snapshot();
+      await release();
+      await wait("!document.querySelector('#rail-ai.is-busy')");
+      const calls=resumeCalls.slice(offset);
+      if(req.conversationId!==id || !req.fingerprint || req.confirm!==true || req.deferStart!==true ||
+        !/^[a-f0-9]{32}$/.test(req.reservationId) || !submitted.busy || calls.join()!==action || agyStats.requests) {
+        throw Error('提交记录异常 '+selector+' '+JSON.stringify({calls,busy:submitted.busy,modelCalls:agyStats.requests}));
+      }
+      return {selector,turn:req.turn,sinceTurn:req.sinceTurn,query:req.query,turns:submitted.turns.join(),calls};
+    }
+    await resumeCase('只看新增的各复盘入口',async()=>{
+      const entries=[];
+      for(const selector of ['#run-ai','#rail-ai',modelSummary]){
+        if(!await filtered())await resumeAction('toggle-since');
+        if(selector===modelSummary){
+          await activate('#rail [data-panel=model]');
+          await wait("!document.querySelector('#reload-models').disabled");
+        }
+        const shown=await displayRange(selector);
+        entries.push({...await captureAction(selector),shown,retained:await filtered()});
+      }
+      check('只看新增时顶部、侧栏和用此模型复盘均仅提交第 2 轮之后的范围',
+        entries.every(e=>advertisesDelta(e.shown) && e.turn===0 && e.sinceTurn===2 && e.turns==='3,4,5' && e.retained) &&
+        (await savedRead())?.turn===2,entries);
+      if(await filtered())await resumeAction('toggle-since');
+      const shown=await displayRange('#run-ai');
+      const full=await captureAction('#run-ai');
+      check('切回全部后复盘不再携带增量范围，原已读位置仍在',
+        shown.base==='0' && !shown.label.includes('新增') && shown.title.includes('全量预计') &&
+        full.turn===0 && full.sinceTurn===undefined && full.turns==='1,2,3,4,5' && (await savedRead())?.turn===2,{shown,full});
+    });
+    await resumeCase('单轮与语义查找的范围',async()=>{
+      await resumeAction('toggle-since');
+      const single=await captureAction('#turn-3 .single-ai');
+      await activate('#rail [data-panel=search]');
+      await click('#search-input');
+      await send('Input.insertText',{text:'联合索引'});
+      const before=await filtered();
+      const lookup=await captureAction('[data-assist=search]','search');
+      await wait("document.querySelector('.matches .match')");
+      const prior=await js(`Array.from(document.querySelectorAll('.matches .match')).some(card=>
+        card.querySelector('[data-jump-turn]')?.dataset.jumpTurn==='2' &&
+        card.querySelector('.quote-match')?.innerText.includes('联合索引'))`);
+      check('只看新增时单轮仅提交第 3 轮，语义查找不限范围，本地回退命中已读第 2 轮',
+        single.turn===3 && single.sinceTurn===undefined && single.turns==='3,4,5' && before &&
+        lookup.query==='联合索引' && lookup.turn===0 && lookup.sinceTurn===undefined && lookup.turns==='1,2,3,4,5' && prior,{single,before,lookup,prior});
+    });
+    await resumeCase('快速档等待期间切换范围',async()=>{
+      const pending=()=>js("document.querySelector('#quick-summary').innerText.includes('取消')");
+      const tests=[];
+      for(const via of ['显示全部','清除搜索与筛选']){
+        await resumeAction('toggle-since');
+        const offset=resumeCalls.length;
+        const quick=await displayRange('#quick-summary');
+        hold={match:data=>data.action==='models'};
+        await activate('#quick-summary');
+        await until(()=>hold.event,'快速档未请求模型目录');
+        const waiting=await pending();
+        if(via==='显示全部')await resumeAction('toggle-since');
+        else {
+          await activate('#rail [data-panel=search]');
+          await activate('[data-tools=search] [data-action=reset-filters]');
+        }
+        const cancelled=!await pending() && !await filtered() && await js("document.querySelector('#reload-models').disabled");
+        const response=await release();
+        await wait("!document.querySelector('#reload-models').disabled");
+        const after=await snapshot();
+        tests.push({via,quick,waiting,cancelled,response,calls:resumeCalls.slice(offset),busy:after.busy,
+          turns:after.turns.join(),toast:after.toast,bookmark:(await savedRead())?.turn});
+      }
+      check('快速档确认目录时显示全部或清除筛选会立即取消，迟到目录不再提交复盘',
+        tests.every(t=>advertisesDelta(t.quick) && t.waiting && t.cancelled && !t.calls.length && !t.busy &&
+          t.turns==='1,2,3,4,5' && !t.toast.includes('快速档不可用') && t.bookmark===2) && !agyStats.requests,tests);
+    });
+    await resumeCase('只看新增且没有已答完的轮次',async()=>{
+      const offset=resumeCalls.length;
+      await resumeAction('toggle-since');
+      const blocked=selector=>js('(()=>{const el=document.querySelector('+JSON.stringify(selector)+');return !!el && (el.disabled || !el.checkVisibility())})()');
+      const top=await blocked('#run-ai'),rail=await blocked('#rail-ai'),quick=await blocked('#quick-summary');
+      await activate('#rail [data-panel=model]');
+      await wait("!document.querySelector('#reload-models').disabled");
+      const model=await blocked(modelSummary);
+      report.modelCalls=agyStats.requests;
+      check('仅剩未答完的第 5 轮时四个复盘入口均不可提交，未回退到整段会话',
+        top && rail && quick && model && (await snapshot()).turns.join()==='5' && resumeCalls.length===offset &&
+        !report.modelCalls && !external && !wrongConversation && copyRequests===11,
+        {top,rail,quick,model,modelCalls:report.modelCalls,external,wrongConversation,copyRequests});
+    },{turn:4});
+    const draftOffset=resumeCalls.length;
+    const followButton=()=>js("document.querySelector('[data-action=resume-follow]')?.innerText.trim()");
+    const outlineRows=()=>js(`Array.from(document.querySelectorAll('#resume-outline [data-jump-turn]'),el=>({
+      turn:Number(el.dataset.jumpTurn),subject:el.querySelector('.resume-subject').innerText,
+      label:el.querySelector('.resume-state')?.innerText||'',
+      excerpt:Array.from(el.querySelectorAll('small')).find(s=>s.querySelector('b')?.innerText==='本地摘录')?.innerText || ''
+    }))`);
+    const readExport=()=>js(`(()=>{
+      const q=s=>document.querySelector(s),draft=q('#export-draft');
+      return {scope:q('[data-export-scope][aria-pressed=true]')?.dataset.exportScope,
+        draft:draft.getAttribute('aria-pressed')==='true',toggle:draft.innerText,
+        title:q('#export-title').innerText,hint:q('#export-hint').innerText,
+        rendered:q('#export-rendered').checkVisibility(),privateHidden:!q('#export-private').checkVisibility(),
+        lines:Array.from(q('#export-rendered').children,n=>n.innerText),md:q('#export-text').textContent};
+    })()`);
+    async function verifyDraft(scope,questions,downloadPath,turn) {
+      await wait("document.querySelector('#export-preview[open] #export-rendered h3')?.checkVisibility()");
+      const view=await readExport();
+      await activate('#export-toggle-source');
+      await wait("document.querySelector('#export-text').checkVisibility()");
+      const md=await js("document.querySelector('#export-text').innerText");
+      const lines=md.split('\n').filter(Boolean).map(line=>line.replace(/^(?:# |\- )/,''));
+      const items=md.split('\n').filter(line=>line.startsWith('- ')).map(line=>line.slice(2));
+      const filename='threadwarp-'+scope+'-follow-up.md';
+      const file=path.join(downloadPath,filename);
+      await activate('#export-download');
+      await until(()=>fs.existsSync(file),'未下载追问草稿 '+filename);
+      const bytes=fs.readFileSync(file);
+      const identical=bytes.equals(Buffer.from(md)) && md===view.md && JSON.stringify(view.lines)===JSON.stringify(lines);
+      // The browser's download anchor can close the tray. Reopen through
+      // the user-facing control and verify it is still the same draft.
+      if(await js("document.querySelector('#tool-panel').hidden")) await activate('#btn-export');
+      const reopened=await readExport();
+      const delta=scope==='delta';
+      const valid=view.scope===scope && view.draft && view.rendered && view.privateHidden && view.title==='追问草稿' &&
+        view.toggle==='返回'+(delta?'增量':'交接')+'简报' && view.hint.includes(delta?'仅已读后':'全对话') &&
+        view.hint.includes(questions.length+' 轮待跟进') && view.hint.includes('不会自动发送') &&
+        identical && reopened.draft && reopened.md===md && JSON.stringify(items)===JSON.stringify(questions) && !md.includes(id.slice(0,8)) &&
+        !md.includes(otherId.slice(0,8)) && !md.includes('(#') && (await savedRead())?.turn===turn &&
+        !await js("window.copyProbes") && !agyStats.requests && !external && !wrongConversation &&
+        copyRequests===11 && resumeCalls.length===draftOffset;
+      return {valid,items,filename,identical,bytes:bytes.length,hint:view.hint,toggle:view.toggle};
+    }
+    async function draftFolder(){
+      const downloadPath=fs.mkdtempSync(path.join(dir,'draft-'));
+      await chrome.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath});
+      return downloadPath;
+    }
+    await resumeCase('从续读到交接的追问草稿',async()=>{
+      const downloadPath=await draftFolder();
+      const follow=await followButton();
+      await resumeAction('resume-outline');
+      const outline=await outlineRows();
+      check('未读目录显示侧栏改动和 PDF 尚未实施的本地摘录，未答完只列具体原问',
+        outline.map(t=>t.turn).join()==='3,4,5' && outline[0].excerpt.includes('把搜索和轮次导航固定到右侧') &&
+        outline[1].excerpt.includes('建议支持导出 PDF，还没有实施') && outline[2].subject===requests[4][0] &&
+        outline[2].label==='未答完' && !outline[2].excerpt,outline);
+      await resumeAction('resume-follow');
+      const fifth='第 5 轮（答复不完整）「'+requests[4][0]+'」';
+      const delta=await verifyDraft('delta',[fifth],downloadPath,2);
+      check('第 2 轮后仅追问第 5 轮的具体问题，预览与无会话编号的下载逐字节一致',
+        follow==='1 轮待跟进' && delta.valid,{follow,delta});
+      await activate('#export-draft');
+      const brief=await readExport();
+      check('从草稿返回增量简报会恢复阅读预览、范围和待跟进原问',
+        !brief.draft && brief.rendered && !brief.privateHidden && brief.scope==='delta' &&
+        brief.md.includes('## 需要跟进（1）') && brief.md.includes('- T5 · 答复不完整 · '+requests[4][0]) &&
+        brief.md.includes('第 2 轮后新增问答（3 轮）') && !brief.md.includes('以前否决过的方案') &&
+        !brief.md.includes('生产环境尚未验证'),{scope:brief.scope,title:brief.title,toggle:brief.toggle});
+      await activate('[data-export-scope=handoff]');
+      await activate('#export-draft');
+      const handoff=await verifyDraft('handoff',[
+        '第 1 轮（待核对）「以前否决过的方案复查了吗？」',
+        '第 2 轮（当时待验证）「上线验证过没有？ 当时答复：生产环境尚未验证。」',fifth
+      ],downloadPath,2);
+      check('交接草稿覆盖第 1、2、5 轮，去掉已答子问，预览和无会话编号的下载一致',
+        handoff.valid && fs.readdirSync(downloadPath).length===2,handoff);
+      await switchSession();
+      await wait("document.querySelector('#session-meta').title.includes('"+otherId.slice(0,8)+"')");
+      const cleared=await js(`document.querySelector('#tool-panel').hidden && document.querySelector('#export-draft').hidden &&
+        !document.querySelector('#export-preview').open && !document.querySelector('#export-text').textContent &&
+        !document.querySelector('#export-rendered').textContent && !document.querySelector('#export-status').textContent`);
+      await activate('#btn-export');
+      const reopened=await readExport();
+      check('切到同内容的另一会话会清空草稿和下载提示，重新打开默认为新会话完整复盘',
+        cleared && reopened.scope==='full' && !reopened.draft && reopened.md.startsWith('# ThreadWarp 对话复盘 (#'+otherId.slice(0,8)+')') &&
+        !reopened.md.includes(id.slice(0,8)) && !await savedRead(otherId) && (await savedRead())?.turn===2 &&
+        !await js("window.copyProbes") && !external && !wrongConversation && !agyStats.requests &&
+        resumeCalls.length===draftOffset && copyRequests===11,{cleared,scope:reopened.scope,draft:reopened.draft});
+    });
+    // Reuse the published seven-turn example, including the exact historical
+    // qualifications. Do not replace an answered turn with an unfinished one.
+    const {walkthroughRows}=await import('./preview.mjs');
+    report.walkthroughFixture='scripts/preview.mjs';
+    const draftFile=path.join(logs,'transcript_full.jsonl'),beforeDraft=fs.readFileSync(draftFile);
+    try {
+      // Place the unpaired question after the bookmark without changing
+      // any question or answer. That status must not hide partial evidence.
+      const shifted=[...testRows.slice(4,6),...testRows.slice(2,4),...testRows.slice(0,2),...testRows.slice(6)];
+      fs.writeFileSync(draftFile,shifted.map((row,step_index)=>JSON.stringify({...row,step_index})).join('\n')+'\n');
+      await resumeCase('未读目录的待核对状态',async()=>{
+        await resumeAction('resume-outline');
+        const outline=await outlineRows();
+        check('未配对的子问标为待核对，保留同轮已答的本地摘录并与未答完区分',
+          outline.map(t=>t.turn).join()==='3,4,5' && outline[0].label==='待核对' &&
+          outline[0].subject.includes('以前否决过的方案复查了吗？') && outline[0].excerpt.includes('4.6.1 只说明这台电脑安装的版本') &&
+          outline[2].label==='未答完' && await followButton()==='2 轮待跟进',outline);
+      });
+      fs.writeFileSync(draftFile,walkthroughRows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+      await resumeCase('公开样例中的答复和待验证事项',async()=>{
+        const downloadPath=await draftFolder();
+        const plan=await panelText(),follow=await followButton();
+        await resumeAction('resume-outline');
+        const outline=await outlineRows();
+        const [,six,seven]=outline;
+        check('公开样例第 6 轮 P99 数字和未验证限定同时可见，仍计入两轮可复盘，第 7 轮未答',
+          outline.map(t=>t.turn).join()==='5,6,7' && plan.includes('仅2轮可复盘') && follow==='2 轮待跟进' &&
+          six.label==='当时待验证' && six.excerpt.includes('P99 耗时从 1840 毫秒降到 190 毫秒') &&
+          six.excerpt.includes('生产环境尚未验证') && seven.label==='未答完' && !seven.excerpt,{plan,follow,outline});
+        await resumeAction('resume-follow');
+        const pending=[
+          '第 6 轮（当时待验证）「生产环境验证过没有？ 当时答复：生产环境尚未验证。」',
+          '第 7 轮（答复不完整）「发布前再核对一次生产环境指标和审计日志，哪些事项还没收尾？」'
+        ];
+        const delta=await verifyDraft('delta',pending,downloadPath,4);
+        check('公开样例第 4 轮后仅追问第 6 轮验证和第 7 轮收尾，不夹带第 1 轮审计原问',delta.valid,delta);
+        await activate('[data-export-scope=handoff]');
+        const brief=await readExport();
+        await activate('#export-draft');
+        const handoff=await verifyDraft('handoff',[
+          '第 1 轮（当时待核对）「审计日志里的敏感请求头脱敏核查了吗？ 当时答复：审计日志还需单独核对。」',...pending
+        ],downloadPath,4);
+        report.modelCalls=agyStats.requests;
+        check('完整交接还包括首轮审计原问及当时待核对依据，生成和下载均不推理、复制或发送',
+          !brief.draft && brief.scope==='handoff' && brief.md.includes('- T1 · 当时待核对 · 审计日志里的敏感请求头脱敏核查了吗？') &&
+          handoff.valid && fs.readdirSync(downloadPath).length===2 && process.env.RECAP_DISABLE_OS_CLIPBOARD==='1',
+          {handoff,modelCalls:report.modelCalls,external,wrongConversation,clipboardProbes:await js('window.copyProbes'),
+            copyRequests,submissions:resumeCalls.slice(draftOffset)});
+      },{turn:4,turns:7});
+    } finally {fs.writeFileSync(draftFile,beforeDraft);}
   } finally {
     if (ws) ws.close();
     if (proc && proc.exitCode===null && proc.signalCode===null) await new Promise(resolve=>{
@@ -1108,7 +1804,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=71;
+  const expected=114;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});

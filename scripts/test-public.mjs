@@ -56,7 +56,7 @@ function snapshot(work) {
   assert.deepEqual(pluginFiles(join(root, 'plugin')), inventory,
     '插件源码与 scripts/plugin-files.json 不一致');
   for (const file of inventory) include('plugin/' + file);
-  for (const file of [...core, ...desktop, 'test-shell.cjs', 'test-browser.cjs', 'recap-cases.mjs', 'test-public.mjs']) {
+  for (const file of [...core, ...desktop, 'test-shell.cjs', 'test-browser.cjs', 'recap-cases.mjs', 'preview.mjs', 'test-public.mjs']) {
     include('scripts/' + file);
   }
   return files;

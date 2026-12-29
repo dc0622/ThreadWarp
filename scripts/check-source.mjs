@@ -7,13 +7,15 @@ import {linkSync,mkdirSync,mkdtempSync,readFileSync,rmSync,symlinkSync,writeFile
 import {join} from 'node:path';
 import {homedir,tmpdir} from 'node:os';
 import {testRows} from './recap-cases.mjs';
+import {walkthroughRows} from './preview.mjs';
 import {eligibleWindow,isTrustedAntigravityExecutable} from '../plugin/bridge/host.mjs';
 import {createRecapService} from '../plugin/sidecars/recap_pane/main.mjs';
-import {promptForJump,expandSummary} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
-import {parseTranscriptText} from '../plugin/sidecars/recap_pane/lib/transcript.mjs';
+import {promptForJump,expandSummary,localRanking,summaryBatches} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
+import {parseTranscriptText,buildLightweightIndex} from '../plugin/sidecars/recap_pane/lib/transcript.mjs';
+import {buildVerifiedAnchor,resolveAnchorLocally} from '../plugin/sidecars/recap_pane/lib/anchor.mjs';
 import {isValidConversationId,resolveTranscriptFiles} from '../plugin/sidecars/recap_pane/lib/paths.mjs';
 import {parseModelAnswer,parseModels} from '../plugin/sidecars/recap_pane/lib/agy.mjs';
-import {RecapCache} from '../plugin/sidecars/recap_pane/lib/analyzer.mjs';
+import {RecapCache,computeDeltaSinceTurn} from '../plugin/sidecars/recap_pane/lib/analyzer.mjs';
 
 function checkToolResults(conversationId) {
   function parse(calls,...rows) {
@@ -53,6 +55,310 @@ function checkToolResults(conversationId) {
   assert.equal(parse([question,command('B')],stdout,result('Q')).userBlocks.length,1);
   assert.equal(parse([question],answer).userBlocks[1].text,answer.content);
   assert.equal(parse([{name:'ask_question'}],{...answer,tool_call_id:undefined}).userBlocks[1].text,answer.content);
+  const legacyAnswer={...answer,tool_call_id:undefined};
+  const printed={...stdout,tool_call_id:undefined};
+  const legacy=[{name:'ask_question'},command()];
+  assert.equal(parse(legacy,printed,legacyAnswer).userBlocks.length,1);
+  assert.equal(parse(legacy,legacyAnswer,printed).userBlocks[1].text,answer.content);
+  assert.equal(parse([question],{...answer,status:'ERROR'}).userBlocks.length,1);
+  assert.equal(parse([question],{...answer,exit_code:1}).userBlocks.length,1);
+  const exit=(id,exit_code)=>({...result(id),exit_code,content:''});
+  assert.deepEqual(evidence(calls,exit('B',1),exit('A',0)),[ok,failed]);
+  assert.deepEqual(evidence(calls,exit('B',1),exit('B',0)),[unknown,unknown]);
+  assert.deepEqual(evidence([question],exit('Q',0)),[unknown]);
+}
+
+function checkSourceBoundaries(conversationId) {
+  const parse=rows=>parseTranscriptText(rows.map(row=>JSON.stringify(row)).join('\n'),{conversationId});
+  const single=content=>parse([{...testRows[0],content}]);
+  const interrupted=parse([testRows[0],{type:'ERROR_MESSAGE',content:'操作中止'}]);
+  assert.equal(interrupted.turns[0].replyState,'interrupted');
+  assert(!interrupted.hasRunningTurn && !interrupted.turns[0].awaitingReply);
+  assert(!interrupted.warnings.some(s=>s.includes('还没有回复')));
+  assert(single('刚发出').hasRunningTurn);
+
+  const x=single('甲'.repeat(47)+'🦦'+'乙'.repeat(78)+'🐢');
+  assert(buildLightweightIndex({...x,ok:true}).turnIndex[0].userPreview.isWellFormed());
+  assert(promptForJump(x.turns,x.turns[0]).prompt.isWellFormed());
+  for (const text of ['İ'.repeat(220)+'Needle','🦦'+'甲'.repeat(23)+'Needle'+'乙'.repeat(55)+'🐢']) {
+    const {turns}=single(text);
+    const [hit]=localRanking(turns,'needle');
+    assert(hit?.anchor.exactQuote.includes('Needle') && hit.anchor.exactQuote.isWellFormed());
+    assert.equal(resolveAnchorLocally(turns,hit.anchor).resolvedCharOffset,hit.anchor.charOffset);
+  }
+  assert.deepEqual(localRanking(single('🦦🐢').turns,'🦦🙈'),[]);
+  const repeated=single('🦦'+'甲'.repeat(13)+'对照'.repeat(5000));
+  const block=repeated.turns[0].userBlocks[0];
+  for(const i of [0,1,4999]){
+    const ref=buildVerifiedAnchor(1,'user',block,'对照',15+2*i);
+    assert.equal(ref.matchIndex,i);
+    assert(ref.contextHint?.isWellFormed());
+    const found=resolveAnchorLocally(repeated.turns,ref);
+    assert.equal(found.resolvedCharOffset,ref.charOffset);
+    assert.equal(found.hitCount,5000);
+  }
+  const overlap=single('哈哈哈哈').turns[0].userBlocks[0];
+  assert.equal(buildVerifiedAnchor(1,'user',overlap,'哈哈',2).matchIndex,2);
+  const selection=single('第一处：索引。'+'中'.repeat(40)+'第二处：索引。');
+  const message=selection.turns[0].userBlocks[0];
+  const selected=buildVerifiedAnchor(1,'user',message,'索引',message.text.lastIndexOf('索引'));
+  const chosen=resolveAnchorLocally(selection.turns,{...selected,contextHint:'第一处'});
+  assert.equal(chosen.resolvedCharOffset,selected.charOffset);
+  assert(!resolveAnchorLocally(selection.turns,{...selected,charOffset:2}).autoJumpAllowed);
+  assert(!resolveAnchorLocally(selection.turns,{...selected,charOffset:null,contextHint:''}).autoJumpAllowed);
+
+  // Long questions and answers share a batch row without a Cartesian product.
+  const user='提'.repeat(11999)+'🦦中间要求'+'问'.repeat(12000);
+  const long=parse([{...testRows[0],content:user},{...testRows[1],content:'答'.repeat(100000)}]);
+  const pieces=summaryBatches(long.turns).flat();
+  assert(pieces.every(row=>row.u.isWellFormed() && row.a.isWellFormed()));
+  assert(pieces.some(row=>row.u.includes('🦦中间要求')));
+  assert.equal(pieces.length,4);
+
+  const initial=parse(testRows);
+  const shifted=parseTranscriptText('\n'+testRows.map(r=>JSON.stringify(r)).join('\n'),{conversationId});
+  const rc=new RecapCache();
+  const original=rc.analyze(initial),changed=rc.analyze(shifted);
+  assert.notEqual(original.fingerprint,changed.fingerprint);
+  for (const [i,t] of changed.turnSummaries.entries()) {
+    assert.equal(t.prefixHash,original.turnSummaries[i].prefixHash,'line shifts preserve bookmarks');
+    assert.match(t.contentHash,/^[a-f0-9]{16}$/);
+    assert.equal(t.contentHash,original.turnSummaries[i].contentHash,'line shifts preserve pins');
+    assert.notEqual(t.turnFingerprint,original.turnSummaries[i].turnFingerprint);
+    assert.equal(t.userSourceLine,2*i+2);
+    for(const a of t.userSide.anchors)assert.equal(a.sourceLine,t.userSourceLine);
+  }
+  assert.equal(computeDeltaSinceTurn(changed,6),null);
+  assert.deepEqual(computeDeltaSinceTurn(changed,5).newTurns,[]);
+  assert.deepEqual(computeDeltaSinceTurn(changed,1).newTurns,[2,3,4,5]);
+  const moved=parse(testRows.map(row=>({...row,step_index:row.step_index+1})));
+  assert.equal(moved.turns[0].contentHash,initial.turns[0].contentHash);
+  assert.notEqual(moved.turns[0].turnFingerprint,initial.turns[0].turnFingerprint);
+  assert.notEqual(single('改动后的提问').turns[0].contentHash,initial.turns[0].contentHash);
+}
+
+function checkSearchOccurrences(home) {
+  const conversationId=randomUUID();
+  const dir=join(home,'brain',conversationId,'.system_generated/logs');
+  mkdirSync(dir,{recursive:true});
+  const mark='{Tag}', query='{tag}';
+  const text='🦦'+'甲'.repeat(15)+mark+'乙'.repeat(21)+'🐢'+query.repeat(49);
+  const rows=[
+    {...testRows[0],content:text},
+    {...testRows[1],content:mark.repeat(50),status:'RUNNING'},
+    {...testRows[1],content:'🦦'+query+mark},
+    {...testRows[1],content:'结论'+query},
+    {...testRows[0],content:'末轮'+mark},
+  ];
+  const path=join(dir,'transcript_full.jsonl');
+  writeFileSync(path,rows.map(r=>JSON.stringify(r)).join('\n'),{mode:0o600,flag:'wx'});
+  const service=createRecapService({appDataDir:home,defaultConversationId:conversationId,
+    lockDefaultConversation:true,allowModel:false,native:false});
+  const {fingerprint}=service.handleIndex({conversationId});
+  const find=options=>service.handleOriginal({conversationId,fingerprint,search:query,...options});
+  const all=find({}).hits;
+  assert.deepEqual(all.map(h=>[h.turnIndex,h.speaker,h.hitCount,h.hitCountCapped,h.hasNext]),[
+    [1,'user',50,false,true],[1,'assistant',50,true,true],[2,'user',1,false,false],
+  ]);
+  assert.equal(all[0].exactQuote,mark);
+  assert.equal(all[0].charOffset,17);
+  assert.equal(all[0].contextBefore,'…'+'甲'.repeat(15));
+  assert.equal(all[0].contextAfter,'乙'.repeat(21)+'…');
+  assert.equal(find({matchCase:'1',speaker:'user'}).hits[0].hitCount,49);
+  assert.equal(find({matchCase:'1',speaker:'assistant'}).hits[0].hitCount,2);
+  const here={turn:'1',speaker:'assistant'};
+  for (const [occurrence,block,offset,inner,index] of [
+    ['1',0,0,0,1],['2',0,5,1,2],['50',0,245,49,50],
+    ['51',1,2,0,51],['52',1,7,0,52],['last',2,2,0,53],
+  ]) {
+    const {hits}=find({...here,occurrence});
+    assert.equal(hits.length,1);
+    const [ref]=hits;
+    assert.deepEqual([ref.occurrence,ref.hasNext,ref.hitCount,ref.hitCountCapped],[index,index<53,50,true]);
+    assert.deepEqual([ref.blockId,ref.charOffset,ref.matchIndex],['T01-A'+block,offset,inner]);
+    const resolved=service.handleOriginal({conversationId,...here,blockId:ref.blockId,quote:ref.exactQuote,
+      offset:ref.charOffset,blockHash:ref.expectedBlockHash,contextHint:ref.contextHint}).resolution;
+    assert(resolved.autoJumpAllowed && resolved.resolvedCharOffset===offset && resolved.resolvedMatchIndex===inner);
+    assert(service.handleCopy({conversationId,turn:1,mode:'raw',text:ref.exactQuote,anchor:ref,verifyOnly:true}).verified);
+  }
+  const missing=find({...here,occurrence:54});
+  assert(missing.ok && !missing.hits.length);
+  for(const occurrence of [0,-1,1.5,'abc',Number.MAX_SAFE_INTEGER+1])assert(!find({...here,occurrence}).ok);
+  assert(!find({occurrence:1}).ok);
+  assert(!find({turn:1,occurrence:1}).ok);
+  assert(!find({speaker:'assistant',occurrence:1}).ok);
+  assert(!find({search:'🦦'.repeat(129)}).ok);
+  assert(find({search:'🦦'.repeat(128)}).ok);
+  assert(!find({search:'🦦'.slice(0,1)}).ok);
+  assert.equal(service.handleHealth().networkCallsMade,0);
+}
+
+function checkDecisionQuestions(conversationId) {
+  const parse=rows=>parseTranscriptText(rows.map(row=>JSON.stringify(row)).join('\n'),{conversationId});
+  const analyze=rows=>new RecapCache().analyze(parse(rows));
+  const sequence=(...texts)=>analyze(texts.flatMap((text,i)=>[
+    {...testRows[0],step_index:i*2,content:text},
+    {...testRows[1],step_index:i*2+1,content:'已记录。'},
+  ]));
+  const group=(view,key='activeIds')=>view.effectiveDecisionsView[key].map(id=>view.items.find(it=>it.id===id));
+  const statements=(view,key)=>group(view,key).map(it=>it.currentStatement);
+  const discussion=(view,n)=>{
+    const topics=view.items.filter(it=>it.status4D.requirementStatus==='discussion_only');
+    assert.equal(topics.length,n);
+    for(const topic of topics){
+      assert.equal(topic.status4D.executionStatus,'not_applicable');
+      assert.equal(topic.status4D.userEndorsementStatus,'unconfirmed_pending');
+      assert.deepEqual(topic.evidenceIds,[]);
+      assert(topic.anchors.length>0);
+      for(const ids of Object.values(view.effectiveDecisionsView)) {
+        if(Array.isArray(ids)) assert(!ids.includes(topic.id));
+      }
+    }
+  };
+  const five=analyze(testRows);
+  discussion(five,7);
+  assert.deepEqual(statements(five),['先核查旧版数据的来源。']);
+  assert.deepEqual(group(five,'supersededOrRejectedIds'),[]);
+  assert.deepEqual(group(five,'pendingConfirmationIds').map(it=>it.origin),['ai_proposal']);
+  assert.match(statements(five,'pendingConfirmationIds')[0],/导出 PDF.*尚未经用户确认/);
+
+  // The public walkthrough is also a regression fixture. Append every turn
+  // separately to exercise expiration, opposite actions and mixed questions.
+  const cache=new RecapCache();
+  let view;
+  for(let i=0;i<walkthroughRows.length;i+=2) {
+    const input=walkthroughRows.slice(0,i+2);
+    view=cache.analyze(parse(input));
+    const cold=analyze(input);
+    for(const key of ['items','effectiveDecisionsView','moduleEvolutionCards']) assert.deepEqual(view[key],cold[key]);
+    if(input.length===8) assert(statements(view).some(text=>/CSV.*两位小数/.test(text)));
+  }
+  assert.equal(view.turnSummaries.length,7);
+  discussion(view,8);
+  assert.deepEqual(group(view).map(it=>it.introducedAtTurn),[2,3,5,6,7]);
+  const active=statements(view);
+  assert.match(active[0],/^改用.*SingleFlight/);
+  assert.match(active[1],/^确认接入 out_trade_no/);
+  assert.match(active[2],/核对慢查询.*不要改生产配置/);
+  assert.match(active[3],/^确认.*联合索引.*3 秒/);
+  assert.match(active[4],/^发布前再核对.*审计日志$/);
+  // Both answers report a successful change. Neither supplies tool evidence.
+  const noEvidence=it=>{
+    assert.equal(it.kind,'execution_task',it.currentStatement);
+    assert.equal(it.status4D.executionStatus,'not_started',it.currentStatement);
+    assert.equal(it.status4D.verificationStatus,'unverified',it.currentStatement);
+    assert.deepEqual(it.evidenceIds,[]);
+  };
+  noEvidence(group(view)[1]);
+  noEvidence(group(view)[3]);
+  assert(!active.some(text=>/[？?]|Redis|CSV|两位小数/.test(text)));
+  assert.deepEqual(statements(view,'deferredIds'),['PDF 对账单先暂缓。']);
+  assert.deepEqual(statements(view,'expiredTurnScopedIds'),['这一轮只交付 CSV，金额列保留两位小数。']);
+  assert.deepEqual(statements(view,'supersededOrRejectedIds'),['同意彻底否决 Redis SETNX 分布式锁方案']);
+  const {turns}=parse(walkthroughRows);
+  for(const it of view.items) {
+    assert(it.anchors.length>0);
+    for(const anchor of it.anchors) assert(resolveAnchorLocally(turns,anchor).autoJumpAllowed);
+  }
+  for(const text of ['回滚修改了吗？','确认过暂缓开发吗','请问是否已批准启动插件研发？','是否验证完成',
+    '订单是否支持重放','当前是否允许启动插件研发','此前否决的导出方案，最后复查了吗？',
+    '如果批准启动插件研发，能否按期上线？','Was the release approved?']) {
+    const q=sequence(text);
+    assert.equal(q.items.length,1,text);
+    discussion(q,1);
+  }
+  const mixed=sequence('确认接入服务，验证完成了吗？','可否启用导出，请你先核查成本。');
+  assert.deepEqual(statements(mixed),['确认接入服务','请你先核查成本。']);
+  noEvidence(group(mixed)[0]);
+  discussion(mixed,2);
+  for(const text of ['确认采用联合索引方案。','同意保留现有布局。','确认接入方案。','确认不接入外部服务。']) {
+    const [choice]=group(sequence(text));
+    assert.equal(choice.kind,'design_decision',text);
+    assert.equal(choice.status4D.executionStatus,'not_applicable',text);
+    assert.equal(choice.status4D.verificationStatus,'not_applicable',text);
+  }
+  const apply=group(sequence('确认采用联合索引方案。','确认补建联合索引。'));
+  assert.equal(apply.length,1);
+  noEvidence(apply[0]);
+  const withTools=(content,tools,...results)=>group(analyze([
+    {...testRows[0],content},
+    {...testRows[1],content:'',tool_calls:tools},
+    ...results.map(content=>({type:'GENERIC',content})),
+    {...testRows[1],content:'已经改好，测试通过。'},
+  ].map((row,step_index)=>({...row,step_index}))))[0];
+  noEvidence(withTools('确认给查询服务接入缓存。',[{name:'read_file',args:{Path:'cache.ts'}}],
+    'Showing lines 1-3'));
+  const request='确认修改 index.sql 并补建联合索引。';
+  noEvidence(withTools(request,[{name:'write_file',args:{Path:'pool.ts'}}],'Created file pool.ts'));
+  const withProof=withTools(request,[{name:'write_file',args:{Path:'index.sql'}},
+    {name:'run_command',args:{CommandLine:'npm test -- index.sql'}}],
+    'Created file index.sql','Command exited with code 0');
+  assert.equal(withProof.status4D.executionStatus,'executed');
+  assert.equal(withProof.status4D.verificationStatus,'verified');
+  assert.deepEqual(withProof.evidenceIds,['E-T01-01','E-T01-02']);
+  const follow=sequence('索引是否已经修改？','请修改联合索引。','联合索引已经验收通过了吗？');
+  assert.deepEqual(statements(follow),['请修改联合索引。']);
+  assert.equal(group(follow)[0].lastUpdatedAtTurn,2);
+  discussion(follow,2);
+  const gate=['暂停插件研发。','是否批准启动插件研发？','请核实是否已批准启动插件研发？'];
+  const held=sequence(...gate);
+  assert(group(held).some(it=>it.holdFamily==='dev_implementation'));
+  assert.deepEqual(group(held,'supersededOrRejectedIds'),[]);
+  assert.equal(group(held).at(-1).kind,'execution_task');
+  const lifted=sequence(...gate,'批准启动插件研发。');
+  assert.deepEqual(group(lifted,'supersededOrRejectedIds').map(it=>it.lastUpdatedAtTurn),[4]);
+  const rejected=['同意支持导出 PDF。','否决导出 PDF。','以前否决过的 PDF 导出复查了吗？'];
+  const old=sequence(...rejected,'请复查以前否决过的 PDF 导出。');
+  assert.deepEqual(statements(old,'supersededOrRejectedIds'),['否决导出 PDF。']);
+  assert.deepEqual(statements(old),['请复查以前否决过的 PDF 导出。']);
+  const correction=sequence(...rejected,'不是要砍掉 PDF 导出，还是要保留 PDF 导出。');
+  assert.deepEqual(group(correction,'supersededOrRejectedIds'),[]);
+  assert.equal(group(correction)[0].revisionHistory.at(-1).changeType,'retroactive_correction');
+  const restored=sequence('同意支持导出 PDF。','暂缓 PDF 导出。','同意恢复 PDF 导出。');
+  assert.deepEqual(statements(restored),['同意恢复 PDF 导出。']);
+  assert.deepEqual(group(restored,'deferredIds'),[]);
+  assert.equal(group(restored)[0].scope,'item_scoped');
+  const keep=sequence('暂缓 PDF 导出。','确认暂不恢复 PDF 导出。');
+  assert.deepEqual(statements(keep),[]);
+  assert.equal(group(keep,'deferredIds').length,1);
+}
+
+function checkDecisionAppend(conversationId) {
+  const rows=[
+    {...testRows[0],content:'请修改 index.sql 文件并实现联合索引。'},
+    {...testRows[1],content:'',tool_calls:[{name:'write_file',args:{Path:'index.sql'}}]},
+    {type:'GENERIC',content:'Created file index.sql'},
+    {...testRows[1],content:'已加入联合索引。'},
+    {...testRows[0],content:'暂缓修改 index.sql 文件和联合索引。'},
+    {...testRows[1],content:'已暂停。'},
+    ...testRows,
+  ].map((row,step_index)=>({...row,step_index}));
+  const cache=new RecapCache();
+  const check=(input,mode)=>{
+    const parsed=parseTranscriptText(input.map(r=>JSON.stringify(r)).join('\n'),{conversationId});
+    const warm=cache.analyze(parsed),cold=new RecapCache().analyze(parsed);
+    assert.equal(warm.cacheMeta.refreshMode,mode);
+    for (const key of ['turnSummaries','items','effectiveDecisionsView','moduleEvolutionCards']) {
+      assert.deepEqual(warm[key],cold[key],mode+' '+key);
+    }
+    return warm;
+  };
+  const original=check(rows.slice(0,4),'full_build'),saved=structuredClone(original);
+  const deferred=check(rows.slice(0,6),'incremental_append');
+  assert.equal(deferred.items[0].status4D.requirementStatus,'deferred');
+  assert.equal(deferred.items[0].status4D.executionStatus,'executed');
+  assert.deepEqual(deferred.items[0].evidenceIds,['E-T01-01']);
+  assert.deepEqual(computeDeltaSinceTurn(deferred,1).changedItemIds,[original.items[0].id]);
+  assert.deepEqual(original,saved,'later decisions must not mutate prior snapshots');
+  check(rows,'incremental_append');
+  const restored=check(rows.slice(0,4),'truncated_rollback');
+  assert.deepEqual(restored.items,original.items);
+  const fork=structuredClone(rows);
+  fork[2].status='ERROR';
+  const changed=check(fork,'fork_or_edit_rebuild');
+  assert.equal(changed.cacheMeta.divergedAtTurn,1);
+  assert.deepEqual(changed.items[0].evidenceIds,[]);
+  check(fork,'cached_unchanged');
 }
 
 const readJSON=path=>JSON.parse(readFileSync(new URL('../plugin/'+path,import.meta.url),'utf8'));
@@ -127,6 +433,10 @@ try {
   const full=otherService.handleIndex({conversationId,etag:compact.fingerprint});
   assert(full.ok && !full.unchanged && full.fingerprint===fingerprint);
   checkToolResults(conversationId);
+  checkSourceBoundaries(conversationId);
+  checkSearchOccurrences(home);
+  checkDecisionQuestions(conversationId);
+  checkDecisionAppend(conversationId);
   const search={conversationId,fingerprint,search:'240 毫秒'};
   const original=service.handleOriginal(search);
   assert.equal(original.hits.length,1);
@@ -178,7 +488,7 @@ try {
   assert(!service.handleOriginal(search).ok);
   assert.equal(service.handleOriginal(request).resolution.status,'stale_source_edited');
   assert.equal(service.handleHealth().networkCallsMade,0);
-  console.log('✓ '+version+' 离线复盘、工具结果归属、日志缓存刷新、本机窗口范围、跨会话隔离、原文和本地搜索、重复提问、过期引用、模型请求 0');
+  console.log('✓ '+version+' 离线复盘、工具结果归属、日志缓存刷新、决定增量与回滚、本机窗口范围、跨会话隔离、原文与本地搜索、50+ 逐处定位、Unicode、重复提问、过期引用、模型请求 0');
 } finally {
   rmSync(home,{recursive:true,force:true});
 }

@@ -8,7 +8,7 @@ import {listModels,selectModel,runModel} from './agy.mjs';
 import {answerBlocks,visibleUser,redact,locateEvidence,sourceLabels,words} from './evidence.mjs';
 import {supportedNumbers,contradictsClaim,includeUncovered,narrowQuestion,needsReview,lostMeasurements,uncheckedPair,crossedQuestion,recoverExcerpts} from './claims.mjs';
 import {jumpAtSource} from '../../../bridge/navigation.mjs';
-import {resolveAnchorLocally,buildVerifiedAnchor} from './anchor.mjs';
+import {resolveAnchorLocally,buildVerifiedAnchor,sourceSlice} from './anchor.mjs';
 
 const ABBREV = 'follow';
 const norm = t => String(t || '').replace(/\s+/g,' ').trim();
@@ -69,20 +69,27 @@ const parts = (src,limit) => {
   return list.length ? list : [''];
 };
 
-function canSummarize(t) {
-  return answerBlocks(t).length>0 && (visibleUser(t).length>0 || t.attachments?.length>0);
+// Select by original turn number before reading message text, checking the
+// cache or creating prompts. Identical question/answer text can recur.
+function summaryTurns(turns,{focus=0,sinceTurn=0}={}) {
+  return turns.filter(t=>t.turnIndex>sinceTurn && (!focus || t.turnIndex===focus) &&
+    answerBlocks(t).length>0 && (visibleUser(t).length>0 || t.attachments?.length>0));
 }
-export function summaryBatches(turns) {
+export function summaryBatches(turns,scope) {
+  return packSummary(summaryTurns(turns,scope));
+}
+function packSummary(turns) {
   const rows=[];
   for (const t of [...turns].reverse()) {
-    if (!canSummarize(t)) continue;
     const user=redact(visibleUser(t).map(b=>b.text).join('\n'));
     const answer=redact(answerBlocks(t).map(b=>b.text).join('\n'));
     const questions=parts(user,22000), replies=parts(answer,44000);
     // Avoid pathological Cartesian explosion on extreme turns where both sides split many times.
     if (questions.length > 1 && replies.length > 2) {
-      const compactAsk = questions[0].slice(0, 12000);
-      for (const a of replies) rows.push({turn:t.turnIndex,u:compactAsk,a,hasAttachment:!!t.attachments?.length});
+      // Include the whole first question chunk at least once, including
+      // the text between the compact repeat and the start of chunk two.
+      const compactAsk = sourceSlice(questions[0],0,12000);
+      for (const [i,a] of replies.entries()) rows.push({turn:t.turnIndex,u:i?compactAsk:questions[0],a,hasAttachment:!!t.attachments?.length});
       for (const u of questions.slice(1)) rows.push({turn:t.turnIndex,u,a:replies[0],hasAttachment:!!t.attachments?.length});
     } else {
       for (const u of questions) for (const a of replies) rows.push({turn:t.turnIndex,u,a,hasAttachment:!!t.attachments?.length});
@@ -104,13 +111,12 @@ export function semanticBatches(turns) {
   return pack(rows,61000);
 }
 
-// Estimate the first uncached run locally, using exactly the same packing and
-// redaction as an actual job. Keep only counts, never a second transcript copy.
+// Both views describe the first uncached run. A parsed transcript is immutable
+// and a new turns array is built after an edit, append or truncation.
 const estimates = new WeakMap();
-export function usageEstimate(parsed) {
-  const previous=estimates.get(parsed.turns);
+function estimate(turns) {
+  const previous=estimates.get(turns);
   if (previous) return previous;
-  const turns=parsed.turns;
   let oversized=turns.length>1000, length=0;
   for (const t of turns) {
     if (oversized) break;
@@ -119,12 +125,20 @@ export function usageEstimate(parsed) {
       if (length>2000000) { oversized=true; break; }
     }
   }
-  const counts=Object.freeze(oversized?{summary:null,search:null}:{
-    summary:summaryBatches(turns).length,search:semanticBatches(turns).length,
-  });
-  estimates.set(turns,counts);
-  return counts;
+  const selected=summaryTurns(turns);
+  const eligible=Object.freeze(selected.map(t=>t.turnIndex));
+  // Packing proceeds newest first. Dropping an already-read prefix can
+  // shorten the last retained batch, but cannot move any earlier boundary.
+  // Repeated starts are significant when one long turn spans several batches.
+  const batchStarts=oversized?null:Object.freeze(packSummary(selected).map(batch=>batch[0].turn));
+  const scope=Object.freeze({eligible,batchStarts});
+  const usage=Object.freeze({summary:batchStarts?.length ?? null,search:oversized?null:semanticBatches(turns).length});
+  const result={scope,usage};
+  estimates.set(turns,result);
+  return result;
 }
+export function usageEstimate(parsed) { return estimate(parsed.turns).usage; }
+export function summaryScope(parsed) { return estimate(parsed.turns).scope; }
 export function verifyPair(t,p) {
   if (!p || !states.has(p.status)) return null;
   const inputs=visibleUser(t), answers=answerBlocks(t);
@@ -226,21 +240,37 @@ function sortHits(hits) {
     }).slice(0,14);
 }
 
+// Some letters (e.g. İ) expand when lowercased. Convert a match back to
+// UTF-16 coordinates in the source without keeping a second offset table.
+function originalSpan(text,lower,start,end) {
+  if (text.length===lower.length) return [start,end];
+  let at=0, folded=0, from=0;
+  for(const ch of text) {
+    if (folded<=start) from=at;
+    folded+=ch.toLowerCase().length;
+    at+=ch.length;
+    if (folded>=end) break;
+  }
+  return [from,at];
+}
+
 // Local fallback searches visible original text, not only summary snippets.
 export function localRanking(turns,query) {
   const tokens = [...new Set(words(query))];
   const raw=norm(query).toLowerCase();
-  const gram = s=>Array.from(s).slice(0,150).map((_,i)=>s.slice(i,i+2)).filter(t=>t.length===2&&!/\s/.test(t));
-  const terms=[...new Set([raw,...tokens,...gram(raw)])].filter(Boolean);
+  const chars=Array.from(raw).slice(0,151);
+  const grams=chars.slice(1).map((ch,i)=>chars[i]+ch).filter(t=>!/\s/.test(t));
+  const terms=[...new Set([raw,...tokens,...grams])].filter(Boolean);
   const hits=[];
   for (const t of turns) for (const b of [...visibleUser(t),...t.aiBlocks]) {
     const text=b.text.toLowerCase();
-    const matches=terms.filter(w=>text.includes(w));
+    const exact=!!raw && text.includes(raw);
+    const matches=exact?[raw]:terms.filter(w=>text.includes(w));
     if (!matches.length) continue;
-    const exact=matches.includes(raw);
     const pos=text.indexOf(matches[0]);
-    const start=Math.max(0,pos-24), end=Math.min(text.length,pos+matches[0].length+56);
-    const excerpt=b.text.slice(start,end).trim();
+    const [from,to]=originalSpan(b.text,text,pos,pos+matches[0].length);
+    const start=Math.max(0,from-24);
+    const excerpt=sourceSlice(b.text,start,to+56).trim();
     const anchor=buildVerifiedAnchor(t.turnIndex,b.speaker,b,excerpt,b.text.indexOf(excerpt,start));
     if (anchor) hits.push({anchor,score:exact?100:Math.round(86*matches.length/terms.length),kind:b.replyKind||'question',
       reason:exact?'原文包含完整搜索词':'原文包含“'+matches.slice(0,3).join('、')+'”'});
@@ -345,7 +375,7 @@ export async function searchBatch(model,records,query,signal,onProgress) {
 }
 
 export function promptForJump(turns,turn) {
-  const prompt=turn.userBlocks[0]?.text?.trim().slice(0,128) || '';
+  const prompt=sourceSlice(turn.userBlocks[0]?.text?.trim() || '',0,128);
   const normalize=value=>value.replace(/\s+/g,'').toLowerCase();
   const prefix=normalize(prompt);
   const promptUnique=!!prefix && !turns.some(other=>other!==turn &&
@@ -374,7 +404,7 @@ export async function navigateToAnchor(parsed,appDataDir,anchor,signal) {
     ...(keyword?{keyword}:{}),
     ...promptForJump(parsed.turns,turn),
     turnIndex:turn.turnIndex,quote:anchor.exactQuote,occurrence:hit.resolvedMatchIndex,
-    before:block.text.slice(Math.max(0,pos-32),pos),after:block.text.slice(end,end+32)},signal);
+    before:sourceSlice(block.text,pos-32,pos),after:sourceSlice(block.text,end,end+32)},signal);
 }
 
 function keep(cache,key,value,max) {
@@ -612,11 +642,12 @@ export class RecapIntelligence {
     const query=action==='search'?short(p.query,256):'';
     if (action==='search' && !query) return fail('请输入 1 到 256 个字符。');
     if (choice.length>128 || !/^[a-zA-Z0-9_.:/-]+$/.test(choice)) return fail('请选择有效模型。');
-    const focus=p.turn ?? 0;
+    const focus=p.turn===undefined?0:p.turn;
     if (!Number.isInteger(focus) || focus<0 || focus>parsed.turns.length) return fail('未找到该轮。');
-    const sinceTurn=p.sinceTurn ?? 0;
+    const sinceTurn=p.sinceTurn===undefined?0:p.sinceTurn;
     if (!Number.isInteger(sinceTurn) || sinceTurn<0 || sinceTurn>=parsed.turns.length || (focus>0 && sinceTurn>0))
       return fail('未找到有效的增量起始轮次。');
+    if (action==='search' && (focus || sinceTurn)) return fail('语义搜索不接受复盘轮次范围。');
     const reservationId=p.reservationId ?? '';
     if(typeof reservationId!=='string' || (reservationId && (!/^[a-f0-9]{32}$/.test(reservationId) || p.deferStart!==true)))
       return fail('本次请求编号无效，请重新打开复盘。');
@@ -703,7 +734,7 @@ export class RecapIntelligence {
         throw Error('本次复盘面板已长时间断开，后续请求已停止。请重新打开复盘。');
       }
     };
-    const turns=j.action==='summary'?parsed.turns.filter(t=>(!j.focus || t.turnIndex===j.focus) && (!j.sinceTurn || t.turnIndex>j.sinceTurn) && canSummarize(t)):[];
+    const turns=j.action==='summary'?summaryTurns(parsed.turns,j):[];
     j.totalTurns=turns.length;
     if (j.action==='summary' && !turns.length) {j.issues.push('还没有可复盘的最终答复。');return;}
     // Fully cached manual requests need no metadata round-trip. A live
@@ -745,7 +776,7 @@ export class RecapIntelligence {
       if (entry && !j.focus) {j.entries.push(entry);j.reused++;return false;}
       return true;
     });
-    const batches=summaryBatches(unprocessed);
+    const batches=packSummary(unprocessed);
     j.planned=batches.length;
     const results=summaryResults(parsed.turns,batches);
     keep(this.last,j.model.id,j.model,64);

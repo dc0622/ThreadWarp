@@ -91,7 +91,9 @@ async function run() {
     let portAvailable = false;
     let retired = false;
     let managed = false;
-    let lastOutcome = null;
+    let attached = true;
+    let lastOutcome = {ok:false,mode:'on',at:Date.now(),code:'quit_cancelled',error:'已取消退出，已停止自动重启。'};
+    let relaunchId = '';
     let holdSlowStatus = null;
     let sendPromptOnce = true;
     const enhancedCalls = [];
@@ -105,7 +107,7 @@ async function run() {
         enabled,
         active,
         portAvailable,
-        connected: active,
+        connected: active && attached,
         retired,
         retiredVersion: retired ? nextVer : '',
         reason: retired ? 'retired' : !enabled ? 'disabled_by_user' : portAvailable ? 'ok' : 'no_devtools_port',
@@ -193,7 +195,8 @@ async function run() {
             managed = false;
             body = { ...enhancedState(), message: '已删除直启图标。' };
           } else if (req.action === 'relaunch') {
-            body = { ok: true, relaunching: true, mode: req.mode, startedAt: Date.now(), appName: 'Antigravity' };
+            relaunchId = randomUUID();
+            body = { ok: true, relaunching: true, mode: req.mode, startedAt: Date.now(), requestId:relaunchId, appName: 'Antigravity' };
           }
           await send('Fetch.fulfillRequest', {
             requestId,
@@ -223,6 +226,9 @@ async function run() {
     await delay(120);
     assert.equal(updateCalls.filter((x) => x.action === 'later').length, 0, '切到增强模式卡片绝不能静默推迟更新 24 小时');
     checks.push('mutual_exclusion_no_update_snooze');
+    assert.match(await js('document.getElementById("enhanced-feedback").textContent'), /已取消退出/, '隐藏面板的启动轮询不得提前消耗失败回执');
+    lastOutcome = null;
+    checks.push('outcome_visible_on_first_open');
 
     // 2. Single-key shortcuts (o / j / ?) must NOT bleed through when #enhanced-card is open (even after clicking card background).
     await click('#enhanced-heading');
@@ -246,8 +252,17 @@ async function run() {
     checks.push('untrusted_blocked_trusted_relaunch');
 
     // 4. Simulated 18s abort outcome surfaces OVER the in-progress notice and unlocks busy state.
+    lastOutcome = {ok:false,mode:'on',at:Date.now(),requestId:randomUUID(),code:'quit_timeout',error:'上次请求的旧回执'};
+    const polls = enhancedCalls.filter(x=>x.action==='status').length;
+    await js('document.dispatchEvent(new Event("visibilitychange"))');
+    for(let i=0;i<80 && enhancedCalls.filter(x=>x.action==='status').length===polls;i++) await delay(50);
+    assert.ok(enhancedCalls.filter(x=>x.action==='status').length>polls);
+    await frames();
+    assert.equal(await js('document.getElementById("enhanced-toggle").disabled'),true,'其他窗口的回执不得解除本轮等待');
+    assert.doesNotMatch(await js('document.getElementById("enhanced-feedback").textContent'), /旧回执/);
     lastOutcome = {
       ok: false,
+      requestId:relaunchId,
       mode: 'on',
       at: Date.now() + 50,
       code: 'quit_timeout',
@@ -289,6 +304,14 @@ async function run() {
     retired = false;
     enabled = true;
     portAvailable = true;
+    attached = false;
+    await press('Escape', 27);
+    await click('#enhanced-shortcut');
+    await wait('document.getElementById("enhanced-state-label").textContent.includes("未连接")');
+    assert.equal(await js('document.getElementById("enhanced-card").dataset.active'), 'false', '仅有调试端口不得标记三项能力已生效');
+    assert.equal(await js('document.getElementById("enhanced-toggle").checked'), true, '桥接未就绪时也应允许直接关闭');
+    attached = true;
+    checks.push('port_ready_is_not_a_connected_bridge');
     await press('Escape', 27);
     await click('#enhanced-shortcut');
     await wait('document.getElementById("enhanced-shortcut").classList.contains("is-active")');

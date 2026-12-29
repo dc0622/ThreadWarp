@@ -23,7 +23,14 @@ const ALLOWED_BUNDLES = [
 ];
 const BUNDLE_RE = /^Antigravity(?: (?:Beta|Canary|Next|Insiders))?\.app$/;
 
+const requestIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const OUTCOME_MESSAGES = Object.freeze({
+  quit_cancelled: '已取消退出，已停止自动重启。请先保存草稿和工作，准备好后再试。',
+  quit_denied: 'macOS 未允许自动退出，已停止重启。请保存草稿并手动按 ⌘Q 退出后重开。',
+  quit_failed: '未能确认正常退出请求，已停止自动重启。请保存草稿并手动按 ⌘Q 退出后重开。',
+  helper_timeout: '客户端后台进程仍在运行，已停止自动重启。请等待完全退出后手动打开。',
+  app_changed: '客户端运行状态已变化，已停止自动重启。请检查当前窗口。',
+  preference_failed: '未能保存增强模式偏好，已停止自动重启。请检查本机配置目录，必要时手动打开客户端。',
   quit_timeout: '等待 Antigravity 退出超时（可能有未保存对话框或权限弹窗），未强制关闭。请先保存并手动按 ⌘Q 退出后重试。',
   ps_failed: '无法确认 Antigravity 退出状态，已停止自动重启。请保存草稿后手动按 ⌘Q 退出再重新打开。',
   open_failed: 'Antigravity 已退出但自动重新打开失败，请手动点击应用图标打开。',
@@ -160,6 +167,8 @@ export function findAntigravityBundle({ homeDir = homedir(), execPath = process.
     if (idx > 0) {
       const hosting = execPath.slice(0, idx + 4);
       if (isTrustedAntigravityBundle(hosting, { homeDir })) return hosting;
+      // Never ask a different installed channel to quit on this one's behalf.
+      if (basename(hosting).startsWith('Antigravity')) return '';
     }
   }
   const roots = ['/Applications'];
@@ -426,30 +435,40 @@ export function readEnhancedPreference(homeDir = homedir()) {
     const file = join(dir, 'enhanced-prefs.json');
     const st = fs.lstatSync(file);
     if (!st.isFile() || st.uid !== uid || st.nlink !== 1 || (st.mode & 0o077) || st.size <= 0 || st.size > 1024) {
-      return { enabled: true, explicit: false };
+      return { enabled: false, explicit: false };
     }
     fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     const fst = fs.fstatSync(fd);
     if (!fst.isFile() || fst.uid !== uid || (fst.mode & 0o077) || fst.ino !== st.ino || fst.dev !== st.dev || fst.size !== st.size) {
-      return { enabled: true, explicit: false };
+      return { enabled: false, explicit: false };
     }
     const buf = Buffer.alloc(st.size);
-    if (fs.readSync(fd, buf, 0, st.size, 0) !== st.size) return { enabled: true, explicit: false };
+    if (fs.readSync(fd, buf, 0, st.size, 0) !== st.size) return { enabled: false, explicit: false };
     const parsed = JSON.parse(buf.toString('utf8'));
-    if (typeof parsed?.enabled !== 'boolean') return { enabled: true, explicit: false };
+    if (typeof parsed?.enabled !== 'boolean') return { enabled: false, explicit: false };
     return { enabled: parsed.enabled, explicit: true };
-  } catch {
-    return { enabled: true, explicit: false };
+  } catch (err) {
+    // A missing preference preserves the pre-toggle default. An unreadable
+    // preference may contain an explicit OFF and must not enable the bridge.
+    return { enabled: err.code === 'ENOENT', explicit: false };
   } finally {
     if (fd !== undefined) try { fs.closeSync(fd); } catch {}
   }
 }
 
+function preferenceTarget(homeDir) {
+  const { dir, uid } = stateRoot(homeDir, true);
+  const file = join(dir, 'enhanced-prefs.json');
+  const st = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (st && (!st.isFile() || st.uid !== uid || st.nlink !== 1)) throw Error('invalid_preference');
+  fs.accessSync(dir, fs.constants.W_OK);
+  return { dir, file };
+}
+
 export function writeEnhancedPreference(homeDir, enabled) {
   let stage = '';
   try {
-    const { dir } = stateRoot(homeDir, true);
-    const file = join(dir, 'enhanced-prefs.json');
+    const { dir, file } = preferenceTarget(homeDir);
     stage = join(dir, `.enhanced-prefs.${randomUUID()}.tmp`);
     fs.writeFileSync(stage, JSON.stringify({ enabled: Boolean(enabled), updatedAt: Date.now() }) + '\n', {
       flag: 'wx',
@@ -486,14 +505,17 @@ export function readLastOutcome(homeDir = homedir()) {
     if (typeof parsed?.ok !== 'boolean' || !['on', 'off'].includes(parsed.mode) || !Number.isFinite(parsed.at)) {
       return null;
     }
-    if (Math.abs(Date.now() - parsed.at) > 5 * 60 * 1000) return null;
+    const age = Date.now() - parsed.at;
+    if (age < -1000 || age > (parsed.ok ? 5 : 1440) * 60 * 1000) return null;
+    const requestId = typeof parsed.requestId === 'string' && requestIdPattern.test(parsed.requestId) ? parsed.requestId : '';
     if (parsed.ok) {
-      return { ok: true, mode: parsed.mode, at: parsed.at, code: '', error: '' };
+      return { ok: true, mode: parsed.mode, at: parsed.at, requestId, code: '', error: '' };
     }
     if (typeof parsed.code !== 'string' || !Object.hasOwn(OUTCOME_MESSAGES, parsed.code)) return null;
     return {
       ok: false,
       mode: parsed.mode,
+      requestId,
       at: parsed.at,
       code: parsed.code,
       error: OUTCOME_MESSAGES[parsed.code],
@@ -513,6 +535,7 @@ function writeOutcome(homeDir, record) {
     stage = join(dir, `.enhanced-state.${randomUUID()}.tmp`);
     const safeRecord = {
       ok: Boolean(record.ok),
+      requestId: requestIdPattern.test(record.requestId) ? record.requestId : '',
       mode: record.mode === 'on' ? 'on' : 'off',
       at: Number.isFinite(record.at) ? record.at : Date.now(),
       code: !record.ok && Object.hasOwn(OUTCOME_MESSAGES, record.code) ? record.code : '',
@@ -524,15 +547,6 @@ function writeOutcome(homeDir, record) {
   } finally {
     if (stage) try { fs.unlinkSync(stage); } catch {}
   }
-}
-
-function clearOutcome(homeDir) {
-  try {
-    const { dir, uid } = stateRoot(homeDir, false);
-    const file = join(dir, 'enhanced-state.json');
-    const st = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (st && st.isFile() && st.uid === uid) fs.unlinkSync(file);
-  } catch {}
 }
 
 function lockPathFor(homeDir) {
@@ -613,7 +627,7 @@ export function createEnhancedController({
     const portAvailable = typeof portAvailableOverride === 'boolean'
       ? portAvailableOverride
       : Boolean(st.available);
-    const active = Boolean(pref.enabled && st.available && !retired);
+    const active = Boolean(pref.enabled && portAvailable && st.available && st.connected && !retired);
     const appPath = bundleFinder({ homeDir, execPath });
     return {
       ok: true,
@@ -631,14 +645,14 @@ export function createEnhancedController({
     };
   }
 
-  async function probePortLive() {
+  async function probePortLive(fresh = false) {
     if (platform !== 'darwin') return false;
     const st = desktop?.status?.(conversationId || undefined);
-    if (st?.available) return true;
+    if (!fresh && st?.available) return true;
     if (typeof desktop?.probePort === 'function') {
-      try { return Boolean(await desktop.probePort()); } catch { return false; }
+      try { return Boolean(await desktop.probePort({ fresh })); } catch { return false; }
     }
-    return false;
+    return Boolean(st?.available);
   }
 
   async function refreshDesktopIfNeeded(force = false) {
@@ -651,6 +665,36 @@ export function createEnhancedController({
       if (cur?.available || cur?.retiredVersion) return;
     }
     try { await desktop.renew(); } catch {}
+  }
+
+  async function switchImmediately(enabled) {
+    const previous = readEnhancedPreference(homeDir);
+    if (!writeEnhancedPreference(homeDir, enabled)) {
+      return { ok: false, error: '无法保存增强模式开关设置，请检查本机目录权限。' };
+    }
+    desktop?.setEnabled?.(enabled);
+    if (enabled) {
+      try { await desktop?.renew?.(); } catch {}
+    }
+    let cur = snapshot(await probePortLive());
+    if (cur.enabled !== enabled) {
+      desktop?.setEnabled?.(cur.enabled);
+      return { ok: false, error: '其他窗口已更改增强模式设置，请重新查看当前状态。' };
+    }
+    const needsRestart = enabled && (cur.retired || !cur.portAvailable);
+    if (needsRestart && !previous.enabled) {
+      desktop?.setEnabled?.(false);
+      if (!writeEnhancedPreference(homeDir, false)) {
+        return { ok: false, error: '无法恢复原来的关闭偏好，请检查目录权限并重新关闭增强模式。' };
+      }
+      cur = snapshot(cur.portAvailable);
+    }
+    const message = !enabled ? '已关闭 ThreadWarp 增强模式（无需重启），后续重启也会保持关闭。'
+      : cur.retired ? '插件已换版，请重启一次 Antigravity 加载新版。'
+      : needsRestart ? '未检测到本机调试端口，需重启一次客户端。'
+      : cur.connected ? '已开启增强模式，当前会话已连接（无需重启）。'
+      : '已开启增强模式，调试端口就绪，当前会话尚未连接。';
+    return { ...cur, instant: !needsRestart, needsRestart, message };
   }
 
   async function handle(raw = {}) {
@@ -670,45 +714,19 @@ export function createEnhancedController({
       if (typeof req.enabled !== 'boolean') {
         return { ok: false, error: '请指定要开启还是关闭增强模式。' };
       }
-      if (!writeEnhancedPreference(homeDir, req.enabled)) {
-        return { ok: false, error: '无法保存增强模式开关设置，请检查本机目录权限。' };
-      }
-      desktop?.setEnabled?.(req.enabled);
       if (req.enabled) {
-        try { await desktop?.renew?.(); } catch {}
+        // A port can disappear after the user opened the card. Asking for
+        // restart confirmation must leave a previously saved OFF intact.
+        const cur = snapshot(await probePortLive(true));
+        if (cur.retired || !cur.portAvailable) {
+          return {
+            ...cur, instant: false, needsRestart: true,
+            message: cur.retired ? '插件已换版，请重启一次 Antigravity 加载新版。'
+              : '未检测到本机调试端口，需重启一次客户端。确认前不会更改开关设置。',
+          };
+        }
       }
-      const portAvailable = await probePortLive();
-      const cur = snapshot(portAvailable);
-      if (!req.enabled) {
-        return {
-          ...cur,
-          instant: true,
-          needsRestart: false,
-          message: '已立即关闭 ThreadWarp 增强模式（无需重启）。输入框按钮已移除，后续重启也会保持关闭。',
-        };
-      }
-      if (cur.retired) {
-        return {
-          ...cur,
-          instant: false,
-          needsRestart: true,
-          message: '插件已换版，请重启一次 Antigravity 加载新版。',
-        };
-      }
-      if (portAvailable) {
-        return {
-          ...cur,
-          instant: true,
-          needsRestart: false,
-          message: '已立即开启增强模式（无需重启），输入框按钮、模型跟随与原句跳转已生效。',
-        };
-      }
-      return {
-        ...cur,
-        instant: false,
-        needsRestart: true,
-        message: '当前 Antigravity 未开启本机调试端口，需优雅重启一次客户端以生效。',
-      };
+      return switchImmediately(req.enabled);
     }
 
     if (action === 'install_launcher') {
@@ -728,34 +746,28 @@ export function createEnhancedController({
         return { ok: false, error: '请先在界面中确认重启操作。' };
       }
       await refreshDesktopIfNeeded(true);
-      const portAvailable = await probePortLive();
+      const portAvailable = await probePortLive(true);
       const cur = snapshot(portAvailable);
       if (!cur.supported) {
         return { ok: false, error: '未在「应用程序」文件夹找到 Antigravity，无法自动重启。' };
       }
-      if (!cur.retired) {
-        if (mode === 'on' && portAvailable) {
-          writeEnhancedPreference(homeDir, true);
-          desktop?.setEnabled?.(true);
-          try { await desktop?.renew?.(); } catch {}
-          return { ...snapshot(true), instant: true, message: '调试端口已就绪，已直接开启增强模式（无需重启）。' };
-        }
-        if (mode === 'off' && !portAvailable) {
-          writeEnhancedPreference(homeDir, false);
-          desktop?.setEnabled?.(false);
-          return { ...snapshot(false), instant: true, message: '当前已是标准模式，未开启本机调试端口。' };
-        }
+      if (!cur.retired && (mode === 'on') === portAvailable) {
+        return switchImmediately(mode === 'on');
       }
       const appPath = bundleFinder({ homeDir, execPath });
       if (!isTrustedAntigravityBundle(appPath, { homeDir })) {
         return { ok: false, error: '无法验证 Antigravity 应用路径，已取消重启。' };
       }
       let lock;
+      try { preferenceTarget(homeDir); }
+      catch { return { ok: false, error: '无法保存增强模式开关设置，已取消重启。' }; }
       try { lock = lockPathFor(homeDir); }
       catch { return { ok: false, error: '无法访问本机配置目录，请检查权限后重试。' }; }
 
-      writeEnhancedPreference(homeDir, mode === 'on');
-      clearOutcome(homeDir);
+      // Only the worker holding lockf can commit the preference after a
+      // confirmed quit. An unsuccessful spawn must leave both files intact.
+      const requestId = randomUUID();
+      const startedAt = Date.now();
 
       const env = buildCleanLaunchEnv(homeDir);
       if (process.versions.electron) {
@@ -766,7 +778,7 @@ export function createEnhancedController({
       try {
         child = spawnFn(
           '/usr/bin/lockf',
-          ['-k', '-s', '-t', '0', lock, execPath, selfPath, '--relaunch', mode, appPath],
+          ['-k', '-s', '-t', '0', lock, execPath, selfPath, '--relaunch', mode, appPath, requestId],
           { cwd: homeDir, detached: true, stdio: 'ignore', env },
         );
       } catch {
@@ -785,7 +797,8 @@ export function createEnhancedController({
         ok: true,
         relaunching: true,
         mode,
-        startedAt: Date.now(),
+        requestId,
+        startedAt,
         appName: appDisplayName(appPath),
       };
     }
@@ -804,8 +817,10 @@ export function listAppProcesses(appPath, { execFileSyncFn = execFileSync, uid =
   try {
     bases.add(fs.realpathSync(appPath).replace(/\/+$/, ''));
   } catch {}
-  const mainPrefixes = [...bases].map((b) => join(b, 'Contents', 'MacOS') + '/');
-  const helperPrefixes = [...bases].map((b) => join(b, 'Contents', 'Frameworks', 'Antigravity Helper'));
+  const mains = new Set([...bases].flatMap((b) =>
+    ['Antigravity', 'Electron'].map((bin) => join(b, 'Contents', 'MacOS', bin))));
+  const helperPrefixes = [...bases].flatMap((b) =>
+    ['Antigravity', appDisplayName(b), 'Electron'].map((name) => join(b, 'Contents', 'Frameworks', name + ' Helper')));
   const uidStr = String(uid);
   try {
     const out = execFileSyncFn('/bin/ps', ['-axo', 'pid=,uid=,ppid=,comm='], {
@@ -822,7 +837,7 @@ export function listAppProcesses(appPath, { execFileSyncFn = execFileSync, uid =
       const pid = Number(m[1]);
       if (pid === selfPid) continue;
       const entry = { pid, ppid: Number(m[3]), comm: m[4] };
-      if (mainPrefixes.some((p) => m[4].startsWith(p))) {
+      if (mains.has(m[4])) {
         main.push(entry);
       } else if (helperPrefixes.some((p) => m[4].startsWith(p))) {
         helpers.push(entry);
@@ -845,7 +860,6 @@ export async function runRelaunchWorker(mode, appPath, deps = {}) {
   const homeDir = deps.homeDir || homedir();
   const platform = deps.platform || process.platform;
   const execFileSyncFn = deps.execFileSyncFn || execFileSync;
-  const killFn = deps.killFn || ((pid, sig) => process.kill(pid, sig));
   const delayFn = deps.delayFn || delay;
   const nowFn = deps.nowFn || Date.now;
   const initialDelayMs = deps.initialDelayMs ?? 300;
@@ -864,87 +878,77 @@ export async function runRelaunchWorker(mode, appPath, deps = {}) {
   const cleanEnv = buildCleanLaunchEnv(homeDir, deps.sourceEnv || process.env);
   const probe = () => listAppProcesses(appPath, { execFileSyncFn, uid, selfPid, env: cleanEnv });
 
-  // Allow the sidecar HTTP reply to reach the WebView before asking Antigravity to quit.
+  const requestId = deps.requestId;
+  const finish = (code = '') => {
+    writeOutcome(homeDir, { ok: !code, mode, requestId, at: nowFn(), code });
+    return code ? 1 : 0;
+  };
+
+  // Give the sidecar time to reply before requesting a normal quit. A
+  // cancellation or an automation permission denial is a final decision.
   await delayFn(initialDelayMs);
-
-  let procs = probe();
-  if (procs === null) {
-    writeOutcome(homeDir, { ok: false, mode, at: nowFn(), code: 'ps_failed' });
-    return 1;
+  try { preferenceTarget(homeDir); }
+  catch { return finish('preference_failed'); }
+  const before = probe();
+  if (!before) return finish('ps_failed');
+  if (!before.main.length) return finish('app_changed');
+  try {
+    execFileSyncFn(
+      '/usr/bin/osascript',
+      [
+        '-e', 'on run argv',
+        '-e', 'if application (item 1 of argv) is running then tell application (item 1 of argv) to quit',
+        '-e', 'end run',
+        '--', appPath,
+      ],
+      { timeout: osascriptTimeoutMs, stdio: ['ignore', 'ignore', 'pipe'], env: cleanEnv },
+    );
+  } catch (err) {
+    const detail = String(err?.stderr || err?.message || '');
+    if (err?.code === 'ETIMEDOUT' || err?.killed || /\(-1712\)/.test(detail)) return finish('quit_timeout');
+    if (/\(-128\)/.test(detail)) return finish('quit_cancelled');
+    if (/\(-1743\)/.test(detail)) return finish('quit_denied');
+    return finish('quit_failed');
   }
 
-  if (procs.main.length > 0) {
-    let shouldFallbackSigterm = false;
-    try {
-      // Address exact bundle path and guard with `is running` so macOS never launches a stopped copy.
-      execFileSyncFn(
-        '/usr/bin/osascript',
-        [
-          '-e', 'on run argv',
-          '-e', 'if application (item 1 of argv) is running then tell application (item 1 of argv) to quit',
-          '-e', 'end run',
-          '--', appPath,
-        ],
-        { timeout: osascriptTimeoutMs, stdio: 'ignore', env: cleanEnv },
-      );
-    } catch (err) {
-      // Only fall back to polite SIGTERM on an immediate AppleEvent error (e.g. TCC denied -1743).
-      // Never interrupt a hung TCC permission prompt or unsaved-changes sheet on timeout!
-      const timedOut = err?.code === 'ETIMEDOUT' || err?.killed === true || err?.signal === 'SIGTERM';
-      if (!timedOut) shouldFallbackSigterm = true;
-    }
-
-    if (shouldFallbackSigterm) {
-      const latest = probe();
-      if (latest && latest.main.length > 0) {
-        const pidSet = new Set(latest.main.map((p) => p.pid));
-        const roots = latest.main.filter((p) => !pidSet.has(p.ppid));
-        for (const p of roots.length ? roots : latest.main.slice(0, 1)) {
-          try { killFn(p.pid, 'SIGTERM'); } catch {}
-        }
-      }
-    }
-  }
-
-  // Wait up to 18s for main Electron processes to flush state and exit cleanly.
   const deadline = nowFn() + quitTimeoutMs;
-  let lastProcs = probe();
-  while (nowFn() < deadline) {
-    if (lastProcs !== null && lastProcs.main.length === 0) break;
+  let remaining = probe();
+  while (remaining?.main.length && nowFn() < deadline) {
     await delayFn(pollIntervalMs);
-    lastProcs = probe();
+    remaining = probe();
   }
+  if (!remaining) return finish('ps_failed');
+  if (remaining.main.length) return finish('quit_timeout');
 
-  if (lastProcs === null) {
-    writeOutcome(homeDir, { ok: false, mode, at: nowFn(), code: 'ps_failed' });
-    return 1;
-  }
-  if (lastProcs.main.length > 0) {
-    writeOutcome(homeDir, { ok: false, mode, at: nowFn(), code: 'quit_timeout' });
-    return 1;
-  }
-
-  // After main exits, give Chromium Helper processes a short window to release LevelDB/SingletonLock.
   const drainDeadline = nowFn() + helperDrainMs;
-  while (nowFn() < drainDeadline && lastProcs && lastProcs.helpers.length > 0) {
+  while (remaining?.helpers.length && nowFn() < drainDeadline) {
     await delayFn(pollIntervalMs);
-    lastProcs = probe();
+    remaining = probe();
   }
+  if (!remaining) return finish('ps_failed');
+  if (remaining.helpers.length) return finish('helper_timeout');
+  if (remaining.main.length) return finish('app_changed');
   await delayFn(settleDelayMs);
+  const final = probe();
+  if (!final) return finish('ps_failed');
+  if (final.main.length || final.helpers.length) return finish('app_changed');
 
+  const previous = readEnhancedPreference(homeDir);
+  if (!writeEnhancedPreference(homeDir, mode === 'on')) return finish('preference_failed');
   const openArgs = mode === 'on'
     ? ['-a', appPath, '--args', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0']
     : ['-a', appPath];
   try {
     execFileSyncFn('/usr/bin/open', openArgs, { timeout: 8000, stdio: 'ignore', env: cleanEnv });
-    writeOutcome(homeDir, { ok: true, mode, at: nowFn(), code: '' });
-    return 0;
+    // open only acknowledges the launch request. Connection status comes
+    // exclusively from the newly running sidecar, never from this receipt.
+    return finish();
   } catch {
-    writeOutcome(homeDir, { ok: false, mode, at: nowFn(), code: 'open_failed' });
-    return 1;
+    if (!writeEnhancedPreference(homeDir, previous.enabled)) return finish('preference_failed');
+    return finish('open_failed');
   }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === self && process.argv[2] === '--relaunch') {
-  process.exitCode = await runRelaunchWorker(process.argv[3], process.argv[4]).catch(() => 1);
+  process.exitCode = await runRelaunchWorker(process.argv[3], process.argv[4], { requestId: process.argv[5] }).catch(() => 1);
 }

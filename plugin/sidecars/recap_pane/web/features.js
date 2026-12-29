@@ -1,4 +1,4 @@
-const smart = {panel:'',model:'follow',live:'',liveChecked:false,ambiguous:false,list:[],desktop:null,quickSeq:0,fastLoading:false,reviewTurns:new Set(),livePending:false,liveTime:0,entriesModel:null,pairs:new Map(),mode:'smart',
+const smart = {offline:typeof offlineReader==='boolean' && offlineReader,panel:'',model:'follow',live:'',liveChecked:false,ambiguous:false,list:[],desktop:null,quickSeq:0,fastLoading:false,reviewTurns:new Set(),livePending:false,liveTime:0,entriesModel:null,pairs:new Map(),mode:'smart',
   results:null,searchBack:null,job:null,stopping:false,noticeFor:'',readingTarget:0,readRevision:0,sequence:0,source:null,drawerSource:null,selection:null,notice:'',issues:[],
   pendingOnly:false,viewScroll:{},liveGen:0,cacheGen:0,retryLiveCache:false,toast:0,identity:0,menuOwner:null,query:'',local:false,jumpSeq:0,modelGen:0};
 const stale = () => new DOMException('会话已改变','AbortError');
@@ -73,7 +73,7 @@ function showKeyword(button) {
   }
   menu.style.left=Math.max(8,Math.min(width-box.width-8,r.left+r.width/2-box.width/2))+'px';
   menu.style.top=Math.max(8,Math.min(innerHeight-box.height-8,below>=box.height || below>above?r.bottom+7:r.top-box.height-7))+'px';
-  menu.querySelector('button').focus({preventScroll:true});
+  menu.querySelector('button:not([hidden])').focus({preventScroll:true});
 }
 function setJumpBusy(busy) {
   smart.jumpBusy=busy;
@@ -199,13 +199,15 @@ function setPanel(kind,owner) {
     syncExportControls();
   }
   if (kind==='search') {
-    if (state.view!=='chat') smart.mode='literal';
+    if (state.view!=='chat' || smart.offline) smart.mode='literal';
     syncSearchMode();
     $('search-input').focus({preventScroll:true});
     $('search-input').select();
   }
   if (kind==='model') void modelList(false);
   if (kind==='turns') {
+    $('turn-find').value='';
+    filterTurnRail();
     const n=activeTurn()?.dataset.index;
     for (const el of document.querySelectorAll('.turn-pill')) el.classList.toggle('active-jump',el.dataset.jumpTurn===n);
     $('turn-rail').querySelector('.active-jump')?.scrollIntoView({block:'nearest'});
@@ -215,6 +217,7 @@ function syncSearchMode() {
   const ai=smart.mode==='smart';
   $('smart-options').hidden=!ai;
   $('literal-hint').hidden=ai;
+  syncLiteralOptions();
   $('search-input').setAttribute('aria-describedby',ai?'search-guide search-usage':'literal-hint');
   for (const b of document.querySelectorAll('[data-match]')) b.setAttribute('aria-pressed',String(b.dataset.match===smart.mode));
   $('search-input').placeholder=ai?'例如，后来快了多少？':state.view==='chat'?'搜索摘要与原文':'搜索决定、模块或原因';
@@ -251,9 +254,14 @@ function returnToSearch() {
   window.scrollTo({top:saved.scroll,behavior:'instant'});
 }
 function switchSearch(mode) {
+  if (smart.offline) mode='literal';
   leaveSearch();
   smart.readingTarget=0;
   smart.mode=mode;
+  if (mode==='smart') {
+    state.searchSpeaker='all';
+    state.matchCase=false;
+  }
   syncSearchMode();
   const q=$('search-input').value.trim();
   state.query=q;
@@ -302,16 +310,30 @@ function cancelPendingQuick() {
   smart.fastLoading=false;
   renderTools();
 }
+// Bind submission to the range actually displayed, including while the
+// catalog is loading. A cleared or changed read position must not widen it.
+function selectedSummaryBase() {
+  return state.sinceBookmark ? getBookmark() : 0;
+}
+function incrementalScope(bm) {
+  const scope=state.recap?.summaryScope;
+  const eligible=scope?.eligible.filter(n=>n>bm) || [];
+  const batches=eligible.length ? scope.batchStarts?.filter(n=>n>bm).length ?? null : 0;
+  return {eligible,batches};
+}
 async function runQuick() {
   if(smart.stopping)return;
   if(smart.fastLoading){cancelPendingQuick();toast('已取消，未提交复盘。');return;}
   const target=quickTarget();
   if(!target || smart.job || smart.fastLoading || !state.recap)return;
+  const sinceTurn=Number($('quick-summary').getAttribute('data-base'));
+  if (sinceTurn && state.pendingNewTurns) return toast('对话已变化，请先点「增量刷新」核对范围。');
+  if (sinceTurn!==selectedSummaryBase() || (state.sinceBookmark && !sinceTurn)) return;
   const seq=++smart.quickSeq, cid=state.boundConvId, snapshot=state.recap.fingerprint;
   smart.fastLoading=true;
   renderTools();
   const active=()=>seq===smart.quickSeq && !smart.job && !document.hidden && cid===readBoundConversationId() &&
-    cid===state.boundConvId && snapshot===state.recap?.fingerprint;
+    cid===state.boundConvId && snapshot===state.recap?.fingerprint && sinceTurn===selectedSummaryBase();
   try {
     if(!target.model) await modelList(false);
     if(!active())return;
@@ -322,7 +344,7 @@ async function runQuick() {
     }
     smart.fastLoading=false;
     chooseModel(match[0].id,false);
-    await startJob('summary');
+    await startJob('summary',0,sinceTurn);
   } finally {
     if(seq===smart.quickSeq){smart.fastLoading=false;renderTools();}
   }
@@ -354,9 +376,13 @@ function renderTools() {
   const connecting=checking && smart.desktop?.available && smart.desktop.connected===false;
   const unknown=tier && smart.liveChecked && !smart.live;
   const usage=state.recap?.usage;
-  const batches=usage?.summary;
-  const multi=n=>n>1?'全量预计 '+n+' 批':n===null?'长对话可能分多批':'';
-  const plan=batches===1?'全量预计 1 批':multi(batches), lookup=multi(usage?.search);
+  const bm=selectedSummaryBase();
+  const batches=state.sinceBookmark ? (bm?incrementalScope(bm).batches:0) : usage?.summary;
+  const multi=(n,range='全量')=>n>1?range+'预计 '+n+' 批':n===null?'长对话可能分多批':'';
+  const plan=bm?(batches===1?'新增预计 1 批':batches===0?'新增暂无答复':multi(batches,'新增')):
+    batches===1?'全量预计 1 批':multi(batches);
+  const lookup=multi(usage?.search);
+  const range=bm?'第 '+bm+' 轮之后有最终答复的':'当前会话的';
   const estimate=$('batch-estimate');
   estimate.hidden=busy || !plan;
   estimate.textContent=plan;
@@ -367,6 +393,7 @@ function renderTools() {
   const fast=quickTarget(), quick=$('quick-summary');
   $('quick-note').textContent=fast?.slow?'极高档可能需数分钟 · 快速档不改主聊天 · 使用账号额度':'使用账号额度';
   quick.disabled=smart.stopping;
+  if (!smart.fastLoading) quick.setAttribute('data-base',bm);
   $('select-fast').disabled=smart.stopping;
   $('quick-row').hidden=!smart.fastLoading && (busy || !state.recap || !fast || batches===0 || (!smart.liveChecked&&tier));
   $('select-fast').hidden=!fast?.model || busy || smart.fastLoading;
@@ -374,8 +401,8 @@ function renderTools() {
     quick.querySelector('span').textContent='正在确认快速档 · 取消';
     quick.title='取消等待，不提交本次复盘。';
   } else if(fast) {
-    quick.querySelector('span').textContent='快速复盘 · '+fast.name;
-    quick.title='将复盘模型切到 '+fast.label+' 并开始复盘。'+(plan?plan+'，每批':'')+'使用账号额度，主聊天保持不变。';
+    quick.querySelector('span').textContent=(bm?'快速复盘新增 · ':'快速复盘 · ')+fast.name;
+    quick.title='将复盘模型切到 '+fast.label+' 并复盘'+range+'问答。'+(plan?plan+'，每批':'')+'使用账号额度，主聊天保持不变。';
     $('select-fast').textContent='选用快速档 · '+fast.name;
     $('select-fast').title='仅选择此模型，点击复盘或提交搜索时才会使用额度。';
   }
@@ -387,21 +414,24 @@ function renderTools() {
     smart.desktop?.disabled?'增强模式已关闭。点侧栏顶部「增强模式」可立即重新开启，或直接手选模型。':
     smart.desktop?.available?'请保持对话在主栏打开。暂时无法识别时仍可手选。':'跟随模型和跳回主聊天需要「启动增强模式」。请仅在信任本机其他程序时开启。';
   $('live-model').textContent=smart.ambiguous?'无法确认是哪个窗口':smart.live || (!smart.liveChecked?'正在识别主窗口选择':recent?'最近回复 · '+recent+'（仅参考）':'未识别当前模型，请手选');
-  $('run-ai').querySelector('span').textContent=smart.stopping?'正在停止':busy?'停止':smart.pairs.size?'更新复盘':'AI 复盘';
-  $('rail-ai').querySelector('span').textContent=busy||smart.stopping?'停止':'复盘';
-  $('rail-ai').setAttribute('aria-label',busy||smart.stopping?'停止当前任务':'AI 复盘');
+  $('run-ai').querySelector('span').textContent=smart.stopping?'正在停止':busy?'停止':bm?'复盘新增':smart.pairs.size?'更新复盘':'AI 复盘';
+  $('rail-ai').querySelector('span').textContent=busy||smart.stopping?'停止':bm?'新增':'复盘';
+  $('rail-ai').setAttribute('aria-label',busy||smart.stopping?'停止当前任务':bm?'AI 复盘新增':'AI 复盘');
+  $('model-run').textContent=bm?'用此模型复盘新增':'用此模型复盘';
   $('rail-ai').classList.toggle('is-busy',busy);
   $('run-ai').classList.toggle('is-busy',busy);
   const searchUsage='提交后将搜索词和整段会话的可见问答、进度交给'+(name?' '+name+' ':'所选模型')+
     '，'+(lookup?lookup+'，每批':'')+'使用账号额度。';
   for(const b of document.querySelectorAll('[data-assist]')) {
-    b.disabled=smart.stopping || !state.recap || (busy && !['rail-ai','run-ai'].includes(b.id)) ||
-      (!busy && (checking || (b.dataset.assist==='summary' && batches===0)));
+    const global=b.dataset.assist==='summary' && !b.dataset.turn && !b.dataset.sinceTurn;
+    if (global) b.dataset.base=String(bm);
+    b.disabled=smart.stopping || !state.recap || b.dataset.eligible==='0' || (busy && !['rail-ai','run-ai'].includes(b.id)) ||
+      (!busy && (checking || (global && batches===0)));
     if(b.dataset.assist==='search')b.title=searchUsage;
-    else if (b.id) b.title=busy?'停止当前任务':checking?'正在识别当前模型…':batches===0?'还没有可复盘的最终答复。':
-      '将当前会话的可见问答交给 '+(name||'所选模型')+'，'+(plan?plan+'，每批':'')+'使用账号额度。';
+    else if (global) b.title=busy?'停止当前任务':checking?'正在识别当前模型…':batches===0?'还没有可复盘的最终答复。':
+      '将'+range+'可见问答交给 '+(name||'所选模型')+'，'+(plan?plan+'，每批':'')+'使用账号额度。';
   }
-  $('model-usage').textContent='AI 复盘'+(plan?' · '+plan+'，每批':'和语义搜索')+'使用 Antigravity 账号额度。'+(plan?'也可只选一轮。':'');
+  $('model-usage').textContent=bm && !batches && batches!==null?'新增轮次还没有可复盘的最终答复。':(bm?'仅复盘第 '+bm+' 轮之后的问答':'AI 复盘')+(plan?' · '+plan+'，每批':'和语义搜索')+'使用 Antigravity 账号额度。'+(plan?'也可只选一轮。':'');
   $('search-usage').textContent=searchUsage;
   $('local-mode').hidden=!smart.pairs.size;
   $('local-mode').disabled=busy || smart.stopping;
@@ -522,7 +552,7 @@ async function fetchCached() {
   } catch {}
 }
 function afterRecap(previous) {
-  if(!state.recap) return;
+  if(!state.recap || smart.offline) return;
   if (previous && previous!==state.recap.fingerprint) {
     cancelJob(false);leaveSearch();smart.reviewTurns.clear();smart.issues=[];smart.notice='';
     for (const [i,e] of smart.pairs) if(state.recap.turnSummaries[i-1]?.turnFingerprint!==e.turnFingerprint) smart.pairs.delete(i);
@@ -594,6 +624,7 @@ function pauseLive() {
   renderTools();
 }
 async function syncLive() {
+  if (smart.offline) return;
   if (!state.recap || smart.model!=='follow' || smart.job || smart.livePending || document.hidden || smart.fastLoading) return;
   const gen=++smart.liveGen,reader=smart.liveReader=new AbortController();
   const current=()=>gen===smart.liveGen && smart.model==='follow' && !smart.job && !document.hidden &&
@@ -698,7 +729,7 @@ function clearFeatures() {
   smart.desktop=null;smart.standalone=false;smart.fastLoading=false;smart.livePending=false;smart.liveTime=0;smart.reviewTurns.clear();
   toast('');
   smart.pendingOnly=false;smart.live='';smart.liveChecked=false;smart.ambiguous=false;smart.results=null;smart.pausedSearch=null;smart.entriesModel=null;smart.pairs.clear();smart.list=[];
-  smart.notice='';smart.issues=[];smart.mode='smart';smart.drawerSource=null;smart.local=false;
+  smart.notice='';smart.issues=[];smart.mode=smart.offline?'literal':'smart';smart.drawerSource=null;smart.local=false;
   $('model-select').replaceChildren(new Option('读取可用模型',''));
   $('models-status').textContent='';
   $('reload-models').disabled=false;
@@ -706,9 +737,13 @@ function clearFeatures() {
   $('ai-notice').hidden=true;
 }
 async function startJob(action,focus=0,sinceTurn=0) {
+  if (smart.offline) return;
   if(smart.stopping)return;
   if (smart.job) return cancelJob();
-  if (!state.recap) return;
+  if (!state.recap || state.boundConvId!==readBoundConversationId()) return;
+  if (action==='summary' && !focus && state.sinceBookmark && !sinceTurn) return;
+  if (sinceTurn && state.pendingNewTurns) return toast('对话已变化，请先点「增量刷新」核对范围。');
+  if (sinceTurn && (getBookmark()!==sinceTurn || !state.recap.summaryScope?.eligible.some(n=>n>sinceTurn))) return;
   if(smart.model==='follow' && !smart.liveChecked)return toast('正在识别当前模型，请稍后再试。');
   const query=action==='search'?$('search-input').value.trim():'';
   if (action==='search' && !query) return $('search-input').focus();
@@ -722,6 +757,7 @@ async function startJob(action,focus=0,sinceTurn=0) {
   state.view='chat';
   if (!focus) {
     smart.pendingOnly=false;state.query='';state.sinceBookmark=sinceTurn>0;
+    if (sinceTurn) state.chatFilter='all';
     if (action!=='search') $('search-input').value='';
     searchOriginals();
   }
@@ -814,6 +850,17 @@ async function startJob(action,focus=0,sinceTurn=0) {
 }
 
 function installFeatures() {
+  if (smart.offline) {
+    document.documentElement.dataset.reader='offline';
+    smart.mode='literal';
+    $('keyword-jump').hidden=true;
+    $('drawer-host').hidden=true;
+    $('reader-label').hidden=false;
+    $('btn-export').title='导出 Markdown 与离线自检 · ?';
+    $('compat-summary').textContent='检查本机版本与日志读取状态。';
+    document.querySelector('[data-panel="search"]').title='在本机搜索摘要和原文 · Ctrl F';
+    syncSearchMode();
+  }
   try {
     const storedModel=localStorage.getItem('recap:model:v2')||'follow';
     smart.model=/^[a-zA-Z0-9_.:/-]{1,128}$/.test(storedModel)?storedModel:'follow';
@@ -836,6 +883,7 @@ function installFeatures() {
       return;
     }
     if (!e.target.closest('#anchor-menu')) closeKeyword();
+    if (d.action==='resume-export') return;
     if (d.panel) return setPanel(smart.panel===d.panel?'':d.panel,b);
     if (!e.target.closest('#tool-panel') || d.jumpTurn || d.end || d.action==='reset-filters') setPanel('');
     if (d.pending) {
@@ -848,7 +896,7 @@ function installFeatures() {
     if (d.action==='back-to-search')return returnToSearch();
     if (d.match) return switchSearch(d.match);
     if (d.openSmart) {switchSearch('smart');setPanel('search');return;}
-    if (d.assist) return void startJob(d.assist,Number(d.turn)||0,Number(d.sinceTurn)||0);
+    if (d.assist) return void startJob(d.assist,Number(d.turn)||0,Number(d.sinceTurn || d.base)||0);
     if (d.stop) return cancelJob();
     if (d.dismissAi) {smart.notice='';smart.issues=[];renderTools();return;}
     if (d.direct!==undefined) return void jump(state.links[Number(d.direct)]?.anchor);
@@ -872,7 +920,7 @@ function installFeatures() {
   for(const r of document.querySelectorAll('[name=mode]')) r.onchange=()=>chooseModel(r.value==='follow'?'follow':$('model-select').value);
   document.addEventListener('keydown',e=>{
     if(e.key==='Tab' && !$('anchor-menu').hidden && $('anchor-menu').contains(e.target)) {
-      const actions=$('anchor-menu').querySelectorAll('button');
+      const actions=$('anchor-menu').querySelectorAll('button:not([hidden])');
       const first=actions[0],last=actions[actions.length-1];
       if(e.target===(e.shiftKey?first:last)) {
         e.preventDefault();
@@ -883,6 +931,12 @@ function installFeatures() {
       else if(smart.panel) closePanel();
     } else if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='f' && !$('drawer').open) {
       e.preventDefault(); setPanel('search');
+    } else if (e.key==='F3' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing &&
+               state.query && state.view==='chat' && !smart.results && !smart.source && !$('drawer').open &&
+               (!smart.panel || smart.panel==='search') && $('enhanced-card').hidden && $('update-card').hidden) {
+      e.preventDefault();
+      if (smart.panel) setPanel('');
+      void stepMatch(e.shiftKey ? -1 : 1);
     } else if(e.key==='Enter' && e.target===$('search-input') && !e.isComposing && e.keyCode!==229) {
       e.preventDefault();
       if (smart.mode==='smart') { if (!smart.job && !e.repeat) void startJob('search'); }
@@ -894,7 +948,10 @@ function installFeatures() {
                (!$('update-card') || $('update-card').hidden) && !e.metaKey && !e.ctrlKey && !e.altKey &&
                !e.isComposing && !e.target?.matches('input,textarea,select,[contenteditable=true]')) {
       const k = e.key;
-      if (k === '?') {
+      if (k.toLowerCase()==='r' && getBookmark() && state.phase==='ready') {
+        e.preventDefault();
+        continueReading();
+      } else if (k === '?') {
         e.preventDefault();
         setPanel('export', document.querySelector('[data-panel="export"]'));
         if ($('shortcuts-help')) $('shortcuts-help').open = true;

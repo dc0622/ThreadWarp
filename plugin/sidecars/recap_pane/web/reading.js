@@ -1,0 +1,174 @@
+let searchTimer;
+let searchController, occurrenceController;
+let currentMatch = '';
+
+// Narrow panes put the question above the answer, reversing their DOM order.
+// Keep the filter count with the first visible source whenever both will fit.
+function revealSearchMatch() {
+  if(!state.query || state.view!=='chat')return window.scrollTo(0,0);
+  if(smart.results || smart.source || $('drawer').open)return;
+  const line=$('content').querySelector('.query-line');
+  const first=$('content').querySelector('.turn');
+  const hits=Array.from(first?.querySelectorAll('.search-hit mark')||[]);
+  const match=hits.map(el=>el.getBoundingClientRect()).sort((a,b)=>a.top-b.top)[0] ||
+    first?.querySelector('.bubble mark')?.getBoundingClientRect();
+  if(!line || !match)return line?.scrollIntoView({block:'nearest',behavior:'instant'});
+  const top=line.getBoundingClientRect().top;
+  if(top>=0 && match.bottom<=innerHeight-12)return;
+  // A long pasted quote needs room below its first line. Keep it all in view
+  // when possible, otherwise start at the top and let the page scroll normally.
+  const inset=Math.max(12,Math.min(innerHeight*.35,(innerHeight-match.height)/2));
+  window.scrollBy({top:match.bottom-top<=innerHeight-28?top-12:match.top-inset,behavior:'instant'});
+}
+function searchOriginals(reveal=false) {
+  clearTimeout(searchTimer);
+  searchController?.abort();
+  occurrenceController?.abort();
+  currentMatch = '';
+  state.searchHits.clear();
+  state.searchNote = '';
+  const {query, boundConvId, recap, view, searchSpeaker, matchCase} = state;
+  if (!query || !recap || view !== 'chat') return;
+  const ctrl = searchController = new AbortController();
+  state.searchNote = '正在搜索当前会话原文…';
+  const isCurrent = () => !ctrl.signal.aborted && state.recap === recap && state.query === query &&
+    state.view === 'chat' && readBoundConversationId() === boundConvId;
+  // A manual scroll can precede the request. Filtering itself can shrink
+  // the page, so leave the scroll position check until the request starts.
+  const readAtStart=smart.readRevision;
+  searchTimer = setTimeout(async () => {
+    if (!isCurrent()) return;
+    const position=window.scrollY;
+    const params = new URLSearchParams({ conversationId:boundConvId, search:query, fingerprint:recap.fingerprint, speaker:searchSpeaker, matchCase:matchCase?"1":"0" });
+    try {
+      const result = await sidecarGetJson('/api/original?' + params.toString(), ctrl.signal);
+      if (!isCurrent() || result.conversationId !== boundConvId) return;
+      for (const hit of result.hits) {
+        const pair = state.searchHits.get(hit.turnIndex) || {};
+        pair[hit.speaker] = hit;
+        state.searchHits.set(hit.turnIndex, pair);
+      }
+      state.searchNote = '';
+    } catch (error) {
+      if (!isCurrent()) return;
+      state.searchNote = '当前只显示摘要匹配。' + error.message;
+    }
+    const align=reveal && smart.readRevision===readAtStart && window.scrollY===position;
+    render();
+    if (smart.panel==='search') syncLiteralOptions();
+    if(align)revealSearchMatch();
+  }, 140);
+}
+// F3 walks visible hits in reading order (question then answer). The small
+// arrow buttons cycle within one side. No raw conversation is cached here.
+function visibleMatches() {
+  const groups = Array.from($('content').querySelectorAll('.hit-group'));
+  return groups.map(group => {
+    const turn = Number(group.closest('.turn').dataset.index);
+    return {group,turn,side:group.dataset.side,hit:state.searchHits.get(turn)?.[group.dataset.side]};
+  }).filter(item=>item.hit).sort((a,b)=>a.turn-b.turn || (a.side==='user'?-1:1));
+}
+
+async function stepMatch(direction, localGroup = null) {
+  const groups = visibleMatches();
+  if (!groups.length) return;
+  const index = groups.findIndex(g=>localGroup ? g.group===localGroup : g.group.dataset.hit===currentMatch);
+  let item = groups[index] || (direction>0 ? groups[0] : groups.at(-1));
+  let occurrence = direction>0 ? 1 : 'last';
+  if (index>=0) {
+    if (direction>0 ? item.hit.hasNext : item.hit.occurrence>1) occurrence=item.hit.occurrence+direction;
+    else if (!localGroup) item=groups[(index+direction+groups.length)%groups.length];
+  }
+  const {group, turn, side, hit} = item;
+  const key = group.dataset.hit;
+  const {query, boundConvId, recap, matchCase}=state;
+  occurrenceController?.abort();
+  const ctrl=occurrenceController=new AbortController();
+  const stillCurrent=()=>!ctrl.signal.aborted && state.recap===recap && state.query===query &&
+    readBoundConversationId()===boundConvId && state.view==='chat' && !smart.results &&
+    !$('drawer').open && !smart.source && state.searchHits.get(turn)?.[side]===hit;
+  const atStart=smart.readRevision, position=window.scrollY;
+  if (occurrence==='last' && !hit.hitCountCapped) occurrence=hit.hitCount;
+  if (occurrence!==hit.occurrence) {
+    const params = new URLSearchParams({conversationId:boundConvId,search:query,fingerprint:recap.fingerprint,
+      turn, speaker:side, occurrence, matchCase:matchCase?'1':'0'});
+    try {
+      const result = await sidecarGetJson('/api/original?'+params,ctrl.signal);
+      if (!stillCurrent() || result.conversationId!==boundConvId) return;
+      const next = result.hits?.[0];
+      if (!next || next.turnIndex!==turn || next.speaker!==side ||
+          (occurrence!=='last' && next.occurrence!==occurrence)) throw Error('该处原文已变化，请刷新复盘。');
+      state.searchHits.get(turn)[side]=next;
+      retainPlace();
+    } catch (error) {
+      if (stillCurrent()) toast(error.message);
+      return;
+    }
+  }
+  const target=$('content').querySelector('[data-hit="'+key+'"]');
+  if (!target) return;
+  currentMatch=key;
+  for (const el of $('content').querySelectorAll('[data-hit][aria-current]')) el.removeAttribute('aria-current');
+  target.setAttribute('aria-current','true');
+  if (smart.readRevision!==atStart || Math.abs(window.scrollY-position)>2 || smart.panel) return;
+  const focus = localGroup ? target.querySelector('[data-occurrence="'+direction+'"]') : target.querySelector('.search-hit');
+  focus?.focus({preventScroll:true});
+  target.querySelector('mark')?.scrollIntoView({block:'nearest',behavior:'instant'});
+}
+
+function syncLiteralOptions() {
+  const ai = smart.mode==='smart';
+  const chat = state.view==='chat';
+  $('literal-options').hidden=ai;
+  $('search-speaker').hidden=!chat;
+  $('search-speaker').value=state.searchSpeaker;
+  $('match-case').setAttribute('aria-pressed',String(state.matchCase));
+  $('literal-hint').textContent=chat ?
+    (state.searchSpeaker==='all'?'本机查找摘要与原话。':'只查所选发言方的原话。')+'F3 下一处，⇧ F3 上一处。' :
+    '在决定、模块和原因中查找。';
+}
+
+function filterTurnRail() {
+  const query=$('turn-find').value.trim().toLowerCase();
+  const byNumber=/^#?\d+$/.test(query);
+  let first;
+  for (const el of $('turn-rail').querySelectorAll('.turn-pill')) {
+    const n=Number(el.dataset.jumpTurn);
+    const title=state.recap?.turnSummaries[n-1]?.userSide?.brief || '';
+    el.hidden=byNumber ? n!==Number(query.replace('#','')) : !title.toLowerCase().includes(query);
+    if (!el.hidden) first??=el;
+  }
+  $('turn-empty').hidden=Boolean(first);
+  return first;
+}
+
+function bindReading() {
+  function filter() {
+    smart.pendingOnly=false;
+    leaveSearch();
+    smart.readingTarget=0;
+    state.query=$('search-input').value.trim();
+    searchOriginals(true);
+    render();
+  }
+  $('search-input').oninput=filter;
+  $('search-speaker').onchange=()=>{
+    state.searchSpeaker=$('search-speaker').value;
+    syncLiteralOptions();
+    filter();
+  };
+  $('match-case').onclick=()=>{
+    state.matchCase=!state.matchCase;
+    syncLiteralOptions();
+    filter();
+  };
+  $('turn-find').oninput=()=>{
+    filterTurnRail();
+    $('turn-rail').scrollTop=0;
+  };
+  $('turn-find').onkeydown=e=>{
+    if (e.key!=='Enter' || e.isComposing || e.keyCode===229) return;
+    e.preventDefault();
+    filterTurnRail()?.click();
+  };
+}

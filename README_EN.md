@@ -1,242 +1,151 @@
-<div align="center">
-  <img src="plugin/assets/logo.svg" width="72" height="72" alt="ThreadWarp Logo" />
-  <h1>ThreadWarp</h1>
-  <p><strong>Conversation recap, keyword tracing, and jump-to-source sidecar for Antigravity</strong></p>
-  <p>Automatic Q&amp;A recaps, clickable keyword verification, one-click jump to main chat highlights, decision &amp; evolution review, context &amp; semantic search, Markdown export, in-app updates</p>
-  <p>
-    <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.1"><img src="https://img.shields.io/github/v/release/dc0622/ThreadWarp?label=Release&color=2563eb" height="20" alt="Release" /></a>
-    <a href="https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/dc0622/ThreadWarp/verify.yml?label=CI" height="20" alt="CI" /></a>
-    <a href="LICENSE.md"><img src="https://img.shields.io/github/license/dc0622/ThreadWarp?label=License&color=16a34a" height="20" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Antigravity-2.43%2B-0f172a" height="20" alt="Antigravity 2.43+" />
-    <img src="https://img.shields.io/badge/Node.js-%3E%3D22.4-339933" height="20" alt="Node.js >= 22.4" />
-    <img src="https://img.shields.io/badge/Platform-macOS-475569" height="20" alt="Platform macOS" />
-  </p>
-  <p><a href="README.md">简体中文</a> | <strong>English</strong></p>
-  <p>
-    <a href="#core-features">Summaries &amp; Keywords</a> |
-    <a href="#jump-to-chat-and-enhanced-mode">Jump to Chat</a> |
-    <a href="#deep-recap-and-search">Deep Recap</a> |
-    <a href="#installation-and-updates">Installation</a> |
-    <a href="#privacy-and-technical-details">Details</a>
-  </p>
-  <p>
-    Current version 0.7.1 ·
-    <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.7.1/conversation-recap-mac-v0.7.1.zip"><strong>Download macOS Kit</strong></a> ·
-    <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.1">Release &amp; SHA-256</a> ·
-    <a href="docs/INSTALL_AGENT.md">Agent Install</a> ·
-    <a href="安装说明.md">Troubleshooting (中文)</a>
-  </p>
-</div>
+<h1 align="center"><img src="plugin/assets/logo.svg" width="38" height="38" alt="" /> ThreadWarp</h1>
+
+<p align="center"><strong>Resume a long Antigravity chat, check a claim and see what still needs an answer.</strong></p>
 
 <p align="center">
-  <img src="docs/images/workflow.png" alt="Enhanced mode walkthrough: click a highlighted keyword on the right sidecar to jump straight to Turn 6 and highlight the exact sentence in the Antigravity main chat on the left" width="100%" />
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-mac-v0.8.0.zip"><strong>Mac download</strong></a> ·
+  <a href="docs/cookbook/windows-preview.md">Windows preview</a> ·
+  <a href="#try-the-seven-turn-example">Demo</a> ·
+  <a href="README.md">简体中文</a>
 </p>
 
-> Reads local Antigravity session logs in read-only mode without modifying client files or silently running models. Offline recaps, keyword tracing, decision tracking, exact search, pins, and Markdown export stay 100% local; AI recaps and semantic search run via official `agy` only when you trigger them. Standalone — no companion plugins required. *(The sidecar UI is currently in Chinese.)*
+<p align="center"><img src="docs/images/workflow.png" width="100%" alt="The P99 figure in the recap leads to the highlighted sentence in turn 6. The next sentence says production has not been verified." /></p>
 
-After 10+ turns debugging 504 timeouts, cache stampedes, JWT refresh races, and payment idempotency, scrolling back to remember what was actually shipped — and what still lacks production verification — burns time. The walkthrough below uses a realistic **7-turn full-stack debugging session** to show ThreadWarp's four most frequently used capabilities.
+**“Did that index speed up production?”** In the [seven-turn example](scripts/preview.mjs), turn 6 reports that P99 fell from **1,840 ms to 190 ms**. Click the blue number to read what follows. **“Not yet verified in production.”** These numbers belong to the sample conversation.
 
----
+ThreadWarp is a read-only side pane for the current conversation. Summaries, exact search, decisions, reading progress, follow-up drafts and exports work locally without a model. The interface is in Simplified Chinese. Key labels appear below so you can follow along.
 
-## Core Features
+## You left at turn 4. What changed?
 
-### 1. Automatic Long-Chat Summary: Verified Outcomes First, Paired Q&A Below
+Click **标记已读** on turn 4 or press `B`. Look for the blue **已读至此** badge, a divider before the first unread turn and a marker in the turn list. When you return, press `R` to jump to turn 5 or open **查看变化** for an outline of the new questions, answers and decisions.
 
-Open the sidecar to get an immediate offline recap with zero model wait time:
+<p align="center"><img src="docs/images/resume.png" width="680" alt="Three unread turns, three decisions, two follow-ups and two eligible answers in one estimated AI batch" /></p>
 
-- **Measured outcomes surfaced at the top**: Pulls evidence-backed results (such as *"P99 latency dropped from 1840 ms to 190 ms"*) into the headline while explicitly keeping caveats like *"not yet verified in production"*.
-- **Turn-by-turn paired Q&A**: Places replies alongside your original questions in wide panes (stacked cleanly in narrow panes) and automatically flags incomplete / in-progress turns (`1 轮答复不完整`) so unfinished work never blends into shipped changes.
-- **Brief / Medium / Detailed density & keyboard flow**: Switch detail levels anytime with `1 / 2 / 3` (persisted across sessions) and step through turns with `j / k`.
+Three turns arrived. Two are worth following up on.
 
-<p align="center">
-  <img src="docs/images/recap.png" alt="Light wide recap surfacing Turn 6 P99 latency drop and production caveat above paired Q&A for JWT refresh and cache decisions" width="760" />
-</p>
+- **Turn 6 has an answer.** The source says production verification was still outstanding at the time. Click the row to check the exchange and look for later evidence.
+- **Turn 7 has no final answer.** Click **2 轮待跟进** to prepare a draft covering just those two turns. Review the draft and copy or download it. ThreadWarp never sends it for you.
 
----
-
-### 2. Keyword Summary & Quote Verification: Every Underlined Term Links Back to Proof
-
-Summaries are only trustworthy when you can verify them in one click. ThreadWarp turns key metrics, components, and actions (`联合索引`, `P99 耗时`, `1840 毫秒降到 190 毫秒`, `10 秒`, `Redis`) into **verified anchors tied to turn index, log line, and block hash**:
-
-- **Instant 3-action keyword popover**: Click any underlined term to preview the exact source sentence, then choose **Jump to main chat**, **View source**, or **Copy quote** (re-verifies the block hash before copying to prevent stale citations).
-- **Full-context source drawer**: Highlights the verified sentence inside the complete multi-paragraph engineering reply alongside your original question (`你当时说`). Step across adjacent turns with `[` / `]`.
-
-<table>
-  <tr>
-    <th width="50%">Keyword Popover: Quote Preview &amp; 3 Quick Actions</th>
-    <th width="50%">Source Drawer: Highlighted Quote in Full Engineering Context</th>
-  </tr>
-  <tr>
-    <td>
-      <img src="docs/images/keyword-menu.png" alt="Clicking a recap keyword opens a preview of the verified quote with jump, inspect, and copy actions" width="100%" />
-      <p>Preview the exact quote without losing your reading position, then jump straight to main chat, inspect the full turn, or copy safely.</p>
-    </td>
-    <td>
-      <img src="docs/images/source-highlight.png" alt="Source drawer highlighting the verified P99 latency sentence inside the complete Turn 6 root-cause reply alongside the user question" width="100%" />
-      <p>Trace a one-line takeaway back to the full slow-query and connection-pool analysis, with the original prompt directly below.</p>
-    </td>
-  </tr>
-</table>
-
----
-
-## Jump to Chat and Enhanced Mode
-
-Need to continue right from an earlier reply in Antigravity? Toggle **macOS Enhanced Mode** directly from the **「增强模式」** button at the top of the sidecar (shown in the hero banner above) — no manual scripts needed:
-
-- **Instant in-UI toggle**: Click **增强模式** (turns green as **增强已开** when active, **增强已关** when disabled). Turning Enhanced Mode **off** — or back **on** when the debug port is already listening — takes effect immediately with zero restart and persists across restarts (even if another plugin such as `agy-powertools` keeps `--remote-debugging-port=0` enabled). A polite graceful restart (never `SIGKILL`) is requested only when enabling without an open debug port.
-- **Optional direct-launch app icon**: From the same popover, create or remove `~/Applications/Antigravity (ThreadWarp).app` in one click so you can launch Enhanced Mode straight from Spotlight or the Dock.
-- **Jump and highlight in place**: Clicking **Jump to main chat** scrolls the main conversation to the target turn, attempts to expand collapsed replies, and highlights the exact sentence. When a target cannot be confirmed, ThreadWarp stops and tells you instead of jumping blindly.
-- **Composer toggle & live model following**: Adds a quick toggle beside the Antigravity composer and automatically tracks your active chat model (e.g., `Gemini Neon (High)`).
-
-<p>
-  <img src="docs/images/entry-wide.png" alt="Full ThreadWarp button beside a wide composer" width="117" height="28" />
-  &nbsp;
-  <img src="docs/images/entry-compact.png" alt="Compact W icon beside a narrow composer" width="28" height="28" />
-</p>
-
-<sup>Enhanced Mode composer entry: shows the full ThreadWarp label when room permits and collapses to a W icon in narrow layouts.</sup>
-
-| Capability | Standard Mode | macOS Enhanced Mode |
-| --- | :---: | :---: |
-| Offline summary, keyword anchors, source drawer, verified copy | ✓ | ✓ |
-| Decisions, Evolution, exact context search, star pins, Markdown export | ✓ | ✓ |
-| Manual model selection, full / single-turn / delta AI recap, semantic search | ✓ | ✓ |
-| In-app release notes, community feed & SHA-256 verified updates | Prompts when sidecar is open | Also prompts in main chat when closed |
-| Composer toggle & live model following | — | ✓ |
-| Jump to main chat, expand collapsed turns & highlight exact quote | — | ✓ |
-
-> **Enhanced Mode security boundary**: Enhanced Mode uses a loopback-only (`127.0.0.1`) debugging port. Other local processes with access to that port can inspect or control client pages, so enable it only on trusted machines and never forward the port. Switching **增强已开** off disconnects ThreadWarp immediately without restarting; to also close the underlying debug port, use **重启关闭底层端口** inside the same card (or quit with `⌘Q` and reopen normally; check companion plugins such as `agy-powertools` if they auto-relaunch with debug flags). See [SECURITY.md](SECURITY.md).
-
----
-
-## Deep Recap and Search
-
-Beyond turn summaries, ThreadWarp organizes long engineering threads for handoff and follow-through:
-
-- **Decision ledger & evolution views**: Switch to **决定** (Decisions) or **演变** (Evolution) to see active, deferred, and rejected engineering choices grouped automatically (e.g., composite index approved, `out_trade_no` webhook idempotency active, PDF billing deferred, Redis `SETNX` lock rejected), each linked back to its source turns.
-- **Exact context search & AI semantic lookup**: Press `⌘F` for instant local matching with surrounding snippets and per-side hit counts (`2处`). When you only remember the idea, switch to **AI 语义** and jump back to the exact ranking after checking any turn.
-
-<table>
-  <tr>
-    <th width="50%">Decisions View: Active, Deferred &amp; Rejected Engineering Choices</th>
-    <th width="50%">Exact Context Search: Surrounding Snippets &amp; Match Counts</th>
-  </tr>
-  <tr>
-    <td>
-      <img src="docs/images/decisions.png" alt="Decisions view categorizing active, deferred, and rejected engineering choices with source turn links" width="100%" />
-      <p>Review what is active, deferred, or rejected across the entire session without manually compiling notes.</p>
-    </td>
-    <td>
-      <img src="docs/images/search.png" alt="Exact search showing highlighted matches with surrounding context snippets and hit count badges" width="100%" />
-      <p>Instant offline matching highlights every hit in context with match counts; click any snippet to open the exact line in the drawer.</p>
-    </td>
-  </tr>
-</table>
-
-- **Read bookmarks, incremental AI recap & Markdown export**: Press `b` to mark your reading baseline and `p` to star key turns. When new turns arrive, filter to **only changes after T1** or click **AI 复盘新增 N 轮** to summarize only the new turns without re-paying quota for older ones. Use top **导出** (Export) to copy or download the full recap, decisions, or delta brief as `.md`, or run the zero-PII compatibility self-check.
-
-<table>
-  <tr>
-    <th width="46%">Dark Narrow Sidecar: Bookmarks, Pins &amp; Delta AI Recap</th>
-    <th width="54%">About &amp; Updates: Verified Releases &amp; GitHub Community Feed</th>
-  </tr>
-  <tr>
-    <td>
-      <img src="docs/images/dark.png" alt="Dark narrow sidecar showing read bookmark, starred filter, delta filter, and incremental AI recap button" width="100%" />
-      <p>Matches client dark/light themes automatically; once bookmarked and pinned, delta filters and incremental AI recap appear right at the top.</p>
-    </td>
-    <td>
-      <img src="docs/images/update-prompt.png" alt="About and updates panel showing running version, auto-check switch, and GitHub stable release notes" width="100%" />
-      <p>Click <strong>更新</strong> near the top to inspect the running build, toggle auto-checks, or browse latest stable releases, previews, and main commits. Only SHA-256 verified stable kits can be installed, with rollback backups preserved.</p>
-    </td>
-  </tr>
-</table>
-
----
-
-## Installation and Updates
-
-> Requirements: macOS, Antigravity desktop, official `agy` CLI, and [Node.js](https://nodejs.org/) `>= 22.4` (24 LTS recommended). No `npm install` or administrator privileges required; offline features work without signing in to `agy`.
-
-### Option 1: Let an Agent install it (recommended)
-
-Send this prompt to Antigravity or another local coding agent:
-
-> Please install ThreadWarp from https://github.com/dc0622/ThreadWarp . Read README_EN.md and docs/INSTALL_AGENT.md first, download the latest macOS release kit, verify its SHA-256 checksum, and run the bundled official installer. Keep all other plugins, account settings, and chat history untouched, and do not force-quit Antigravity. Run the status check afterward and remind me to save drafts before restarting if needed.
-
-See [docs/INSTALL_AGENT.md](docs/INSTALL_AGENT.md) for the exact steps and safety boundaries.
-
-### Option 2: macOS installer kit
-
-1. Download [`conversation-recap-mac-v0.7.1.zip`](https://github.com/dc0622/ThreadWarp/releases/download/v0.7.1/conversation-recap-mac-v0.7.1.zip) from the [v0.7.1 Release page](https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.1) and unzip it into a folder you can keep (rollback backups live there).
-2. Double-click **安装 ThreadWarp.command** and wait for Terminal confirmation.
-3. Open an existing chat in Antigravity and click **ThreadWarp** in the session toolbar (or **Overview → Plugins**).
-4. **Toggle jump-to-chat & composer button (Enhanced Mode)**: Click **增强模式** at the top of the sidecar. Turning it off — or back on while a debug port is open — happens instantly without restarting; enabling from a cold standard launch asks for one graceful restart (you can also create a Dock/Spotlight direct launcher from the same card, and **启动增强模式.command** stays available as a CLI fallback).
-
-> **Upgrading from 0.4.0–0.6.0 with “更新未完成”?** Run steps 1–2 once to upgrade in place without uninstalling, then save drafts and quit/reopen Antigravity with `⌘Q`. Users on `0.6.1+` can update directly via the top **更新** button.
-
-### Option 3: CLI install (plugin archive only)
-
-Download [`conversation-recap-sidecar-v0.7.1.zip`](https://github.com/dc0622/ThreadWarp/releases/download/v0.7.1/conversation-recap-sidecar-v0.7.1.zip), extract it to an empty directory, and run `agy plugin install .` inside the directory containing `plugin.json`. Uninstall with `agy plugin uninstall conversation-recap-sidecar`.
-
----
-
-## Privacy and Technical Details
+Use **增量简报** to share the decisions, follow-ups and questions since your marker. Choose **导出 → 交接简报** for decisions and follow-ups across the conversation plus starred exchanges. You can undo marking everything read. Scrolling, jumping and running a recap leave the marker in place.
 
 <details>
-<summary><strong>Expand: Keyboard shortcuts, network &amp; model boundaries, client update resilience, release archives</strong></summary>
+<summary><strong>Reading boundary, dark mode and the follow-up draft</strong></summary>
 
-### Keyboard shortcuts
+<p align="center"><img src="docs/images/read-line.png" width="750" alt="Blue badge and border at turn 4, with a divider before turn 5" /></p>
+<p align="center"><img src="docs/images/dark.png" width="46%" alt="Unread outline in a narrow dark pane" /> <img src="docs/images/follow-up.png" width="42%" alt="A draft limited to the production question in turn 6 and the unanswered turn 7" /></p>
 
-| Shortcut | Action |
-| --- | --- |
-| `j` / `k` | Move to next / previous turn |
-| `o` | Open source drawer for current turn |
-| `1` / `2` / `3` | Switch Brief / Medium / Detailed density |
-| `b` / `p` | Toggle read bookmark / star pin on current turn |
-| `⌘F` / `Ctrl+F` | Open search panel |
-| `[` / `]` | Step to previous / next turn inside source drawer |
-| `?` | Open Export panel and expand shortcut reference |
-| `Esc` | Dismiss menus, trays, update card, or drawer one layer at a time |
-
-### What goes online?
-
-- **100% offline (0 network, 0 quota)**: Local summaries, keyword tracing, source drawer, Decisions/Evolution views, exact search, pins, Markdown export, and compatibility self-check.
-- **Explicit AI actions only**: Full, single-turn, and delta AI recaps plus submitted semantic search invoke signed-in `agy` and use account quota. Semantic search can send visible questions, answers, and progress from the entire session (including filtered turns). Local redaction has limits — keep sensitive chats offline.
-- **Release checks & community feed**: Native Mac sidecars check GitHub for a stable release about every 2 minutes by default without sending chat data. Selecting another feed refreshes periodically while the panel is visible; manual checks remain available when auto-check is turned off.
-
-### Resilience across Antigravity updates
-
-- Read-only transcript analysis (`O_NOFOLLOW`, `v2–v9` IDs, ID-first tool pairing) never modifies client files or private databases.
-- Enhanced Mode detects Stable, Beta, Canary, Next, and Insiders bundles, supports multi-locale controls and dynamic React Fiber lookup, and honors `ANTIGRAVITY_USER_DATA_DIR`, `ANTIGRAVITY_CLI_DATA_DIR`, `ANTIGRAVITY_CLI_BIN`, and `ANTIGRAVITY_CDP_PORT_FILE`.
-- If a future Antigravity update changes main-chat DOM structure, Enhanced Mode degrades gracefully while all standard sidecar features keep running. Use **导出 → 环境与客户端兼容自检** for a zero-PII diagnostic snapshot.
-
-### Release archives
-
-| File | Intended for |
-| --- | --- |
-| `conversation-recap-mac-v0.7.1.zip` | **macOS users** — plugin bundle plus click-to-run installer, status check, enhanced launcher, and rollback kit. |
-| `conversation-recap-sidecar-v0.7.1.zip` | Plugin directory only (`agy plugin install .`). |
-| `conversation-recap-source-v0.7.1.zip` | Reproducible source archive with docs and offline tests. |
-| [SHA256SUMS](https://github.com/dc0622/ThreadWarp/releases/download/v0.7.1/SHA256SUMS) | SHA-256 manifest for all three archives (`shasum -a 256 -c SHA256SUMS`). |
+The marker is stored locally and shared across windows. If part of the conversation is rewritten, truncated or forked, ThreadWarp tries to return to the last matching turn and displays a notice. Use 清除已读 to clear the marker.
 
 </details>
 
----
+### When does AI help?
 
-## Community Acknowledgments
+A local excerpt often suffices for a short answer. If one turn mixes several requests and the answers are scattered across paragraphs, click **复盘这轮** to group them by question. Click the keywords to verify the result. When evidence is insufficient, the pane flags the match for review or keeps a local excerpt.
 
-Thanks to [LINUX DO](https://linux.do/), as well as everyone who has contributed code, feedback, and suggestions.
+| Recap or search | What goes to the model |
+| --- | --- |
+| New turns · AI 复盘新增 3 轮 | Turns 5 and 6 in the demo. Turn 7 has no final answer |
+| One reply · 复盘这轮 | Only the chosen turn. Each rerun makes a fresh request |
+| Full recap · 显示全部 → AI 复盘 | All visible questions with final answers |
+| Search by meaning · 搜索 → AI 语义 | Query plus visible questions, answers and progress across the **whole chat**, including hidden turns |
 
----
+With **只看新增** selected, the header, right toolbar, model picker and quick recap all use the reading boundary. Star, error and keyword filters only affect the display. Quick mode changes the recap model independently of the main chat. The estimate assumes an empty cache. Reusing checked results can reduce calls. Stopping cancels further work, though submitted batches may still count against your quota.
 
-## Docs & License
+## Try the seven-turn example
 
-[Install & Recovery (中文)](安装说明.md) · [Security & Privacy](SECURITY.md) · [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md) · [Maintaining](MAINTAINING.md) · [Issues](https://github.com/dc0622/ThreadWarp/issues)
+Use [Node.js](https://nodejs.org/) 22.4 or later. We recommend 24 LTS. Unpack the [source ZIP](https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-source-v0.8.0.zip) and run this from the directory containing `scripts`.
 
-> Note: Screenshots above are rendered directly by ThreadWarp `0.6.2` in an isolated environment using a synthetic 7-turn engineering walkthrough with zero private data. Automated regression suites continue to use [scripts/recap-cases.mjs](scripts/recap-cases.mjs).
+```sh
+node scripts/preview.mjs
+```
 
-ThreadWarp is an independent community project and is not affiliated with Antigravity. The internal plugin ID remains `conversation-recap-sidecar` to preserve in-place upgrades.
+Open the local URL printed in your terminal. Click **1840 毫秒降到 190 毫秒** to inspect the source. Mark turn 4 as read and try **查看变化** and **2 轮待跟进**. The demo runs in a temporary directory without personal conversations, AI, desktop integration or update checks. Stop with `Ctrl+C`. The server closes after 30 minutes.
 
-© 2026 dc0622 · [MIT License](LICENSE.md)
+## Find the source and share the result
+
+<details>
+<summary><strong>Trace a number to the full answer and the original question</strong></summary>
+
+Wide panes show answers on the left and questions on the right. Narrow panes stack them. Click an underlined term to preview the sentence, open the source or copy the quote. If the text changes or the location is uncertain, navigation stops. Enhanced mode also supports jumping to the main chat.
+
+<p align="center"><img src="docs/images/keyword-menu.png" width="48%" alt="Keyword menu for the timing measurement" /> <img src="docs/images/source-highlight.png" width="48%" alt="Original answer with the cited sentence highlighted and the question below" /></p>
+<p align="center"><img src="docs/images/recap.png" width="700" alt="Local recap pairs three questions from one turn with their answers" /></p>
+
+</details>
+
+<details>
+<summary><strong>Find the second occurrence of a term within one reply</strong></summary>
+
+Use `⌘F` or `Ctrl+F` and choose 精确. Limit matches to your questions (我的提问) or replies (AI 回复), or enable case sensitivity with `Aa`. Use `F3` / `Shift+F3` to step through matches. To navigate by turn, click the turn counter and enter a number or part of the question.
+
+<p align="center"><img src="docs/images/search.png" width="665" alt="Exact search for 刷新, with the second of two occurrences highlighted" /></p>
+
+</details>
+
+<details>
+<summary><strong>Review decisions and their history</strong></summary>
+
+Turn 2 rejects a Redis lock in favor of SingleFlight. Turn 4 defers PDF and limits the CSV requirement to that turn. Use 决定 for status and 演变 for the history by module. Agreement, evidence of implementation and verification appear separately. Check the original before relying on any of them.
+
+<p align="center"><img src="docs/images/decisions.png" width="690" alt="Decision list separates approval, implementation evidence and verification" /></p>
+
+</details>
+
+<details>
+<summary><strong>Save only turns 3, 6 and 7</strong></summary>
+
+Press `P` to star a turn or enter `3, 6-7` under 自选轮次. The six export options cover the full recap, starred turns, a custom selection, decisions, an incremental brief and a handoff. Switch between the formatted preview and Markdown source. Copy and download use the same content. Hiding the conversation ID changes only the heading and filename. Review the body before sharing.
+
+<p align="center"><img src="docs/images/export.png" width="322" alt="Custom range with a formatted Markdown preview and hidden conversation ID" /></p>
+
+</details>
+
+**Shortcuts**　`J` / `K` move between turns, `1` / `2` / `3` change detail, `O` opens the original and `[` / `]` browse it. Press `?` for the full list.
+
+## Install and update
+
+Current version 0.8.0 · [Release and SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.8.0) · [Mac installation and recovery](安装说明.md) · [Agent installation](docs/INSTALL_AGENT.md)
+
+**macOS** requires the Antigravity desktop app, the official `agy` CLI and Node.js 22.4 or newer. No administrator access or npm dependencies are required.
+
+1. Download the [Mac kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-mac-v0.8.0.zip). Check it against the matching `SHA256SUMS`, unzip it to a permanent directory and double-click **安装 ThreadWarp.command**. Keep the folder for recovery.
+2. Look for ThreadWarp under **Plugins → Installed**. If prompted, check the permissions before choosing **⋮ → Enable**. Open an existing conversation and use the toolbar or plugin menu.
+3. For an existing installation, click 更新. If an older version keeps reporting an incomplete update, use the latest Mac kit once. Save your drafts, let replies finish, quit with `⌘Q` and reopen.
+
+**Windows offline preview** uses the [standard plugin ZIP](https://github.com/dc0622/ThreadWarp/releases/download/v0.8.0/conversation-recap-sidecar-v0.8.0.zip). Follow the [PowerShell instructions](docs/cookbook/windows-preview.md) for local reading, search, resume and export. Browser tests cover the standalone pane. Loading it inside Antigravity for Windows still needs separate verification.
+
+<details>
+<summary><strong>Ask a local agent to install the Mac version</strong></summary>
+
+> Please install https://github.com/dc0622/ThreadWarp on this Mac. Read README_EN.md and docs/INSTALL_AGENT.md first. Download the latest stable Mac kit, check its SHA-256, run the bundled installer and keep a recoverable backup. Report the installed version, enabled state and recovery directory. Do not force-quit the client, read conversations or change accounts or other plugins.
+
+</details>
+
+<details>
+<summary><strong>Mac enhanced mode</strong>　Composer button, model following and main-chat navigation</summary>
+
+Open 增强模式 in the side pane. If the local endpoint is ready, toggle it without restarting. Save your work before confirming a restart when required. An optional launcher is available. You can still read sources in the pane if the bridge is unavailable.
+
+<p align="center"><img src="docs/images/entry-wide.png" width="144" alt="ThreadWarp composer button" />　<img src="docs/images/entry-compact.png" width="34" alt="Compact W button" /></p>
+<p align="center"><img src="docs/images/enhanced.png" width="440" alt="Enhanced mode panel showing three capabilities and the optional launcher" /></p>
+
+Other programs on the computer may access client pages through the local debugging endpoint. Use it on trusted machines only. Never forward the port. Turning the bridge off can leave the endpoint listening. See [Security and privacy](SECURITY.md).
+
+</details>
+
+<details>
+<summary><strong>Community activity</strong>　Stable releases, betas and main-branch commits</summary>
+
+Click 更新 in the Mac pane and select a feed under 社区动态. Open any of the five most recent releases or commits. Refresh on demand or enable automatic checks to refresh the visible feed roughly every two minutes, subject to GitHub rate limits. The last list stays available offline. New entries are counted. Installation requires confirmation and a verified stable release.
+
+<p align="center"><img src="docs/images/update-prompt.png" width="454" alt="The main branch timeline links each dated commit to GitHub" /></p>
+
+</details>
+
+## Data and project
+
+- **Local storage** holds reading position, stars and preferences. The native Mac pane checks GitHub anonymously for a stable version roughly every two minutes by default. You can turn it off. Checks exclude chat text and conversation IDs.
+- **AI** runs only on explicit submission through the signed-in official `agy` CLI and uses account quota. File attachments and tool logs are excluded. Filtering cannot remove every sensitive detail. Use local features for private conversations.
+- [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md) · [Maintenance](MAINTAINING.md) · [Changelog](CHANGELOG.md) · [Privacy](SECURITY.md) · [MIT license](LICENSE.md)
+
+Thanks to [LINUX DO](https://linux.do/) and everyone who contributed code, ideas and reproducible reports. ThreadWarp is an independent community project with no official affiliation to Antigravity.

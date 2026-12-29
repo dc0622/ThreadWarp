@@ -7,8 +7,8 @@ import {randomUUID,createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {requests,testRows} from './recap-cases.mjs';
 import {createRecapService} from '../plugin/sidecars/recap_pane/main.mjs';
-import {parseTranscriptText} from '../plugin/sidecars/recap_pane/lib/transcript.mjs';
-import {summaryBatches,semanticBatches,verifyHits} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
+import {parseTranscriptText,loadConversationTranscript} from '../plugin/sidecars/recap_pane/lib/transcript.mjs';
+import {RecapIntelligence,usageEstimate,summaryScope,summaryInput,summaryBatches,semanticBatches,verifyHits} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
 import {resolveAnchorLocally} from '../plugin/sidecars/recap_pane/lib/anchor.mjs';
 import {agyStats} from '../plugin/sidecars/recap_pane/lib/agy.mjs';
 
@@ -22,6 +22,22 @@ const sources=inputs(),checks=[],cases={};
 const check=(label,ok)=>{assert(ok,label);checks.push(label);};
 const sample=count=>Array.from({length:2*count},(_,step_index)=>({...testRows[step_index%testRows.length],step_index}));
 const waiting=()=>testRows.slice(-2).map((row,step_index)=>({...row,step_index}));
+// Repack from scratch after cutting the transcript. Compare the actual
+// numbered prompt data, not just a count or a range label in the pane.
+function checkSuffixes({turns,recap},boundaries) {
+  const all=summaryBatches(turns);
+  for (const sinceTurn of boundaries) {
+    const scoped=summaryBatches(turns,{sinceTurn});
+    const fresh=summaryBatches(turns.filter(t=>t.turnIndex>sinceTurn));
+    assert.deepEqual(scoped.map(summaryInput),fresh.map(summaryInput));
+    assert.deepEqual(scoped,all.map(b=>b.filter(r=>r.turn>sinceTurn)).filter(b=>b.length));
+    const eligible=recap.summaryScope.eligible.filter(n=>n>sinceTurn);
+    const starts=recap.summaryScope.batchStarts.filter(n=>n>sinceTurn);
+    assert.deepEqual([...new Set(scoped.flat().map(r=>r.turn))].reverse(),eligible);
+    assert.deepEqual(scoped.map(b=>Math.max(...b.map(r=>r.turn))),starts);
+    assert(scoped.flat().every(r=>r.turn>sinceTurn));
+  }
+}
 const work=join(root,'.work');
 fs.mkdirSync(work,{recursive:true});
 const appDataDir=fs.mkdtempSync(join(work,'usage-'));
@@ -49,6 +65,14 @@ try {
     assert.equal(recap.conversationId,id);
     assert.equal(recap.networkCallsMade,0);
     assert(Object.isFrozen(recap.usage));
+    const scope=recap.summaryScope;
+    assert.deepEqual(Object.keys(scope).sort(),['batchStarts','eligible']);
+    assert(Object.isFrozen(scope) && Object.isFrozen(scope.eligible));
+    assert(scope.batchStarts===null || Object.isFrozen(scope.batchStarts));
+    assert(scope.eligible.every((n,i)=>Number.isSafeInteger(n) && n>(scope.eligible[i-1]||0)));
+    assert(scope.batchStarts===null || scope.batchStarts.every((n,i)=>Number.isSafeInteger(n) &&
+      scope.eligible.includes(n) && (i===0 || n<=scope.batchStarts[i-1])));
+    assert.equal(scope.batchStarts?.length ?? null,recap.usage.summary);
     return recap;
   }
   function run(name,id,rows){
@@ -60,18 +84,58 @@ try {
     const recap=read(id);
     assert.equal(recap.stats.turnCount,turns.length);
     assert.deepEqual(recap.usage,expected,name);
-    cases[name]={turns:turns.length,visibleCharacters:n,...recap.usage};
+    const parsed={turns};
+    const scope=summaryScope(parsed);
+    assert.deepEqual(scope,recap.summaryScope,name);
+    assert.deepEqual(usageEstimate(parsed),expected);
+    assert.strictEqual(summaryScope({turns}),scope);
+    cases[name]={turns:turns.length,visibleCharacters:n,eligible:scope.eligible.length,...recap.usage};
     return {turns,recap,usage:recap.usage};
   }
+  const empty=parseTranscriptText('',{conversationId:randomUUID()});
+  assert.deepEqual(usageEstimate(empty),{summary:0,search:0});
+  assert.deepEqual(summaryScope(empty),{eligible:[],batchStarts:[]});
+  check('空会话未分批，轮次与批次列表只读',Object.isFrozen(summaryScope(empty).eligible) &&
+    Object.isFrozen(summaryScope(empty).batchStarts));
   const five=run('five',a,sample(5));
   check('公开样例 5 轮，按正式分批函数核对复盘和搜索',five.usage.summary===1 && five.usage.search===1);
   const cached=read(a);
   check('重复读取复用冻结的估算对象',cached.cacheMeta.refreshMode==='cached_unchanged' && cached.usage===five.usage);
+  assert.deepEqual(cached.summaryScope,{eligible:[1,2,3,4],batchStarts:[4]});
+  checkSuffixes(five,[0,1,2,3,4,5]);
+  const unread=summaryBatches(five.turns,{sinceTurn:2}).map(summaryInput);
+  assert.deepEqual(unread.flat().map(row=>row.turn),[4,3]);
+  assert(!JSON.stringify(unread).includes('240 毫秒') && !JSON.stringify(unread).includes('4.6.1'));
+  check('已读至第二轮仅带出第三、四轮，末轮进度不进入复盘，范围复用同一缓存',cached.summaryScope===five.recap.summaryScope);
   const sixty=run('sixty',b,sample(60));
   check('60 轮按 48 个有效答复分批，搜索仍计入进度',
     summaryBatches(sixty.turns).flat().length===48 && sixty.usage.summary===3 &&
     semanticBatches(sixty.turns).flat().filter(r=>r.kind==='progress').length===12 && sixty.usage.search>0);
   check('切换会话后不复用另一份估算',sixty.usage!==five.usage && read(a).usage===five.usage);
+  checkSuffixes(sixty,Array.from({length:61},(_,i)=>i));
+  assert.deepEqual(sixty.recap.summaryScope.batchStarts,[59,39,19]);
+  check('60 轮逐一核对 61 个已读位置，重复问答仍按本轮编号分批',
+    sixty.recap.summaryScope.eligible.length===48 && read(a).summaryScope===cached.summaryScope);
+  // A deferred request exercises service validation without ever sending
+  // confirmStart. No model listing, selection or execution takes place.
+  const engine=new RecapIntelligence(appDataDir,{allowModel:true,native:false});
+  const parsed=loadConversationTranscript(appDataDir,a);
+  assert(parsed.ok && parsed.fingerprint===five.recap.fingerprint);
+  assert.strictEqual(summaryScope(parsed),cached.summaryScope);
+  assert.strictEqual(usageEstimate(parsed),cached.usage);
+  const reserve=options=>engine.handle(parsed,{action:'summary',fingerprint:parsed.fingerprint,
+    confirm:true,deferStart:true,...options});
+  for(const sinceTurn of [-1,1.5,5,6,'2',null,false,NaN]) assert.equal((await reserve({sinceTurn})).ok,false);
+  assert.equal((await reserve({turn:3,sinceTurn:2})).ok,false);
+  assert.equal((await reserve({action:'search',query:'索引',sinceTurn:2})).ok,false);
+  assert.equal(engine.jobs.size,0);
+  const scoped=await reserve({turn:0,sinceTurn:2});
+  assert(scoped.ok && scoped.awaitingStart && scoped.planned===0 && !scoped.model);
+  const repeated=await reserve({turn:0,sinceTurn:2}),full=await reserve({turn:0,sinceTurn:0});
+  assert.equal(repeated.jobId,scoped.jobId);
+  assert(full.ok && full.awaitingStart && full.jobId!==scoped.jobId);
+  for(const {jobId} of [scoped,full]) assert.equal((await engine.handle(parsed,{action:'cancel',jobId})).state,'cancelled');
+  check('拒绝越界、单轮与增量混用，增量和全量预定相互独立，未发启动确认',agyStats.requests===0);
   const blocked=createRecapService({appDataDir,defaultConversationId:a,lockDefaultConversation:true,allowModel:false});
   check('固定会话拒绝跨会话读取',blocked.handleRecap({conversationId:b}).state==='cross_session_blocked');
   const long=sample(5);
@@ -82,11 +146,24 @@ try {
     edited.recap.fingerprint!==five.recap.fingerprint && edited.recap.cacheMeta.refreshMode==='fork_or_edit_rebuild' &&
     edited.recap.cacheMeta.divergedAtTurn===1 && summaryBatches(edited.turns).flat().filter(r=>r.turn===1).length>1);
   check('一段会话被重写不影响另一段的缓存',read(b).usage===sixty.usage);
+  checkSuffixes(edited,[0,1,2,4,5]);
+  assert.deepEqual(edited.recap.summaryScope.batchStarts,[4,1,1]);
+  const split=run('oneLongReply',randomUUID(),long.slice(0,2));
+  checkSuffixes(split,[0,1]);
+  assert.deepEqual(split.recap.summaryScope.eligible,[1]);
+  assert.deepEqual(split.recap.summaryScope.batchStarts,[1,1,1]);
+  check('一轮长答复拆成三批，读完该轮不残留任何分片',split.usage.summary===3);
   const restored=run('shortAgain',a,sample(5));
   check('撤销长文后不沿用旧批次',restored.usage!==edited.usage && restored.usage.summary===five.usage.summary &&
     restored.usage.search===five.usage.search);
+  assert.notStrictEqual(edited.recap.summaryScope,restored.recap.summaryScope);
+  assert.deepEqual(restored.recap.summaryScope,five.recap.summaryScope);
   const progress=run('progress',randomUUID(),waiting());
   check('仅有进度时不生成复盘批次，保留检索批次',progress.usage.summary===0 && progress.usage.search===1);
+  assert.deepEqual(progress.recap.summaryScope,{eligible:[],batchStarts:[]});
+  const pending=run('unanswered',randomUUID(),sample(1).slice(0,1));
+  assert.deepEqual(pending.recap.summaryScope,{eligible:[],batchStarts:[]});
+  check('没有最终答复时不生成复盘数据',!summaryBatches(pending.turns).length && !summaryBatches(progress.turns).length);
   const records=semanticBatches(progress.turns).flat(),entry=records.find(r=>r.kind==='progress');
   assert.equal(entry.text,'正在等待结果返回。');
   // Deliberately misleading candidate, supplied directly to the public validator.
@@ -104,9 +181,13 @@ try {
   const overflow=run('turnOverflow',turnsId,boundaryRows);
   check('追加到 1001 轮停止估算，保留本地复盘',overflow.usage.summary===null && overflow.usage.search===null &&
     overflow.recap.turnSummaries.length===1001 && overflow.recap.cacheMeta.refreshMode==='incremental_append');
+  assert.deepEqual(overflow.recap.summaryScope,{eligible:[...limit.recap.summaryScope.eligible,1001],batchStarts:null});
   const afterWaiting=run('appendAfterProgress',a,sample(6));
   check('等待中追加下一轮，仅重建原末轮及新增轮次',afterWaiting.recap.cacheMeta.divergedAtTurn===5 &&
     afterWaiting.recap.cacheMeta.reusedTurnCount===4 && afterWaiting.recap.cacheMeta.rebuiltTurnCount===2);
+  checkSuffixes(afterWaiting,[0,4,5,6]);
+  assert.deepEqual(afterWaiting.recap.summaryScope,{eligible:[1,2,3,4,6],batchStarts:[6]});
+  assert.deepEqual(cached.summaryScope,{eligible:[1,2,3,4],batchStarts:[4]});
   // Include a completed answer as well as a large, visible in-progress block.
   // The boundary is measured on parsed messages, excluding JSON and user tags.
   function sized(n){
@@ -125,6 +206,9 @@ try {
   check('超出 200 万字符后两项估算均跳过，已有本地答复仍可读',
     cases.characterOverflow.visibleCharacters===2_000_001 && large.usage.summary===null && large.usage.search===null &&
     large.recap.turnSummaries[0].replyState==='answered');
+  assert.deepEqual(large.recap.summaryScope,{eligible:[1],batchStarts:null});
+  check('超出轮数或字符上限仍给出可处理的轮号，未估算的批数为 null',
+    overflow.recap.summaryScope.eligible.length===802 && large.recap.summaryScope.eligible.length===1);
   check('全程未发起模型请求或工具调用',svc.handleHealth().networkCallsMade===0 && agyStats.requests===0 &&
     agyStats.successes===0 && agyStats.rejectedTools===0);
   assert.deepEqual(inputs(),sources,'测试期间生产代码发生变化，请重跑');

@@ -41,6 +41,9 @@ jobs:
       - name: 运行核心离线测试
         run: node scripts/test-public.mjs
 
+      - name: 从七轮公开样例核对第六轮原句
+        run: node scripts/preview.mjs --check
+
       - name: 检查版本升级工具
         run: node scripts/check-version.mjs
 
@@ -53,5 +56,60 @@ jobs:
       - name: 构建标准插件
         run: node scripts/build.mjs
 
+      - name: 将同一份标准插件交给 Windows 验证
+        if: matrix.node == '24'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: threadwarp-standard
+          path: |
+            dist/conversation-recap-sidecar-v*.zip
+            dist/manifest.sha256.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
       - name: 打包源码并验证解压后的构建
         run: python3 -IB scripts/package-source.py
+
+  windows:
+    name: Windows · Node 24 · 标准插件离线预览
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出同一提交
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 准备 Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: 取回 Ubuntu 构建的标准 ZIP 与校验清单
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: threadwarp-standard
+          path: dist
+          digest-mismatch: error
+
+      - name: 校验并解压独立的 Chrome for Testing（仅 CI 准备阶段联网）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'chrome-headless-shell-win64.zip'
+          $shellDir = Join-Path $env:RUNNER_TEMP 'threadwarp-chrome'
+          # https://googlechromelabs.github.io/chrome-for-testing/159.0.8154.112.json
+          $url = 'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-headless-shell-win64.zip'
+          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 2 -RetryIntervalSec 3
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '7ad3b156ffc0c19e6cb6ecb2767c00b4d97496425d1792688e1a98bed58e8ccd') {
+            throw 'Chrome for Testing ZIP 校验失败'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $shellDir
+          $shell = Join-Path $shellDir 'chrome-headless-shell-win64/chrome-headless-shell.exe'
+          "CHROME_BIN=$shell" >> $env:GITHUB_ENV
+
+      - name: 解压标准插件并离线验证公开样例、精确搜索、原文高亮、收藏和 Markdown 下载
+        run: node scripts/check-windows.mjs --require-windows

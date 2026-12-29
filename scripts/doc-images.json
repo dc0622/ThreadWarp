@@ -1,12 +1,17 @@
 {
-  "docs/images/dark.png": "0881510494a268b6a55c78aa5ef0ec81d51a5d19e9556eb106f3423587cb07de",
-  "docs/images/decisions.png": "e89fdf74dbf24a7993b44628e241c3e5c874976042b77159004b482a5da583ba",
+  "docs/images/dark.png": "0f5d0bb8e47bebeb26b002b04a14c193586f4fcf80250740889c74bfc2f82334",
+  "docs/images/decisions.png": "d169f8df40dec5a30dd3a093dee61f4c035e9fbccdf636c6e371141460b8f1c1",
+  "docs/images/enhanced.png": "4765be9027faf62632ab2526c4207a4457b8bd9eb4654cc9872be0c7fd8a967a",
   "docs/images/entry-compact.png": "d8ef5ce1a74fbbd0ed034011870042a53e8b074ff71da066948bfbb6e2e6688e",
   "docs/images/entry-wide.png": "9601d3539181b45a527d834de69d9c2719c14cd6b7a7e1ad99a8b86ed567d9c1",
-  "docs/images/keyword-menu.png": "18e91107a0121e96f1c82812d54fdd64877210f49249a6567a30322a2ade4710",
-  "docs/images/recap.png": "f25b826a6ed10fb4496a8f0996dfae8dfe0d73a649a8c0f82485cca224f27f9d",
-  "docs/images/search.png": "37b61c851bf794abb871da44639f6c501716f394975bb7772ce33699e02dd349",
-  "docs/images/source-highlight.png": "6c313c635041da53047f9615cbda6bb243560373a68bda881cbc9d29a7266648",
-  "docs/images/update-prompt.png": "78e60374d0f2df0afa6b28aff5d74762de5e00ace6f4e668e2635b3cd5cd734e",
-  "docs/images/workflow.png": "4622698c9109fd76e1c83cc8d76c21b91a182ccec3c10aee3e49e2c8836d24ef"
+  "docs/images/export.png": "949237004ecd5891c4fd17d4de8d7ad6031e341d83cefada4e67a96f392eccc0",
+  "docs/images/follow-up.png": "c9aff2fdf34dcc5bb9224bc076bf946a13bbc068cfb40a26175715eaa74f342a",
+  "docs/images/keyword-menu.png": "a8304446c80093569b0701ca899d597c291a734b72928ca4e7b5ee3e281b9678",
+  "docs/images/read-line.png": "ea2f2fc4653746b4f0440ccff2a2a808bdfeb61a0018e40183a5579dabb202ba",
+  "docs/images/recap.png": "ede0c370f0340cae5e60d95d17a920290c78a3f3728bd31dc7c1ad9c1f4b25e3",
+  "docs/images/resume.png": "0b833ddbb1e7eeff647d46e1f6575a8fbfa056bfff73c9bc5fc176285051c328",
+  "docs/images/search.png": "2ef5516f60b3c3d86b23e99df44c105f373ba70114668b8050f1578327b1fa04",
+  "docs/images/source-highlight.png": "96d52d0b31f5f26af930b0ddd96bb8e5edcafab7b27fb7c2284987e9b574579b",
+  "docs/images/update-prompt.png": "04cf488263ed770cfa804538825bbd7bb54467ca8561f902d6c1e13765539700",
+  "docs/images/workflow.png": "2cceb811669304c85e461803ba43d8f4d6c191d158ca52838768852028923e30"
 }

@@ -20,7 +20,7 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import { readSafeFileUtf8, resolveTranscriptFiles } from './paths.mjs';
-import { hashBlockText } from './anchor.mjs';
+import { hashBlockText, sourceSlice } from './anchor.mjs';
 
 const sha16 = (s) => createHash('sha256').update(String(s ?? ''), 'utf8').digest('hex').slice(0, 16);
 
@@ -114,14 +114,23 @@ function pairToolResults(calls, results) {
   });
 
   const pairs = new Map(), pending = new Map();
-  const fits = (pattern, entry) => pattern.test(String(entry.row.content || ''));
+  const fits = (pattern, entry) => {
+    const content = String(entry.row.content || '');
+    // A command can print a transcript that itself contains A1: lines.
+    if (pattern === resultPatterns.get('ask_question') &&
+        /^\s*(?:Command output:|Command exited with code |Background command\b|Showing lines )/im.test(content)) return false;
+    return pattern.test(content);
+  };
   for (const [i, id] of callIds.entries()) {
     if (id === invalidId || (id !== null && owners.get(id) !== i)) continue;
     const pattern = resultPatterns.get(calls[i]?.name) || anyResult;
     // Identified results are reserved for their owner, never available to fallback.
     if (identified.has(id)) {
       const paired = identified.get(id);
-      if (paired && fits(pattern, paired)) pairs.set(i, { paired, pairingMode: 'paired_id_verified' });
+      if (paired && (fits(pattern, paired) ||
+          (calls[i]?.name === 'run_command' && Number.isSafeInteger(paired.row.exit_code)))) {
+        pairs.set(i, { paired, pairingMode: 'paired_id_verified' });
+      }
     } else if (ordered && anonymous.has(i) && fits(pattern, results[i])) {
       pairs.set(i, { paired: results[i], pairingMode: 'paired_positional_verified' });
       anonymous.delete(i);
@@ -240,7 +249,7 @@ function extractUserContent(rawContent, rowMedia = [], tid = 'T01') {
   const sources = [...metaBody.matchAll(/<QUOTE\b[^>]*>([\s\S]*?)<\/QUOTE>/gi),
     ...metaBody.matchAll(/@\[Quote\]\s*(?:is a \[Text Block\])?\s*[:：]\s*([\s\S]*?)(?=\n\s*@\[|\n\s*The user has uploaded|$)/gi)];
   for (const [,quote] of sources) {
-    const excerpt = quote.replace(/^is a \[Text Block\]\s*[:：]\s*/i,'').trim().slice(0, 500);
+    const excerpt = sourceSlice(quote.replace(/^is a \[Text Block\]\s*[:：]\s*/i,'').trim(), 0, 500);
     if (excerpt && !quotedReferences.some(q=>q.excerpt===excerpt)) quotedReferences.push({label:'引用',excerpt});
   }
   text = text.replace(/@\[Quote\][ \t]*/gi,'').replace(/\[Attachment:\s*[^\]]*\]/gi, '').trim();
@@ -319,7 +328,7 @@ export function parseTranscriptText(
       const allAtts = extracted.attachments.map((a) => ({
         ...a,
         turnIndex: turnSeq,
-        relatedUserNote: extracted.isAttachmentOnly ? '' : extracted.text.slice(0, 80),
+        relatedUserNote: extracted.isAttachmentOnly ? '' : sourceSlice(extracted.text, 0, 80),
       }));
 
       cur = {
@@ -363,14 +372,14 @@ export function parseTranscriptText(
     }
 
     if (o.type === 'ERROR_MESSAGE') {
-      const msg = String(o.content || o.error || '宿主返回错误事件').trim().slice(0, 220);
+      const msg = sourceSlice(String(o.content || o.error || '宿主返回错误事件').trim(), 0, 220);
       cur.errorNotes.push({ sourceLine: lineNum, message: msg });
       continue;
     }
 
     // A tool result can include screenshots. Only USER_INPUT media belongs to the user.
     if (o.type === 'SYSTEM_MESSAGE' && typeof o.content === 'string' && /subagent|Subagent/i.test(o.content)) {
-      const snippet = o.content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+      const snippet = sourceSlice(o.content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), 0, 220);
       if (snippet && cur.subagentMerges.length > 0) {
         cur.subagentMerges[cur.subagentMerges.length - 1].finalOutcome = snippet;
       }
@@ -416,9 +425,10 @@ export function parseTranscriptText(
           const cat = classifyToolStrict(name, args);
           const targetPaths = extractTargetNames(name, args);
           const { paired, pairingMode } = pairs.get(k) || {};
+          const outcome = paired && classifyResultOutcome(name, paired.row);
 
           // ONLY record ask_question user answers when STRICTLY paired with an ask_question tool_call!
-          if (name === 'ask_question' && paired) {
+          if (name === 'ask_question' && outcome?.succeeded === true) {
             const ansLines = String(paired.row.content || '')
               .split('\n')
               .filter((l) => /^A\d+:\s/.test(l.trim()))
@@ -447,10 +457,9 @@ export function parseTranscriptText(
             pairingStatus = pairingMode;
             resultLine = paired.lineNum;
             truncatedUpstream = /truncated due to being too long/i.test(String(paired.row.content || ''));
-            const out = classifyResultOutcome(name, paired.row);
-            succeeded = out.succeeded;
-            outcomeStatus = out.outcomeStatus;
-            exitCode = out.exitCode;
+            succeeded = outcome.succeeded;
+            outcomeStatus = outcome.outcomeStatus;
+            exitCode = outcome.exitCode;
           }
 
           if (name === 'invoke_subagent') {
@@ -458,7 +467,7 @@ export function parseTranscriptText(
               subagentId: `sub-${cur.turnId}-${cur.subagentMerges.length + 1}`,
               role: String(args.Role || args.TypeName || 'Subagent'),
               turnIndex: cur.turnIndex,
-              finalOutcome: String(args.Prompt || '').slice(0, 140),
+              finalOutcome: sourceSlice(String(args.Prompt || ''), 0, 140),
               collapsedStepCount: 1,
             });
           }
@@ -482,7 +491,7 @@ export function parseTranscriptText(
             truncatedUpstream,
             sourceLine: lineNum,
             resultLine,
-            summary: summary.slice(0, 140),
+            summary: sourceSlice(summary, 0, 140),
           });
         }
       }
@@ -517,7 +526,7 @@ export function parseTranscriptText(
 
     // A turn with NO final AI reply (either 0 AI blocks or only mid-turn tool progress) is NEVER finished!
     if (!t.hasAnswer) {
-      if (t.aiBlocks.length === 0 && t.executionEvidence.length === 0) {
+      if (t.replyState === 'unanswered') {
         t.awaitingReply = true;
       }
       if (idx === turns.length - 1 && !t.errorNotes.length) {
@@ -540,8 +549,14 @@ export function parseTranscriptText(
     const stateSig = `${t.awaitingReply ? 1 : 0}:${t.inProgress ? 1 : 0}`;
     const stepSig = `${t.stepIndices[0] ?? 0}-${t.stepIndices[t.stepIndices.length - 1] ?? 0}:${t.stepIndices.length}`;
 
-    t.turnFingerprint = sha16(`${t.turnId}|${t.model || ''}|${t.replyState}|${userSig}|${quoteSig}|${aiSig}|${evSig}|${attSig}|${subSig}|${errSig}|${stateSig}|${stepSig}`);
-    t.prefixHash = sha16(`${prevPrefixHash}|${t.turnFingerprint}`);
+    // Keep the existing bookmark chain stable when only source coordinates
+    // change. Cached summaries and model citations must refresh in that case.
+    const content = `${t.turnId}|${t.model || ''}|${t.replyState}|${userSig}|${quoteSig}|${aiSig}|${evSig}|${attSig}|${subSig}|${errSig}|${stateSig}`;
+    t.contentHash = sha16(content);
+    const indexed = sha16(`${content}|${stepSig}`);
+    t.prefixHash = sha16(`${prevPrefixHash}|${indexed}`);
+    t.turnFingerprint = sha16(JSON.stringify([indexed, t.createdAt, t.toolNoiseCount,
+      ...t.userBlocks.map(b=>[b.sourceLine,b.stepIndex]), ...t.aiBlocks.map(b=>[b.sourceLine,b.stepIndex])]));
     prevPrefixHash = t.prefixHash;
     delete t.rawAiCandidates;
   }
@@ -572,7 +587,8 @@ export function parseTranscriptText(
     warnings.push(`会话包含 ${Math.max(checkpointCount, 1)} 次上下文压缩检查点，本插件直接读取磁盘全量日志保留压缩前历史。`);
   }
 
-  const overallFingerprint = sha16(`${conversationId || ''}|${logSource}|${completeness}|${hasRunningTurn ? 1 : 0}|${turns.length}|${prevPrefixHash}`);
+  const overallFingerprint = sha16(JSON.stringify([conversationId || '',logSource,completeness,hasRunningTurn,
+    prevPrefixHash,turns.map(t=>t.turnFingerprint),malformedLines,truncatedRowCount,checkpointCount,hasEmbeddedContextSummary]));
 
   return {
     conversationId: conversationId || null,
@@ -735,7 +751,7 @@ export function buildLightweightIndex(parsed) {
       awaitingReply: t.awaitingReply,
       inProgress: t.inProgress,
       prefixHash: t.prefixHash,
-      userPreview: (t.userBlocks[0]?.text || '').replace(/\s+/g, ' ').trim().slice(0, 48),
+      userPreview: sourceSlice((t.userBlocks[0]?.text || '').replace(/\s+/g, ' ').trim(), 0, 48),
     })),
   };
 }
