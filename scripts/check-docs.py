@@ -38,6 +38,14 @@ class Markup(HTMLParser):
         values = dict(attrs)
         if tag == 'img':
             self.links.append((True, values.get('src') or ''))
+        if tag == 'source' and 'srcset' in values:
+            # A single repository image per breakpoint keeps the published
+            # README and the offline source snapshot on the same inventory.
+            src = values['srcset'] or ''
+            check(re.fullmatch(r'docs/images/[a-z0-9-]+[.]png', src) and
+                  re.fullmatch(r'[(]max-width: [1-9][0-9]{2}px[)]', values.get('media') or ''),
+                  '响应式截图只能引用仓库内单张 PNG 与明确的窄屏断点')
+            self.links.append((True, src))
         if tag == 'a' and 'href' in values:
             self.links.append((False, values['href'] or ''))
 

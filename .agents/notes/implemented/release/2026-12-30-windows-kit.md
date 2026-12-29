@@ -16,6 +16,8 @@ Windows 的临时目录可能使用 8.3 短路径，原生路径解析会返回�
 
 [Windows 作业](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)核对同一提交的构建、命令入口、公开样例下载、系统选择文件与取消。固定摘要的官方 CLI 在空用户里验证注册、升级、恢复及异常分支。套件解压后，各项独立检查可在另一项失败后继续收集结果，任一失败仍会阻断发布。应用内授权、加载与系统保存另行验收。
 
+双语首页和[试用手册](../../../../docs/cookbook/windows-preview.md)展示同一份 Windows 公开样例实拍。手机首页由 `picture` 选择上下排列的摘要与原句，保持与宽屏同一轮原文。文档检查将窄屏图片和普通图片一起纳入发布清单、PNG 验证和双语链接检查。
+
 ## Alternatives considered
 
 | 备选方案 | 最强理由 | 为何被否 |

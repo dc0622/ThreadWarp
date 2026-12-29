@@ -1,15 +1,15 @@
 <h1 align="center"><img src="plugin/assets/logo.svg" width="38" height="38" alt="" /> ThreadWarp</h1>
 
-<p align="center"><strong>Resume a long Antigravity chat, check a claim and see what still needs an answer.</strong></p>
+<p align="center"><strong>Resume long Antigravity chats and check the original wording.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-mac-v0.9.0.zip"><strong>Mac download</strong></a> ·
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip"><strong>Windows download</strong> (preview)</a> ·
-  <a href="#try-the-seven-turn-example">Demo</a> ·
-  <a href="README.md">简体中文</a>
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-mac-v0.9.0.zip"><strong>Mac</strong></a>&ensp;
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip"><strong>Windows preview</strong></a>&ensp;
+  <a href="#try-the-seven-turn-example">Demo</a>&ensp;
+  <a href="README.md">中文</a>
 </p>
 
-<p align="center"><img src="docs/images/workflow.png" width="100%" alt="The P99 figure in the recap leads to the highlighted sentence in turn 6. The next sentence says production has not been verified." /></p>
+<p align="center"><picture><source media="(max-width: 560px)" srcset="docs/images/workflow-mobile.png" /><img src="docs/images/workflow.png" width="100%" alt="The P99 figure in the recap leads to the highlighted sentence in turn 6. The next sentence says production has not been verified." /></picture></p>
 
 **“Did that index speed up production?”** In the [seven-turn example](scripts/preview.mjs), turn 6 reports that P99 fell from **1,840 ms to 190 ms**. Click the blue number to read what follows. **“Not yet verified in production.”** These numbers belong to the sample conversation.
 
@@ -118,6 +118,15 @@ Current version 0.9.0 · [Release and SHA-256](https://github.com/dc0622/ThreadW
 
 - **Read without installing a plugin.** Run `Preview.cmd` for the example or `Read.cmd` to select a local `transcript_full.jsonl`. Search, review decisions and export a handoff in your browser. Reopen the file to see later changes. Stars and progress in a snapshot belong to the current tab.
 - **Optional desktop integration.** With the official Windows `agy`, run `Status.cmd` to check, `Install.cmd` to register and `Restore.cmd` from the same folder to roll back. Windows remains a preview. Permission prompts and in-app display still need verification on the desktop client.
+
+<details>
+<summary><strong>Windows preview · Read the three turns after your marker</strong></summary>
+
+<p align="center"><img src="docs/images/windows-reader.png" width="720" alt="An offline snapshot in a Windows browser with three unread turns and two follow-ups" /></p>
+
+Click 只读快照 to check the log type. Export Markdown before closing the tab. The Windows preview runs locally, without AI, Mac enhanced mode or in-app updates.
+
+</details>
 
 <details>
 <summary><strong>Ask a local agent to install the Mac version</strong></summary>

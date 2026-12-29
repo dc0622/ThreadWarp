@@ -1,21 +1,21 @@
 <h1 align="center"><img src="plugin/assets/logo.svg" width="38" height="38" alt="" /> ThreadWarp</h1>
 
-<p align="center"><strong>在 Antigravity 长对话里续读、查原话、整理待办。</strong></p>
+<p align="center"><strong>在 Antigravity 里续读长对话、查原话</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-mac-v0.9.0.zip"><strong>Mac 下载</strong></a> ·
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip"><strong>Windows 下载</strong>（预览）</a> ·
-  <a href="#试用七轮样例">试用样例</a> ·
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-mac-v0.9.0.zip"><strong>Mac</strong></a>&ensp;
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.9.0/conversation-recap-windows-v0.9.0.zip"><strong>Windows 预览</strong></a>&ensp;
+  <a href="#试用七轮样例">试用</a>&ensp;
   <a href="README_EN.md">English</a>
 </p>
 
-<p align="center"><img src="docs/images/workflow.png" width="100%" alt="第 6 轮摘要里的 P99 数字和原文高亮相互对应，原文还说明生产环境尚未验证" /></p>
+<p align="center"><picture><source media="(max-width: 560px)" srcset="docs/images/workflow-mobile.png" /><img src="docs/images/workflow.png" width="100%" alt="第 6 轮摘要里的 P99 数字和原文高亮相互对应，原文还说明生产环境尚未验证" /></picture></p>
 
-**“加完索引，线上到底快了多少？”** 在这段[七轮排障样例](scripts/preview.mjs)里，第 6 轮写着 P99 从 **1840 毫秒降至 190 毫秒**。点蓝色数字查看原句，下一句是 **“生产环境尚未验证。”** 这组样例数字只说明当时的测试结果。
+**“加完索引，线上到底快了多少？”** [七轮样例](scripts/preview.mjs)里，测试时的 P99 从 **1840 毫秒降至 190 毫秒**。点蓝色数字核对原文，下一句是 **“生产环境尚未验证。”**
 
 ThreadWarp 只读当前会话或手动选择的日志。逐轮摘要、原文查找、决定清单、续读和导出都在本机完成。**无需调用模型就能用。**
 
-## 第 4 轮之后，发生了什么？
+## 从第 4 轮接着读
 
 在第 4 轮点 **标记已读**，或按 `B`。卡片和轮次导航会显示蓝色「已读至此」，下一轮前多一条「从这里续读」分界线。回来后按 `R` 继续第 5 轮，或点 **查看变化**，先读一遍新增问答和决定。
 
@@ -116,6 +116,15 @@ node scripts/preview.mjs
 
 - **先试，再读自己的记录**　双击 `Preview.cmd` 打开七轮样例。双击 `Read.cmd` 选择本机的 `transcript_full.jsonl`，查原句、看决定、导出交接简报。只读这份文件的快照，重开后可见新内容。
 - **装进客户端**　有官方 Windows `agy` 时，用 `Status.cmd` 检查，`Install.cmd` 注册，保留目录，用 `Restore.cmd` 恢复。Windows 仍为预览版，客户端内的侧栏显示和授权流程待实测。
+
+<details>
+<summary><strong>Windows 实拍　从文件读到第 4 轮，接着看 3 轮变化</strong></summary>
+
+<p align="center"><img src="docs/images/windows-reader.png" width="720" alt="Windows 独立浏览器只读快照，列出三轮新增的原话、决定和待跟进内容" /></p>
+
+点左上角的「只读快照」可核对日志类型。已读和收藏只在这次标签页有效，关闭前用「导出」保存 Markdown。Windows 预览不调用模型，也不提供 Mac 的增强模式和应用内更新。
+
+</details>
 
 <details>
 <summary><strong>交给本机 Agent 安装 Mac 版</strong></summary>
