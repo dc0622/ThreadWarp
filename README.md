@@ -126,6 +126,8 @@ node scripts/preview.mjs
 
 <p align="center"><img src="docs/images/windows-reader.png" width="720" alt="Windows 独立浏览器只读快照，列出三轮新增的原话、决定和待跟进内容" /></p>
 
+上图里，续读区的 **2 轮待跟进** 只算第 4 轮之后。下方的 **待跟进 3** 还包括第 1 轮的审计日志。点 **只看新增**，两处就会对齐。
+
 点「只读快照」核对日志类型。阅读器不会自动重读。换文件或原文件被替换时，用 `Read.cmd` 重新选择。已读和收藏只在这个标签页有效，关闭前可导出 Markdown。Windows 预览不调用模型，也不提供 Mac 的增强模式和应用内更新。
 
 </details>

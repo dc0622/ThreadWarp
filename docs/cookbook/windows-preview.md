@@ -49,6 +49,8 @@
 
 <p align="center"><img src="../images/windows-reader.png" width="720" alt="Windows 浏览器中的只读快照，第 4 轮已读，后面有三轮未读和两轮待跟进" /></p>
 
+续读卡片只统计未读的 2 轮待跟进。下方「待跟进 3」还包含第 1 轮，点「只看新增」即可对齐。
+
 ## 轻量套件的安装与恢复
 
 1. 从 [Google 官网](https://antigravity.google/download/)安装 Windows 桌面端和[官方 CLI](https://antigravity.google/docs/getting-started/?tab=cli)。安装器只使用 `%LOCALAPPDATA%\agy\bin\agy.exe`。先检查状态。安装或恢复时，核对提示后输入 `y` 确认，直接回车可取消。已停用、内容被改动或版本未知的插件不会被覆盖。

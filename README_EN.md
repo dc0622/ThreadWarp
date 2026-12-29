@@ -126,6 +126,8 @@ Current version 0.10.0 · [Release and SHA-256](https://github.com/dc0622/Thread
 
 <p align="center"><img src="docs/images/windows-reader.png" width="720" alt="An offline snapshot in a Windows browser with three unread turns and two follow-ups" /></p>
 
+In the screenshot, **2 轮待跟进** counts the follow-ups after turn 4. **待跟进 3** also includes the audit log question from turn 1. Click **只看新增** to restrict the list to the unread turns.
+
 Click 只读快照 to check the log type. Refresh is manual. Use `Read.cmd` to select a different file or reopen a replaced file. Stars and progress belong to this tab. Export Markdown before closing it. The Windows preview runs locally, without AI, Mac enhanced mode or in-app updates.
 
 </details>
