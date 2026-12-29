@@ -18,6 +18,7 @@ const baselines = Object.entries({
   '0.8.0':'42a912eca953f89aa89cae3147efc62a6a38194587669fb78494ad82f37b0ea7',
   '0.9.0':'24138cde65793a8ad55aa876dbf9c6eae199e39def74de145501d75eafaad4b9',
   '0.10.0':'e803e98fb9e54e55c8a942309ea3b07f1f619e5a3aa2a84bcd0bfc5f671c4bb8',
+  '0.11.0':'4b4d4b9c7fb0f42365fa7d10ecf3f29c29c2acb41b52e27a2f968287ead7475f',
 }).map(([version,sha256])=>({version,sha256,file:plugin+'-v'+version+'.zip'}));
 const script = fileURLToPath(import.meta.url);
 

@@ -1,6 +1,6 @@
 # ThreadWarp 正式版发布清单
 
-从完整 Git 仓库根目录执行。构建环境和人工验收范围见[维护手册](../../MAINTAINING.md)。任一步失败先停止发布，修复后用同一份源码重跑受影响的检查。
+在完整 Git 仓库根目录执行。环境与人工验收见[维护手册](../../MAINTAINING.md)。任一步失败先停止发布，修复后用同一份源码重跑受影响的检查。
 
 ## 1. 准备版本
 
@@ -10,7 +10,7 @@
 node scripts/prepare-next.mjs "${NEXT_VERSION:?请设置目标版本号}"
 ```
 
-核对无误后写入并审阅变更。
+核对后写入并审阅。
 
 ```sh
 node scripts/prepare-next.mjs "${NEXT_VERSION:?请设置目标版本号}" --write &&
@@ -18,7 +18,9 @@ git diff --check &&
 git diff
 ```
 
-仅在 [CHANGELOG.md](../../CHANGELOG.md) 首个二级标题下记录新版本变化。核对中英文首页的版本、下载链接和截图。保留旧包与恢复备份，选用没有历史产物的 `dist/` 目录。
+对照上版 `SHA256SUMS` 校验已下载的标准 ZIP，将压缩包摘要追加到 [Windows CI](../../scripts/windows/check-native.mjs) 的 `baselines`。安装目录指纹由版本工具另算。
+
+仅在 [CHANGELOG.md](../../CHANGELOG.md) 首个二级标题下记录新版本变化。核对中英文首页的版本、下载链接和截图。保留旧包和备份，使用全新的 `dist/` 目录。
 
 ## 2. 准备依赖并运行隔离检查
 
@@ -79,7 +81,7 @@ git rev-parse HEAD
 
 核对该提交的 **Verify ThreadWarp**，确认 Ubuntu 两个 Node 版本和 Windows 作业均通过。
 
-Windows 作业接收 Ubuntu 构建的标准包、两种 Windows 包和清单。核对 `win32` 六组用例、运行时签名、命令行启停、选取和取消、双页刷新、进度恢复、下载取消与重试、简报与草稿下载、模型和页面外部请求为零、三个旧版的 CLI 升级与恢复。比对 ZIP 摘要，差异须逐项排查。按[Windows 预览说明](windows-preview.md)单独记录宿主验证范围。
+Windows 作业接收 Ubuntu 构建的标准包、两种 Windows 包和清单。核对 `win32` 六组用例、运行时签名、命令行启停、选取和取消、双页刷新、进度恢复、下载取消与重试、简报与草稿下载、模型和页面外部请求为零、每个已登记 Windows 旧版的 CLI 升级与恢复。比对 ZIP 摘要，差异须逐项排查。按[Windows 预览说明](windows-preview.md)单独记录宿主验证范围。
 
 确认提交与验收源码一致后在干净工作树创建带注释标签。
 

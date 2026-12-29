@@ -273,7 +273,7 @@ def check(base, node_zip=None):
     for entry in baselines:
         assert entry['file'] == f"conversation-recap-sidecar-v{entry['version']}.zip"
         assert re.fullmatch(r'[a-f0-9]{64}', entry['sha256'])
-    for baseline in ['0.8.0','0.9.0','0.10.0']:
+    for baseline in ['0.8.0','0.9.0','0.10.0','0.11.0']:
         assert baseline in upgrades and upgrades[baseline].encode() in inputs['scripts/manage.mjs']
     counts = {
         'standard': unpack(standard, '', packed, set(), base/'standard'),

@@ -3,7 +3,7 @@
 <p align="center"><strong>Resume long Antigravity chats</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-mac-v0.11.0.zip"><strong>Mac&nbsp;sidebar</strong></a>&emsp;<a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-windows-portable-x64-v0.11.0.zip"><strong>Windows&nbsp;x64&nbsp;reader</strong></a><br />
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-mac-v0.12.0.zip"><strong>Mac&nbsp;sidebar</strong></a>&emsp;<a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-portable-x64-v0.12.0.zip"><strong>Windows&nbsp;x64&nbsp;reader</strong></a><br />
   <a href="#try-the-seven-turn-example">Offline&nbsp;demo</a>&ensp;·&ensp;<a href="#install-and-update">Install</a>&ensp;·&ensp;<a href="README.md">中文</a>
 </p>
 
@@ -50,9 +50,9 @@ With **只看新增** selected, the header, right toolbar, model picker and quic
 
 ## Try the seven-turn example
 
-**Windows x64**　Extract the [portable reader](https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-windows-portable-x64-v0.11.0.zip) and double-click **Preview.cmd**. The runtime is included. No account or plugin setup is required.
+**Windows x64**　Extract the [portable reader](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-portable-x64-v0.12.0.zip) and double-click **Preview.cmd**. The runtime is included. No account or plugin setup is required.
 
-**From source**　Use [Node.js](https://nodejs.org/) 22.4 or later. We recommend 24 LTS. Unpack the [source ZIP](https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-source-v0.11.0.zip) and run this from the directory containing `scripts`.
+**From source**　Use [Node.js](https://nodejs.org/) 22.4 or later. We recommend 24 LTS. Unpack the [source ZIP](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-source-v0.12.0.zip) and run this from the directory containing `scripts`.
 
 ```sh
 node scripts/preview.mjs
@@ -109,18 +109,18 @@ Follow-up drafts use Markdown only. Hiding the conversation ID changes only the 
 
 ## Install and update
 
-Current version 0.11.0 · [Release and SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.11.0) · [Mac installation and recovery](安装说明.md) · [Agent installation](docs/INSTALL_AGENT.md)
+Current version 0.12.0 · [Release and SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.12.0) · [Mac installation and recovery](安装说明.md) · [Agent installation](docs/INSTALL_AGENT.md)
 
 **macOS** requires the Antigravity desktop app, the official `agy` CLI and Node.js 22.4 or newer. No administrator access or npm dependencies are required.
 
-1. Download the [Mac kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-mac-v0.11.0.zip). Check it against the matching `SHA256SUMS`, unzip it to a permanent directory and double-click **安装 ThreadWarp.command**. Keep the folder for recovery.
+1. Download the [Mac kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-mac-v0.12.0.zip). Check it against the matching `SHA256SUMS`, unzip it to a permanent directory and double-click **安装 ThreadWarp.command**. Keep the folder for recovery.
 2. Look for ThreadWarp under **Plugins → Installed**. If prompted, check the permissions before choosing **⋮ → Enable**. Open an existing conversation and use the toolbar or plugin menu.
 3. For an existing installation, click 更新. If an older version keeps reporting an incomplete update, use the latest Mac kit once. Save your drafts, let replies finish, quit with `⌘Q` and reopen.
 
 **Windows preview**　Choose one download. [Verify its SHA-256](docs/cookbook/windows-preview.md) and extract everything into a new local folder.
 
-- **Read in your browser.** The [x64 portable reader](https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-windows-portable-x64-v0.11.0.zip) includes Node.js and weighs about 33 MiB. Use `Preview.cmd` for the example or `Read.cmd` to choose a local `transcript_full.jsonl`. Click **刷新文件** to check for replies. The previous snapshot stays available if reading fails.
-- **Already have Node.js or want to register the plugin?** The [lightweight kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-windows-v0.11.0.zip) is under 1 MiB and has the same reading tools. With the official Windows `agy`, use `Status.cmd` to check, `Install.cmd` to register and `Restore.cmd` in the same folder to roll back. In-app permission prompts and display still need verification.
+- **Read in your browser.** The [x64 portable reader](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-portable-x64-v0.12.0.zip) includes Node.js and weighs about 33 MiB. Use `Preview.cmd` for the example or `Read.cmd` to choose a local `transcript_full.jsonl`. Click **刷新文件** to check for replies. The previous snapshot stays available if reading fails.
+- **Already have Node.js or want to register the plugin?** The [lightweight kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-v0.12.0.zip) is under 1 MiB and has the same reading tools. With the official Windows `agy`, use `Status.cmd` to check, `Install.cmd` to register and `Restore.cmd` in the same folder to roll back. In-app permission prompts and display still need verification.
 
 <details>
 <summary><strong>Windows preview · Read the three turns after your marker</strong></summary>

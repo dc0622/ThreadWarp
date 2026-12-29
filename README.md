@@ -3,7 +3,7 @@
 <p align="center"><strong>给 Antigravity 长对话加一条已读线</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-mac-v0.11.0.zip"><strong>Mac&nbsp;侧栏</strong></a>&emsp;<a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-windows-portable-x64-v0.11.0.zip"><strong>Windows&nbsp;x64&nbsp;阅读器</strong></a><br />
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-mac-v0.12.0.zip"><strong>Mac&nbsp;侧栏</strong></a>&emsp;<a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-portable-x64-v0.12.0.zip"><strong>Windows&nbsp;x64&nbsp;阅读器</strong></a><br />
   <a href="#试用七轮样例">离线试用</a>&ensp;·&ensp;<a href="#安装与更新">安装与校验</a>&ensp;·&ensp;<a href="README_EN.md">English</a>
 </p>
 
@@ -50,9 +50,9 @@ Mac 原生侧栏支持按需 AI 复盘。一句话就能看明白的结果，直
 
 ## 试用七轮样例
 
-**Windows x64**　解压 [便携阅读器](https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-windows-portable-x64-v0.11.0.zip)，双击 **Preview.cmd**。无需预装 Node.js、登录或注册插件。
+**Windows x64**　解压 [便携阅读器](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-portable-x64-v0.12.0.zip)，双击 **Preview.cmd**。无需预装 Node.js、登录或注册插件。
 
-**从源码试用**　安装 [Node.js](https://nodejs.org/) 22.4 或以上，推荐 24 LTS。下载[源码包](https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-source-v0.11.0.zip)解压，在含 `scripts` 的目录运行。
+**从源码试用**　安装 [Node.js](https://nodejs.org/) 22.4 或以上，推荐 24 LTS。下载[源码包](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-source-v0.12.0.zip)解压，在含 `scripts` 的目录运行。
 
 ```sh
 node scripts/preview.mjs
@@ -109,18 +109,18 @@ node scripts/preview.mjs
 
 ## 安装与更新
 
-当前版本 0.11.0 · [发布说明和 SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.11.0) · [Mac 安装与恢复](安装说明.md) · [Agent 安装指南](docs/INSTALL_AGENT.md)
+当前版本 0.12.0 · [发布说明和 SHA-256](https://github.com/dc0622/ThreadWarp/releases/tag/v0.12.0) · [Mac 安装与恢复](安装说明.md) · [Agent 安装指南](docs/INSTALL_AGENT.md)
 
 **macOS**　准备 Antigravity 桌面端、官方 `agy` 和 Node.js 22.4 以上。无需管理员权限或安装 npm 依赖。
 
-1. 下载 [Mac 安装包](https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-mac-v0.11.0.zip)，核对同版 `SHA256SUMS`。解压到长期保留的目录，双击 **安装 ThreadWarp.command**，保留文件夹用于恢复。
+1. 下载 [Mac 安装包](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-mac-v0.12.0.zip)，核对同版 `SHA256SUMS`。解压到长期保留的目录，双击 **安装 ThreadWarp.command**，保留文件夹用于恢复。
 2. 在 **Plugins → Installed** 查找 ThreadWarp。如需授权，核对权限后从 **⋮ → Enable** 启用。打开已有会话，从工具栏或插件菜单进入侧栏。
 3. 已安装用户可点侧栏「更新」。旧版若反复提示更新未完成，用新版 Mac 包手动升级一次。保存草稿，等回复结束，再按 `⌘Q` 完全退出并重开。
 
 **Windows 预览**　按用途选一个包，按[Windows 指南](docs/cookbook/windows-preview.md)核对 SHA-256 后完整解压到新目录。
 
-- **只想读对话**　选 [x64 便携版](https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-windows-portable-x64-v0.11.0.zip)，约 33 MiB。双击 `Preview.cmd` 看样例，或用 `Read.cmd` 选择本机的 `transcript_full.jsonl`。点 **刷新文件** 看新回复，失败时保留上次内容。
-- **已装 Node.js 或要注册插件**　选 [轻量套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-windows-v0.11.0.zip)，不足 1 MiB。它有相同的阅读功能。配合官方 Windows `agy`，可用 `Status.cmd` 检查、`Install.cmd` 注册、`Restore.cmd` 恢复。客户端内的授权和侧栏显示待实测。
+- **只想读对话**　选 [x64 便携版](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-portable-x64-v0.12.0.zip)，约 33 MiB。双击 `Preview.cmd` 看样例，或用 `Read.cmd` 选择本机的 `transcript_full.jsonl`。点 **刷新文件** 看新回复，失败时保留上次内容。
+- **已装 Node.js 或要注册插件**　选 [轻量套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-v0.12.0.zip)，不足 1 MiB。它有相同的阅读功能。配合官方 Windows `agy`，可用 `Status.cmd` 检查、`Install.cmd` 注册、`Restore.cmd` 恢复。客户端内的授权和侧栏显示待实测。
 
 <details>
 <summary><strong>Windows 实拍　从文件读到第 4 轮，接着看 3 轮变化</strong></summary>
