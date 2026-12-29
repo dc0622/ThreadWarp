@@ -134,6 +134,8 @@ node scripts/preview.mjs
 - **只想读对话**　选 [x64 便携版](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-portable-x64-v0.12.0.zip)，约 33 MiB。双击 `Preview.cmd` 看样例，或用 `Read.cmd` 选择本机的 `transcript_full.jsonl`。等回复时可勾选 **变动提醒**。看到「有变动」，点 **刷新文件** 才会重读，失败时保留上次内容。
 - **已装 Node.js 或要注册插件**　选 [轻量套件](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-v0.12.0.zip)，不足 1 MiB。它有相同的阅读功能。配合官方 Windows `agy`，可用 `Status.cmd` 检查、`Install.cmd` 注册、`Restore.cmd` 恢复。客户端内的授权和侧栏显示待实测。
 
+**打不开选文件窗口？** 在解压目录运行 `.\Read.cmd --prompt`，等提示后再粘贴完整路径，按回车。复制打印的地址到本机浏览器。路径可能留在终端窗口。
+
 <details>
 <summary><strong>Windows 实拍　从文件读到第 4 轮，接着看 3 轮变化</strong></summary>
 

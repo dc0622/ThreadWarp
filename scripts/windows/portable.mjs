@@ -33,7 +33,8 @@ async function checkKit() {
 
 const args=process.argv.slice(2),[action,flag]=args;
 const check=args.length===2 && flag==='--check';
-if(!['preview','read'].includes(action) || (args.length>1 && flag!=='--no-open' && !check)) {
+const prompt=action==='read' && args.length===2 && flag==='--prompt';
+if(!['preview','read'].includes(action) || (args.length>1 && flag!=='--no-open' && !check && !prompt)) {
   console.error('请使用 Preview.cmd 或 Read.cmd。');
   process.exitCode=2;
 } else {

@@ -134,6 +134,8 @@ Current version 0.12.0 · [Release and SHA-256](https://github.com/dc0622/Thread
 - **Read in your browser.** The [x64 portable reader](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-portable-x64-v0.12.0.zip) includes Node.js and weighs about 33 MiB. Use `Preview.cmd` for the example or `Read.cmd` to choose a local `transcript_full.jsonl`. Enable **变动提醒** to flag file changes. Click **刷新文件** to read replies. Failed reads keep the previous snapshot.
 - **Already have Node.js or want to register the plugin?** The [lightweight kit](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-v0.12.0.zip) is under 1 MiB and has the same reading tools. With the official Windows `agy`, use `Status.cmd` to check, `Install.cmd` to register and `Restore.cmd` in the same folder to roll back. In-app permission prompts and display still need verification.
 
+**File picker unavailable?** Run `.\Read.cmd --prompt` from the extracted folder. Wait for the prompt, paste the full path and press Enter. Open the printed address in a local browser. The path may remain in your terminal scrollback.
+
 <details>
 <summary><strong>Windows preview · Read the three turns after your marker</strong></summary>
 

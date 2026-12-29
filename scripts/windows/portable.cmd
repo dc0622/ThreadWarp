@@ -3,6 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 set "TW_CHECK="
 if /i "%~1"=="--check" set "TW_CHECK=--check"
 if /i "%~1"=="--no-open" set "TW_CHECK=--no-open"
+if /i "%~1"=="--prompt" set "TW_CHECK=--prompt"
 if not "%~1"=="" if not defined TW_CHECK exit /b 2
 if not "%~2"=="" if not "%TW_CHECK%"=="--no-open" exit /b 2
 if not "%~3"=="" exit /b 2

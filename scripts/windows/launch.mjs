@@ -23,7 +23,8 @@ async function main(args) {
   const [action,flag]=args;
   const reader=action==='read' || action==='preview';
   const check=args.length===2 && flag==='--check';
-  if(!actions.has(action) || (args.length>1 && !(reader && flag==='--no-open') && !check))
+  const prompt=action==='read' && args.length===2 && flag==='--prompt';
+  if(!actions.has(action) || (args.length>1 && !(reader && flag==='--no-open') && !check && !prompt))
     throw Error('入口参数无效。请使用解压后的启动文件。');
   const kit=inspectKit(root);
   if(check) {

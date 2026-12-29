@@ -39,7 +39,7 @@ function verifyKit(kit) {
     /^export const release_(\d+)_(\d+)_(\d+)='([0-9a-f]{64})';\r?$/gm)) {
     if(+major || +minor>=8)prior[[major,minor,patch].join('.')]=hash;
   }
-  for(const baseline of ['0.8.0','0.9.0','0.10.0']) assert(prior[baseline]);
+  for(const baseline of ['0.8.0','0.9.0','0.10.0','0.11.0']) assert(prior[baseline]);
   expected.set('windows-upgrades.json',Buffer.from(JSON.stringify(prior,null,2)+'\n'));
   const list=prefix=>fs.readdirSync(join(kit,prefix),{withFileTypes:true}).flatMap(entry=>{
     assert(entry.isFile() || entry.isDirectory(),'Unexpected link in kit');
@@ -961,18 +961,20 @@ async function testRefresh(startReader,rows,file) {
 
 // Keep the shipped entry process alive for the existing browser tests.
 // The URL stays local to this test. A pipe replaces the user's console.
-async function commandView(kit,file='') {
+async function commandView(kit,file='',prompt=false) {
   const title=file?'Read':'Preview',portable=fs.existsSync(join(kit,'reader.json'));
   const script='scripts/windows/'+(portable?'portable':'launch')+'.mjs';
-  const args=win?['/d','/v:off','/c',title+'.cmd','--no-open',...(file?['"%TW_FIXTURE%"']:[])]:
-    [script,title.toLowerCase(),'--no-open',...(file?[file]:[])];
+  const flag=prompt?'--prompt':'--no-open',arg=file && !prompt;
+  const args=win?['/d','/v:off','/c',title+'.cmd',flag,...(arg?['"%TW_FIXTURE%"']:[])]:
+    [script,title.toLowerCase(),flag,...(arg?[file]:[])];
   const child=spawn(win?process.env.ComSpec:process.execPath,args,{
     cwd:kit,windowsHide:true,windowsVerbatimArguments:win,
-    env:win && file?{...process.env,TW_FIXTURE:file}:process.env});
+    env:win && arg?{...process.env,TW_FIXTURE:file}:process.env});
   let output='',failure;
   child.stdout.setEncoding('utf8').on('data',s=>{output+=s;});
   child.stderr.resume();
   child.stdin.on('error',error=>{failure=error;});
+  if(prompt)child.stdin.write('"'+file+'"\r\n');
   const exited=new Promise(resolve=>{
     child.once('error',error=>{failure=error;});
     child.once('close',(code,signal)=>resolve([code,signal]));
@@ -1000,10 +1002,11 @@ async function commandView(kit,file='') {
         assert(health.readOnly && !health.inferenceEnabled && health.networkCallsMade===0 && health.version===version);
         assert(compat.offlineReader && !compat.native && compat.snapshot===Boolean(file));
         if(file)assert(!output.includes(basename(file)));
+        if(prompt)assert(guide.includes('空行取消') && guide.includes('完整路径'));
         return {url,close:async()=>{
           await close();
           await assert.rejects(request('health'),e=>e.cause?.code==='ECONNREFUSED');
-          console.log(JSON.stringify({entry:title,portable,cmd:win,firstResponse:true,cleanShutdown:true,
+          if(!prompt)console.log(JSON.stringify({entry:title,portable,cmd:win,firstResponse:true,cleanShutdown:true,
             stop:file?'enter':'eof'}));
         }};
       }
@@ -1011,6 +1014,30 @@ async function commandView(kit,file='') {
     }
     throw Error(title+' never printed a local reader URL');
   } catch(error) {await close();throw error;}
+}
+
+// Feed the quoted Explorer path to stdin only. The path must not be
+// parsed by the command shell or supplied via a fixture variable.
+async function testPrompt(kit,file) {
+  const portable=fs.existsSync(join(kit,'reader.json'));
+  const args=win?['/d','/v:off','/c','Read.cmd','--prompt']:
+    ['scripts/windows/'+(portable?'portable':'launch')+'.mjs','read','--prompt'];
+  const ask=input=>execFileSync(win?process.env.ComSpec:process.execPath,args,
+    {input,cwd:kit,encoding:'utf8',stdio:'pipe',windowsHide:true,timeout:15000});
+  const cancel=ask('\r\n');
+  assert(cancel.includes('已取消') && !cancel.includes('127.0.0.1'));
+  assert.throws(()=>ask(basename(file)+'\r\n'),e=>e.status===1 &&
+    e.stderr.includes('完整路径') && !e.stderr.includes(basename(file)) && !e.stdout.includes('127.0.0.1'));
+  const view=await commandView(kit,file,true);
+  try {
+    const {request}=session(view.url);
+    const {recap}=await request('recap');
+    assert.equal(recap.turnSummaries.length,7);
+    const {hits}=await request('original',{fingerprint:recap.fingerprint,search:quote});
+    assert.deepEqual(hits.map(hit=>hit.turnIndex),[6]);
+  } finally {await view.close();}
+  console.log(JSON.stringify({promptedRead:true,portable,cmd:win,quotedPath:true,cancel:true,
+    relativeRejected:true,verifiedTurn:6,cleanShutdown:true}));
 }
 
 function splitCharacterRow(row) {
@@ -1072,6 +1099,9 @@ export async function testReader(kit) {
   };
   const before=identity(file);
   assert.deepEqual(identity(canonical),before);
+  await testPrompt(kit,file);
+  assert.deepEqual(identity(file),before);
+  assert.equal(fs.readFileSync(file,'utf8'),rows);
   // Same file identity and depth, even a short-looking name, are insufficient
   // if a parent directory is a junction. Test the production reader as well.
   const link=join(homedir(),'ALIAS~1'),throughLink=join(link,fullName);

@@ -20,7 +20,10 @@ https://nodejs.org/  无需 npm install 或管理员权限。
 可选命令行模式（只打印本机地址，按回车停止）
   Preview.cmd --no-open
   Read.cmd --no-open "D:\记录\transcript_full.jsonl"
-文件路径可能进入终端历史，介意时请直接双击 Read.cmd。
+  Read.cmd --prompt
+--no-open 后的路径可能进入命令历史。若选文件窗口打不开，请从解压目录打开命令提示符，
+运行 Read.cmd --prompt。看到提示后粘贴文件完整路径（可含双引号），按回车确认。
+空行取消。路径不进启动参数，但可能显示在终端窗口。
 
 浏览器未自动打开时，复制窗口中的 127.0.0.1 地址。仅在可信电脑使用，不要共享地址。
 Ctrl+F 查原句，B 标记已读，R 继续，P 收藏。点待跟进轮数，再点「选问题」挑出要追问的事项。
@@ -72,4 +75,8 @@ Registration does not guarantee that your desktop build will show the pane.
 
 To open the local URL yourself, run Preview.cmd --no-open or
 Read.cmd --no-open "D:\logs\transcript_full.jsonl". Press Enter to stop.
-File paths may appear in shell history. Double-click Read.cmd to use the picker.
+Paths passed to --no-open may appear in shell history. To enter a path without the
+file picker or a command argument, run Read.cmd --prompt in Command Prompt from
+the extracted folder. At the prompt, paste one full .jsonl path, with or without
+double quotes. Press Enter. Leave the line blank to cancel. Terminal scrollback
+may still contain the path. Open the printed local URL and press Enter to stop.

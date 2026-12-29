@@ -6,7 +6,8 @@ import {execFileSync,spawn} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {lstatSync,mkdtempSync,realpathSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {basename,extname,join,relative,resolve} from 'node:path';
+import {basename,extname,isAbsolute,join,relative,resolve} from 'node:path';
+import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {MAX_TRANSCRIPT_BYTES,readSafeFileUtf8} from '../../plugin/sidecars/recap_pane/lib/paths.mjs';
 import {parseTranscriptText} from '../../plugin/sidecars/recap_pane/lib/transcript.mjs';
@@ -164,27 +165,44 @@ function chooseLog() {
     return execFileSync(exe,['-NoLogo','-NoProfile','-STA','-Command',dialog],
       {encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,maxBuffer:256*1024});
   } catch {
-    throw new ReaderError('无法打开文件选择器。可在解压目录运行 .\\Read.cmd --no-open "本地日志路径"，路径可能留在终端历史中。');
+    throw new ReaderError('无法打开文件选择器。请在解压目录运行 .\\Read.cmd --prompt，看到提示后粘贴本机日志完整路径。');
   }
 }
 
 // CLI mode explicitly supplies the file. With no options, double-clicking
 // Read still opens the native picker and Preview still opens the sample.
-export function runEntry(action,args) {
+export async function runEntry(action,args) {
   const preview=action==='preview';
   if (!args.length) return runReader({preview});
-  if (args[0]!=='--no-open' || (preview ? args.length!==1 : args.length!==2 || !args[1]))
-    throw new ReaderError('用法：Preview.cmd --no-open 或 Read.cmd --no-open "本地日志路径"。');
-  return runReader({preview,file:args[1],open:false,stopOnInput:true});
+  const prompt=action==='read' && args.length===1 && args[0]==='--prompt';
+  if (!prompt && (args[0]!=='--no-open' || (preview ? args.length!==1 : args.length!==2 || !args[1])))
+    throw new ReaderError('用法：Preview.cmd --no-open、Read.cmd --prompt 或 Read.cmd --no-open "本地日志路径"。');
+  // Keep a single line reader across startup and shutdown. In particular a
+  // split CRLF after the path is one Enter, not a request to close the view.
+  const input=createInterface({input:process.stdin,terminal:false,crlfDelay:Infinity});
+  const lines=input[Symbol.asyncIterator]();
+  let file=args[1];
+  try {
+    if(prompt) {
+      console.log('粘贴本机 .jsonl 完整路径后按回车，可保留双引号。空行取消。路径可能留在终端窗口。');
+      const text=(await lines.next()).value?.trim();
+      if(!text) { input.close();console.log('已取消选择。');return; }
+      file=text.replace(/^"([^"]+)"$/,'$1');
+      if(!isAbsolute(file) || file.length>32767 || /["\0]/.test(file) ||
+         (process.platform==='win32' && !/^[a-z]:[\\/]/i.test(file)))
+        throw new ReaderError('请输入一份本机日志的完整路径。');
+    }
+    await runReader({preview,file,open:false,lines});
+  } catch(error) {input.close();throw error;}
 }
 
-export async function runReader({preview=false,file='',open=true,stopOnInput=false}={}) {
+export async function runReader({preview=false,file='',open=true,lines=null}={}) {
   process.env.RECAP_DISABLE_OS_CLIPBOARD='1';
   const path=preview?'':file||chooseLog();
   if(!preview && !path) {console.log('已取消选择。');return;}
   const view=preview?await startPreview({windowsKit:true,timed:true}):await startReader(path,{timed:true});
   const stop=()=>{
-    if (stopOnInput) process.stdin.pause();
+    if (lines) process.stdin.pause();
     void view.close().catch(()=>{process.exitCode=1;});
   };
   process.once('SIGINT',stop);
@@ -196,14 +214,12 @@ export async function runReader({preview=false,file='',open=true,stopOnInput=fal
   console.log(open && process.platform==='win32'
     ?'浏览器没自动打开？请复制下方完整地址到本机浏览器。勿分享此地址。'
     :'请在本机浏览器打开下方完整地址。勿分享此地址。');
-  if (stopOnInput) {
+  if (lines) {
     console.log('也可按回车或关闭标准输入结束。');
-    const input=process.stdin;
-    input.on('data',chunk=>{if (/[\r\n]/.test(chunk)) stop();});
-    input.once('end',stop).once('error',stop);
+    void lines.next().then(stop,stop);
     // The HTTP server owns the lifetime. An open console or pipe must not
     // keep the process alive once the shared 30-minute deadline is reached.
-    input.unref?.();
+    process.stdin.unref?.();
   }
   console.log(view.url);
   if(open && process.platform==='win32') {

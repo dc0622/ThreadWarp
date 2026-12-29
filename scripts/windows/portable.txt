@@ -18,7 +18,10 @@ ThreadWarp  |  Windows x64 便携阅读器  /  Portable Reader
 可选命令行模式（只打印本机地址，按回车停止）
   Preview.cmd --no-open
   Read.cmd --no-open "D:\记录\transcript_full.jsonl"
-文件路径可能进入终端历史，介意时请直接双击 Read.cmd。
+  Read.cmd --prompt
+--no-open 后的路径可能进入命令历史。若选文件窗口打不开，请从解压目录打开命令提示符，
+运行 Read.cmd --prompt。看到提示后粘贴文件完整路径（可含双引号），按回车确认。
+空行取消。路径不进启动参数，但可能显示在终端窗口。
 
 按 Ctrl+F 查原话，B 标记已读，R 继续，P 收藏。
 在「导出」选范围，点「下载离线网页」。双击 .html 阅读，按 Ctrl+P 打印。分享前请核对正文。
@@ -58,4 +61,8 @@ See runtime\LICENSE for Node.js and third-party notices, and LICENSE.md for Thre
 
 To open the local URL yourself, run Preview.cmd --no-open or
 Read.cmd --no-open "D:\logs\transcript_full.jsonl". Press Enter to stop.
-File paths may appear in shell history. Double-click Read.cmd to use the picker.
+Paths passed to --no-open may appear in shell history. To enter a path without the
+file picker or a command argument, run Read.cmd --prompt in Command Prompt from
+the extracted folder. At the prompt, paste one full .jsonl path, with or without
+double quotes. Press Enter. Leave the line blank to cancel. Terminal scrollback
+may still contain the path. Open the printed local URL and press Enter to stop.
