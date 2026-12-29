@@ -22,7 +22,7 @@ SCRIPTS = {
     'prepare-next.mjs', 'check-version.mjs', 'doc-images.json', 'test-browser.cjs', 'check-interactions.cjs', 'check-stop.cjs',
     'check-source.mjs', 'check-bridge.mjs', 'check-navigation.cjs', 'check-editorial.mjs', 'check-usage.mjs',
     'recap-cases.mjs', 'plugin-files.json', 'check-paragraphs.mjs', 'check-headline.mjs', 'check-host.mjs', 'check-privacy.mjs', 'check-selection.mjs',
-    'check-updates.mjs', 'check-update-install.mjs', 'check-update-ui.cjs', 'test-shell.cjs',
+    'check-updates.mjs', 'check-update-install.mjs', 'check-update-ui.cjs', 'check-enhanced.mjs', 'check-enhanced-ui.cjs', 'test-shell.cjs',
 }
 IMAGES = {'docs/images/' + name + '.png' for name in
           ('recap', 'search', 'dark', 'keyword-menu', 'source-highlight', 'decisions', 'entry-wide', 'entry-compact', 'update-prompt', 'workflow')}

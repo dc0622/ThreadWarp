@@ -180,6 +180,7 @@ function closePanel() {
 }
 function setPanel(kind,owner) {
   closeKeyword();
+  if (kind) window.__twCloseEnhanced?.();
   smart.panel=kind;
   smart.panelOwner=kind?(owner||document.querySelector('[data-panel="'+kind+'"]')):null;
   const tray=$('tool-panel');
@@ -888,7 +889,8 @@ function installFeatures() {
     } else if ($('drawer').open && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target?.matches('input,textarea,select,[contenteditable=true]')) {
       if (e.key === '[' && !$('drawer-prev')?.disabled) { e.preventDefault(); $('drawer-prev').click(); }
       else if (e.key === ']' && !$('drawer-next')?.disabled) { e.preventDefault(); $('drawer-next').click(); }
-    } else if (!$('drawer').open && !smart.panel && !smart.source && !e.metaKey && !e.ctrlKey && !e.altKey &&
+    } else if (!$('drawer').open && !smart.panel && !smart.source && (!$('enhanced-card') || $('enhanced-card').hidden) &&
+               (!$('update-card') || $('update-card').hidden) && !e.metaKey && !e.ctrlKey && !e.altKey &&
                !e.isComposing && !e.target?.matches('input,textarea,select,[contenteditable=true]')) {
       const k = e.key;
       if (k === '?') {

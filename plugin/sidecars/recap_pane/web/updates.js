@@ -25,6 +25,7 @@ function installUpdateControls() {
   const working=()=>info.state==='checking' || info.state==='installing';
   const canPrompt=()=>!document.hidden && !smart.panel && !smart.source && !smart.job &&
     !smart.fastLoading && !smart.jumpBusy && !$('drawer').open && $('toast').hidden &&
+    (!$('enhanced-card') || $('enhanced-card').hidden) &&
     !document.activeElement?.matches('input,textarea,select,[contenteditable=true]');
   function paint(){
     const focused=document.activeElement;
@@ -84,6 +85,7 @@ function installUpdateControls() {
       clearOffer();
       closePanel();
       closeKeyword();
+      window.__twCloseEnhanced?.();
     }
     owner=button;
     card.toggleAttribute('data-prompt',!button);
@@ -107,6 +109,7 @@ function installUpdateControls() {
     if(restore)target?.focus({preventScroll:true});
     if(defer && !silent)void request(defer,{version:info.latest});
   }
+  window.__twCloseUpdates = () => dismiss(false, '', true);
   function expireOffer(){
     if(!offer)return;
     // Count from the start of the poll. A suspended or slow window cannot
@@ -212,7 +215,9 @@ function installUpdateControls() {
     button.onclick=()=>{if(button.getAttribute('aria-disabled')!=='true')dismiss(true,action);};
   }
   document.addEventListener('click',e=>{
-    if(!card.hidden && !card.contains(e.target) && !entries.some(button=>button.contains(e.target)))dismiss();
+    if(!card.hidden && !card.contains(e.target) && !entries.some(button=>button.contains(e.target))){
+      dismiss(false,'',Boolean($('enhanced-shortcut')?.contains(e.target)));
+    }
   },true);
   document.addEventListener('keydown',e=>{
     if(card.hidden || $('drawer').open)return;

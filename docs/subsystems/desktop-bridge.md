@@ -4,7 +4,7 @@
 
 ## 连接哪个窗口
 
-[启动脚本](../../启动增强模式.command)在系统或个人的应用程序目录查找正式版、Beta 或 Canary。冷启动时指定本机回环地址与随机调试端口。`--check` 只检查连接。其他同机程序也可能访问调试接口，使用条件见[安全说明](../../SECURITY.md)。
+[enhanced.mjs](../../plugin/sidecars/recap_pane/lib/enhanced.mjs) 为 Mac 原生侧栏提供 `/api/enhanced` 控制接口，支持一键切换增强模式（开启或关闭）以及管理个人直启应用 `~/Applications/Antigravity (ThreadWarp).app`。侧栏确认后通过 `lockf` 启动独立后台进程（在 Electron Helper 下注入 `ELECTRON_RUN_AS_NODE=1` 与 `ELECTRON_NO_ASAR=1`），先发 AppleScript 正常退出指令（兜底仅发 `SIGTERM`，绝不 `SIGKILL`），等待旧进程退出再拉起对应渠道客户端；若客户端因未保存弹窗阻止退出，进程自动中止并在 `~/Library/Application Support/ThreadWarp/enhanced-state.json` 记录原因。直启图标仅操作带 `.threadwarp-launcher` 标记的受管目录，拒绝覆写或删除符号链接及非受管应用。[启动脚本](../../启动增强模式.command)保留作命令行与排查兜底，`--check` 只检查连接。其他同机程序也可能访问调试接口，使用条件见[安全说明](../../SECURITY.md)。
 
 [host.mjs](../../plugin/bridge/host.mjs) 从 `DevToolsActivePort` 读取端口。可用 `ANTIGRAVITY_USER_DATA_DIR` 指定用户数据目录，或用 `ANTIGRAVITY_CDP_PORT_FILE` 直接指定端口文件。连接前检查目录和文件权限，按完整目录和应用路径匹配进程，异步执行 `lsof`、`ps` 核对监听地址、进程和应用路径。进程识别也接受 Next、Insiders 的路径，这两种渠道不在启动脚本的查找范围内。
 
@@ -28,4 +28,4 @@
 
 `desktop.status(id)` 通常返回 `available` 和 `connected`。确认磁盘换版并释放入口后，旧进程还返回 `retiredVersion`。诊断原因通过 `desktop.reason(id)` 单独提供给 `/api/compat`。端口可用只表示已找到调试接口，当前会话是否接入要看 `connected`。
 
-[连接与换版测试](../../scripts/check-host.mjs) · [导航测试](../../scripts/check-navigation.cjs) · [客户端升级排查](../cookbook/adapt-antigravity-upgrade.md)
+[连接与换版测试](../../scripts/check-host.mjs) · [增强开关测试](../../scripts/check-enhanced.mjs) · [导航测试](../../scripts/check-navigation.cjs) · [客户端升级排查](../cookbook/adapt-antigravity-upgrade.md)

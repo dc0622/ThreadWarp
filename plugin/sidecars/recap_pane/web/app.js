@@ -1558,4 +1558,5 @@ if(typeof runtimeVersion==='string' && $('runtime-version')){
 }
 installFeatures();
 if(typeof nativeUpdates==='boolean' && nativeUpdates)installUpdateControls();
+if(typeof nativeEnhanced==='boolean' && nativeEnhanced)installEnhancedControls();
 loadIndexAndMaybeRecap({ autoGenerate: !lazyInitMode });

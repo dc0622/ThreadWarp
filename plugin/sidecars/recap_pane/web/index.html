@@ -47,6 +47,7 @@
     <button id="model-label" data-panel="model" type="button" aria-controls="tool-panel">正在识别当前模型</button>
     <div class="engine-actions">
       <span id="completeness-pill" class="pill" hidden></span>
+      <button id="enhanced-shortcut" class="engine-tool" type="button" aria-controls="enhanced-card" aria-expanded="false" title="macOS 增强模式开关" hidden><span class="enh-dot" aria-hidden="true"></span><span>增强模式</span></button>
       <button id="update-shortcut" class="engine-tool" type="button" aria-controls="update-card" aria-expanded="false" title="关于与更新 · GitHub 社区动态" hidden><svg aria-hidden="true"><use href="#ic-refresh"/></svg><span>更新</span></button>
       <button id="btn-export" class="engine-tool" data-panel="export" type="button" aria-controls="tool-panel" title="导出 Markdown、快捷键与环境自检 · ?"><svg><use href="#ic-export"/></svg><span>导出</span></button>
     </div>
@@ -187,6 +188,32 @@
     </div>
     <div id="activity-list" aria-live="polite" aria-atomic="true"></div>
     <div class="activity-foot"><span id="activity-time"></span><a id="activity-link" href="https://github.com/dc0622/ThreadWarp/releases" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">GitHub <svg aria-hidden="true"><use href="#ic-pop"/></svg></a></div>
+  </div>
+</section>
+<section id="enhanced-card" aria-labelledby="enhanced-heading" hidden>
+  <button type="button" id="enhanced-close" aria-label="关闭增强模式设置"><svg aria-hidden="true"><use href="#ic-close"/></svg></button>
+  <div class="about-title"><span class="brand-mark"><svg aria-hidden="true"><use href="#ic-warp"/></svg></span><span id="enhanced-heading">增强模式</span></div>
+  <label class="enh-switch-row" for="enhanced-toggle">
+    <span>
+      <strong id="enhanced-state-label">未开启 · 当前为标准侧栏</strong>
+      <small id="enhanced-state-desc">开启后获得输入框开关、自动跟随模型与跳回主聊天高亮原句。</small>
+    </span>
+    <input id="enhanced-toggle" type="checkbox" role="switch" aria-label="开启或关闭 macOS 增强模式" aria-describedby="enhanced-state-label enhanced-state-desc">
+  </label>
+  <div id="enhanced-confirm" class="enh-confirm" hidden>
+    <p id="enhanced-confirm-text"></p>
+    <div class="enh-confirm-actions">
+      <button type="button" id="enhanced-confirm-run" class="primary-btn">立即重启并开启</button>
+      <button type="button" id="enhanced-confirm-cancel" class="quiet">取消</button>
+    </div>
+  </div>
+  <p id="enhanced-feedback" class="enh-feedback" role="status" aria-live="polite" hidden></p>
+  <div id="enhanced-launcher" class="enh-launcher">
+    <div class="enh-launcher-head">
+      <strong>直启应用图标（可选）</strong>
+      <button type="button" id="enhanced-launcher-btn" class="icon-btn">生成直启图标</button>
+    </div>
+    <p id="enhanced-launcher-desc" class="hint">在 ~/Applications 生成直启图标，以后点它启动默认即为增强模式，无需再手动重启。</p>
   </div>
 </section>
 <section class="choice" id="anchor-menu" aria-label="原文操作" role="dialog" hidden>

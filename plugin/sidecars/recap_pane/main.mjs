@@ -27,6 +27,7 @@ import { connectDesktop, installedVersion } from '../../bridge/host.mjs';
 import { copyLightQuoteWithVerify } from './lib/clipboard.mjs';
 import { createUpdates } from './lib/updates.mjs';
 import { installUpdate, readInstallOutcome } from './lib/install-update.mjs';
+import { createEnhancedController } from './lib/enhanced.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = join(__dirname, 'web');
@@ -49,11 +50,13 @@ function readStaticAsset(asset,nativeUpdates=false) {
     // Use the loaded service's version even when an older window survives an update.
     'const runtimeVersion='+JSON.stringify(VERSION)+';',
     'const nativeUpdates='+JSON.stringify(nativeUpdates)+';',
+    'const nativeEnhanced='+JSON.stringify(nativeUpdates)+';',
     copyLightQuoteWithVerify.toString(),
     modelKey.toString(),
     readFileSync(join(WEB_DIR,'features.js'),'utf8'),
     readFileSync(join(WEB_DIR,'conversation.js'),'utf8'),
     readFileSync(join(WEB_DIR,'updates.js'),'utf8'),
+    readFileSync(join(WEB_DIR,'enhanced.js'),'utf8'),
     readFileSync(asset.file, 'utf8'),
     "})();",
   ].join('\n');
@@ -661,6 +664,7 @@ async function boot() {
       !process.env.SSH_CLIENT && Boolean(process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN);
     const updates=nativeUpdates?createUpdates({current:VERSION,install:installUpdate,installedVersion,readOutcome:readInstallOutcome}):null;
     const desktop=connectDesktop(appDataDir,updates);
+    const enhanced=nativeUpdates?createEnhancedController({desktop,conversationId:hostBoundConvId}):null;
     const service = createRecapService({
       appDataDir, desktop,
       defaultConversationId: hostBoundConvId,
@@ -678,9 +682,30 @@ async function boot() {
 
     app.api('/api/health', () => ({...service.handleHealth(),nativeUpdates}), 'GET');
     if(updates){
-      app.api('/api/update', async data => new sdk.Response(JSON.stringify(await updates.handle(data)), {
-        contentType: 'application/json; charset=utf-8', headers: { 'Cache-Control': 'no-store' },
-      }), 'POST');
+      app.api('/api/update', async data => {
+        let body;
+        try {
+          body = JSON.stringify(await updates.handle(data));
+        } catch {
+          body = JSON.stringify({ ok: false, error: '无法处理更新请求，请稍后重试。' });
+        }
+        return new sdk.Response(body, {
+          contentType: 'application/json; charset=utf-8', headers: { 'Cache-Control': 'no-store' },
+        });
+      }, 'POST');
+    }
+    if(enhanced){
+      app.api('/api/enhanced', async data => {
+        let body;
+        try {
+          body = JSON.stringify(await enhanced.handle(data));
+        } catch {
+          body = JSON.stringify({ ok: false, error: '无法处理增强模式请求，请稍后重试。' });
+        }
+        return new sdk.Response(body, {
+          contentType: 'application/json; charset=utf-8', headers: { 'Cache-Control': 'no-store' },
+        });
+      }, 'POST');
     }
     // Use the SDK's authenticated read/copy requests. Conversation text stays out of URLs.
     for (const [route, read] of [

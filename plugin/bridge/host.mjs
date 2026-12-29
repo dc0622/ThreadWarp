@@ -4,7 +4,7 @@
  * general-purpose page command API or page-directed URLs. Only a fixed update
  * request for a version already offered by the native service can leave here.
  */
-import {lstatSync,readFileSync} from 'node:fs';
+import {lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
 import {execFile,execFileSync} from 'node:child_process';
@@ -55,6 +55,10 @@ export function isTrustedAntigravityExecutable(executable){
   // while strictly confining verification to owned macOS Applications bundles.
   // join(dir, '') strips the separator. Include it in the prefix explicitly.
   const roots=['/Applications/',join(homedir(),'Applications')+'/'];
+  try{
+    const realApps=join(realpathSync(homedir()),'Applications')+'/';
+    if(!roots.includes(realApps))roots.push(realApps);
+  }catch{}
   return roots.some(base=>executable.startsWith(base) &&
     /^Antigravity(?: (?:Beta|Canary|Next|Insiders))?\.app\/Contents\/MacOS\/(?:Antigravity|Electron)$/.test(executable.slice(base.length)));
 }

@@ -1,6 +1,6 @@
 # 侧栏、日志与原文核对
 
-[main.mjs](../../plugin/sidecars/recap_pane/main.mjs) 在 Antigravity 内通过 `sidecar_sdk` 提供页面和接口。服务把本地脚本组合为 `/recap.js`，其中 [updates.js](../../plugin/sidecars/recap_pane/web/updates.js) 单独管理更新卡片和社区动态。独立预览通过本机 HTTP 提供，数据请求要求同源 JSON POST，不提供安装更新接口。
+[main.mjs](../../plugin/sidecars/recap_pane/main.mjs) 在 Antigravity 内通过 `sidecar_sdk` 提供页面和接口。服务把本地脚本组合为 `/recap.js`，其中 [updates.js](../../plugin/sidecars/recap_pane/web/updates.js) 单独管理更新卡片和社区动态，[enhanced.js](../../plugin/sidecars/recap_pane/web/enhanced.js) 在 Mac 原生侧栏管理增强模式开关与直启图标卡片。独立预览通过本机 HTTP 提供，数据请求要求同源 JSON POST，不提供安装更新和增强模式重启接口。
 
 ## 怎样读取当前会话
 
@@ -23,6 +23,6 @@
 - **读到哪里**　收藏、已读和打开原文的快捷键跟随当前阅读轮次。已读与星标在本机最多保留 64 个会话。改动已读位置只重算本地范围，日志分叉时回退到能核实的已读位置。
 - **导出**　[app.js](../../plugin/sidecars/recap_pane/web/app.js) 区分完整问答、决定清单和增量简报。增量只含基准后的问答和在此之后更新的决定。未设置基准时禁用增量复制与下载。
 - **自检**　「导出 → 环境与客户端兼容自检」检查版本、CLI 文件、会话根目录和桥接状态，不读取模型目录或发送会话。目录存在不代表当前日志完整可用。
-- **小窗口**　右侧工具栏保留 12 键，更新与导出位于顶部状态行。切换会话后丢弃旧会话的迟到响应。
+- **小窗口**　右侧工具栏保留 12 键，增强模式、更新与导出位于顶部状态行。切换会话后丢弃旧会话的迟到响应。
 
-[解析回归](../../scripts/check-source.mjs) · [隐私用例](../../scripts/check-privacy.mjs) · [界面回归](../../scripts/check-interactions.cjs) · [测试环境](../../CONTRIBUTING.md)
+[解析回归](../../scripts/check-source.mjs) · [增强开关测试](../../scripts/check-enhanced.mjs) · [增强界面测试](../../scripts/check-enhanced-ui.cjs) · [隐私用例](../../scripts/check-privacy.mjs) · [界面回归](../../scripts/check-interactions.cjs) · [测试环境](../../CONTRIBUTING.md)

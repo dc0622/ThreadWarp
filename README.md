@@ -4,7 +4,7 @@
   <p><strong>Antigravity 长对话总结、关键词回溯与主聊天跳转插件</strong></p>
   <p>自动问答总结、关键词锚定核对、一键跳回主聊天高亮原句、决定与演变复盘、上下文与语义搜索、Markdown 导出、应用内更新</p>
   <p>
-    <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.6.2"><img src="https://img.shields.io/github/v/release/dc0622/ThreadWarp?label=Release&color=2563eb" height="20" alt="Release" /></a>
+    <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.0"><img src="https://img.shields.io/github/v/release/dc0622/ThreadWarp?label=Release&color=2563eb" height="20" alt="Release" /></a>
     <a href="https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml"><img src="https://img.shields.io/github/actions/workflow/status/dc0622/ThreadWarp/verify.yml?label=CI" height="20" alt="CI" /></a>
     <a href="LICENSE.md"><img src="https://img.shields.io/github/license/dc0622/ThreadWarp?label=License&color=16a34a" height="20" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Antigravity-2.43%2B-0f172a" height="20" alt="Antigravity 2.43+" />
@@ -20,9 +20,9 @@
     <a href="#隐私边界与技术细节">技术细节</a>
   </p>
   <p>
-    当前版本 0.6.2 ·
-    <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.6.2/conversation-recap-mac-v0.6.2.zip"><strong>下载 Mac 安装包</strong></a> ·
-    <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.6.2">发布页与 SHA-256</a> ·
+    当前版本 0.7.0 ·
+    <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.7.0/conversation-recap-mac-v0.7.0.zip"><strong>下载 Mac 安装包</strong></a> ·
+    <a href="https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.0">发布页与 SHA-256</a> ·
     <a href="docs/INSTALL_AGENT.md">Agent 自动安装</a> ·
     <a href="安装说明.md">安装与恢复</a>
   </p>
@@ -82,9 +82,11 @@
 
 ## 对话跳转与增强模式
 
-在侧栏看完总结，想回到 Antigravity 主聊天接着那条上下文继续追问？开启 **macOS 增强模式**后（如顶部全景图所示）：
+在侧栏看完总结，想回到 Antigravity 主聊天接着那条上下文继续追问？点一下侧栏顶部的 **「增强模式」** 开关就能随时开启或关闭（如顶部全景图所示），不必翻找文件夹运行脚本：
 
-- **一键跳回主聊天并高亮**：点关键词菜单或原文抽屉里的「跳到主对话」，主聊天会自动滚动到目标轮次、尝试展开被折叠的长回复，并把原句移入视野做黄色高亮；如果客户端结构变化或无法确认精确位置，会明确说明实际定位层级，宁可停下也不乱跳。
+- **侧栏一键开关，随时启停**：点击侧栏顶部「增强模式」（开启后变为绿色「增强已开」），拨动开关并确认后自动优雅重启 Antigravity 生效——先发正常退出指令、绝不强杀，如有未保存弹窗会自动中止保护草稿。
+- **可选一键生成直启图标**：在开关面板里还可一键创建 `~/Applications/Antigravity (ThreadWarp).app`，拖进程序坞或用聚焦搜索直接打开，以后每次冷启动直接就是增强模式；不用时同面板一键删除。
+- **一键跳回主聊天并高亮**：点关键词菜单或原文抽屉里的「跳到主对话」，主聊天会自动滚动到目标轮次、尝试展开被折叠的长回复，并把原句移入视野做黄色高亮；无法确认精确位置时会明确提示，宁可停下也不乱跳。
 - **输入框旁快捷开关与模型跟随**：在 Antigravity 输入框旁挂载常驻按钮，点击即展开或收起侧栏，并自动跟随主聊天当前模型（如 `Gemini Neon (High)`），换模型时侧栏同步更新。
 
 <p>
@@ -104,7 +106,7 @@
 | 输入框旁一键开关、自动跟随主聊天当前模型 | — | ✓ |
 | 一键跳回主聊天、自动展开折叠消息并高亮原句 | — | ✓ |
 
-> **增强模式安全边界**：增强模式开启仅监听 `127.0.0.1` 的本机调试接口，同机其他有权限的程序也可能访问客户端页面，请只在信任本机程序的环境启用，不要转发端口。不需要时保存工作、`⌘Q` 完全退出 Antigravity，从普通图标重开即可关闭。详见 [安全与隐私](SECURITY.md)。
+> **增强模式安全边界**：增强模式开启仅监听 `127.0.0.1` 的本机调试接口，同机其他有权限的程序也可能访问客户端页面，请只在信任本机程序的环境启用，不要转发端口。不用时点侧栏「增强已开」一键关闭并重开普通模式即可（也可保存工作后 `⌘Q` 完全退出并从普通图标重开）。详见 [安全与隐私](SECURITY.md)。
 
 ---
 
@@ -145,7 +147,7 @@
       <p>自动跟随客户端深浅主题；标好「已读至此」与星标后，顶部直接浮出「仅看 T1 后变化」「AI 复盘新增 6 轮」与「收藏」筛选。</p>
     </td>
     <td>
-      <img src="docs/images/update-prompt.png" alt="关于与更新面板展示 ThreadWarp v0.6.2、自动检查开关与 GitHub 社区动态" width="100%" />
+      <img src="docs/images/update-prompt.png" alt="关于与更新面板展示当前运行版本、自动检查开关与 GitHub 社区动态" width="100%" />
       <p>点侧栏顶部「更新」可查看当前版本、自动检查开关，以及 GitHub 最新稳定版、预发布（含 Beta）或主线提交；仅经 SHA-256 核验的正式版可一键安装，并自动保留旧版恢复备份。</p>
     </td>
   </tr>
@@ -167,16 +169,16 @@
 
 ### 方式二：下载 Mac 安装包双击安装
 
-1. 从 [v0.6.2 发布页](https://github.com/dc0622/ThreadWarp/releases/tag/v0.6.2) 下载 [`conversation-recap-mac-v0.6.2.zip`](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.2/conversation-recap-mac-v0.6.2.zip)，解压到长期保留的文件夹（升级备份也会存放在这里）。
+1. 从 [v0.7.0 发布页](https://github.com/dc0622/ThreadWarp/releases/tag/v0.7.0) 下载 [`conversation-recap-mac-v0.7.0.zip`](https://github.com/dc0622/ThreadWarp/releases/download/v0.7.0/conversation-recap-mac-v0.7.0.zip)，解压到长期保留的文件夹（升级备份也会存放在这里）。
 2. 双击 **安装 ThreadWarp.command**，等终端确认安装成功。
 3. 在 Antigravity 打开任意已有对话，点顶部 **ThreadWarp** 图标（工具栏较窄时从 **概览 → 插件** 打开）。
-4. **启用对话跳转与输入框开关（增强模式）**：保存未发出的草稿并等回复结束，按 `⌘Q` 完全退出 Antigravity，再双击 **启动增强模式.command**。
+4. **开启对话跳转与输入框开关（增强模式）**：在侧栏顶部点 **「增强模式」**，拨动开关并确认即可自动优雅重启开启（同面板也可一键关闭或生成直启应用图标；命令行或排查场景仍可使用安装包里的 **启动增强模式.command**）。
 
 > **旧版（0.4.0–0.6.0）提示「更新未完成」？** 按上方第 1–2 步手动覆盖安装一次即可，无需先卸载；装完保存草稿并 `⌘Q` 重启生效。已安装 `0.6.1+` 的用户可直接在侧栏点「更新」一键升级。
 
 ### 方式三：命令行仅安装插件本体
 
-下载 [`conversation-recap-sidecar-v0.6.2.zip`](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.2/conversation-recap-sidecar-v0.6.2.zip)，解压到空目录后在含 `plugin.json` 的目录执行 `agy plugin install .`（卸载执行 `agy plugin uninstall conversation-recap-sidecar`）。
+下载 [`conversation-recap-sidecar-v0.7.0.zip`](https://github.com/dc0622/ThreadWarp/releases/download/v0.7.0/conversation-recap-sidecar-v0.7.0.zip)，解压到空目录后在含 `plugin.json` 的目录执行 `agy plugin install .`（卸载执行 `agy plugin uninstall conversation-recap-sidecar`）。
 
 ---
 
@@ -214,10 +216,10 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `conversation-recap-mac-v0.6.2.zip` | **Mac 用户首选**，含插件本体、双击安装、状态检查、增强启动与一键恢复工具。 |
-| `conversation-recap-sidecar-v0.6.2.zip` | 仅含标准插件目录，适合命令行 `agy plugin install .`。 |
-| `conversation-recap-source-v0.6.2.zip` | 含完整源码、文档与离线回归测试的可复现源码包。 |
-| [SHA256SUMS](https://github.com/dc0622/ThreadWarp/releases/download/v0.6.2/SHA256SUMS) | 三份压缩包的 SHA-256 校验清单（`shasum -a 256 -c SHA256SUMS`）。 |
+| `conversation-recap-mac-v0.7.0.zip` | **Mac 用户首选**，含插件本体、双击安装、状态检查、增强启动与一键恢复工具。 |
+| `conversation-recap-sidecar-v0.7.0.zip` | 仅含标准插件目录，适合命令行 `agy plugin install .`。 |
+| `conversation-recap-source-v0.7.0.zip` | 含完整源码、文档与离线回归测试的可复现源码包。 |
+| [SHA256SUMS](https://github.com/dc0622/ThreadWarp/releases/download/v0.7.0/SHA256SUMS) | 三份压缩包的 SHA-256 校验清单（`shasum -a 256 -c SHA256SUMS`）。 |
 
 </details>
 
