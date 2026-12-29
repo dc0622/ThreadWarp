@@ -22,7 +22,10 @@ const encoding='无法按 UTF-8 读取日志。若仍在写入，请稍后再试
 const incomplete='有未写完或损坏的记录。请稍后再试，持续失败请用 Read.cmd 重新选择原日志。';
 const noTurns='没有找到可读的 Antigravity 对话轮次。请核对所选日志的内容与格式。';
 
-function readSnapshot(input,id,expected=null) {
+// Compare against the last snapshot the service actually accepted. Metadata
+// stays outside the parsed transcript, including on rejected refreshes.
+const stamps=new WeakMap();
+function inspectSelection(input,expected) {
   if(typeof input!=='string' || !input || /^(?:[\\/]{2}|[a-z]+:\/\/)/i.test(input) ||
      extname(input).toLowerCase()!=='.jsonl')throw new ReaderError(invalid);
   const path=resolve(input);
@@ -40,6 +43,22 @@ function readSnapshot(input,id,expected=null) {
     throw new ReaderError(changed);
   if(expected && (!ino || real!==expected.real || dev!==expected.dev || ino!==expected.ino ||
      birthtimeNs!==expected.birthtimeNs))throw new ReaderError(replaced,'snapshot_replaced');
+  return {path,real,stat,identity};
+}
+
+function fileState(selection,snapshot) {
+  try {
+    const {identity}=inspectSelection(selection.real,selection);
+    const stamp=stamps.get(snapshot);
+    if(!stamp) return 'unavailable';
+    return ['size','mtimeNs','ctimeNs'].some(k=>identity[k]!==stamp[k])?'changed':'same';
+  } catch (error) {
+    return error?.state==='snapshot_replaced'?'replaced':'unavailable';
+  }
+}
+
+function readSnapshot(input,id,expected=null) {
+  const {path,real,stat,identity}=inspectSelection(input,expected);
   if(stat.size>MAX_TRANSCRIPT_BYTES)throw new ReaderError('这份日志超过 96 MiB。请改选较小的 transcript.jsonl。');
   if(!stat.size)throw new ReaderError('这份日志还是空的。请等一轮对话写完再打开。');
   const read=readSafeFileUtf8(real,stat);
@@ -62,7 +81,10 @@ function readSnapshot(input,id,expected=null) {
   if(broken && (expected || !parsed.turns.length))throw new ReaderError(incomplete,'snapshot_incomplete');
   if(!parsed.turns.length)throw new ReaderError(noTurns);
   if(!full)parsed.warnings[0]='所选文件无法确认为完整日志，部分历史可能缺失。决定清单仅供参考。';
-  return {selection:{real,dev,ino,birthtimeNs,full},snapshot:{ok:true,state:'ready',...parsed}};
+  const {dev,ino,birthtimeNs,size,mtimeNs,ctimeNs}=after;
+  const snapshot={ok:true,state:'ready',...parsed};
+  stamps.set(snapshot,{size,mtimeNs,ctimeNs});
+  return {selection:{real,dev,ino,birthtimeNs,full},snapshot};
 }
 
 // No path or ID from a browser is accepted. Keep only the original selection
@@ -98,6 +120,7 @@ export async function startReader(path,{timed=false}={}) {
   }
   try {
     server=await startReaderServer({snapshot,reloadSnapshot:bindReload(selection,id),appDataDir:root,
+      checkSnapshot:timed?current=>fileState(selection,current):null,
       progressWitness:bindProgressWitness(selection),
       lockDefaultConversation:true,defaultConversationId:id},timed,close);
     return {url:server.baseUrl+'/?conversationId='+id,close};

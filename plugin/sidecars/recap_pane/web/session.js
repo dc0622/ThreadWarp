@@ -48,6 +48,7 @@ function resetForSessionSwitch(nextConvId) {
   state.abortCtrl = null;
   state.pollController?.abort();
   state.pollController=null;
+  smart.readerAlerts?.stop();
   fileFeedback('');
   refreshPending(false);
   if ($('turn-rail')) {
@@ -170,6 +171,7 @@ function refreshPending(pending) {
   // Keep focus on the button during a manual reload.
   button.setAttribute('aria-busy',String(pending));
   button.setAttribute('aria-disabled',String(pending || button.disabled));
+  smart.readerAlerts?.sync(pending);
 }
 
 function revisionMessage(previous,next,resynced) {

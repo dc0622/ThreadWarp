@@ -75,6 +75,10 @@
   <div id="snapshot-note" hidden>
     <button type="button" id="refresh-file" aria-describedby="refresh-result" disabled hidden><svg aria-hidden="true"><use href="#ic-refresh"/></svg>刷新文件</button>
     <button type="button" id="progress-open" aria-controls="progress-fold" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#ic-save"/></svg>阅读进度</button>
+    <label id="file-alert-label" hidden title="本页可见时每 10 秒核对所选文件信息，不自动读正文">
+      <input type="checkbox" id="file-alerts" autocomplete="off" disabled>变动提醒
+    </label>
+    <span id="file-alert-note" role="status"></span>
     <span id="snapshot-help">已读和收藏仅在此标签页有效。查看文件更新，请重新打开 <b>Read.cmd</b>。</span>
     <span id="refresh-result" role="status" aria-live="polite"></span>
   </div>

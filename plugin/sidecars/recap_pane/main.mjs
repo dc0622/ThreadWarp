@@ -48,7 +48,7 @@ const STATIC_ROUTES = new Map([
 // The native plugin:// view needs a classic script. Embed only these local, static
 // sources, keeping the clipboard helper identical to the one covered by Node tests.
 function readStaticAsset(asset, {
-  nativeUpdates=false, offlineReader=windows, readerSnapshot=false, readerCanRefresh=false, readerProgress=false, windowsExample=false, browserReport=false,
+  nativeUpdates=false, offlineReader=windows, readerSnapshot=false, readerCanRefresh=false, readerAlerts=false, readerProgress=false, windowsExample=false, browserReport=false,
 } = {}) {
   if (!asset.bundle) return readFileSync(asset.file);
   return [
@@ -72,6 +72,7 @@ function readStaticAsset(asset, {
     readFileSync(join(WEB_DIR,'conversation.js'),'utf8'),
     readFileSync(join(WEB_DIR,'marks.js'),'utf8'),
     readFileSync(join(WEB_DIR,'reader-time.js'),'utf8'),
+    readerAlerts ? readFileSync(join(WEB_DIR,'reader-alerts.js'),'utf8') : '',
     readerProgress ? readFileSync(join(WEB_DIR,'progress.js'),'utf8') : '',
     readerProgress ? readFileSync(join(WEB_DIR,'progress-panel.js'),'utf8') : '',
     readFileSync(join(WEB_DIR,'session.js'),'utf8'),
@@ -177,7 +178,7 @@ export function createRecapService({
   lockDefaultConversation = false,
   clipboardWriter = writeSystemClipboard,
   allowModel = false, native = false, desktop = null,
-  offlineReader = false, snapshot = null, reloadSnapshot = null,
+  offlineReader = false, snapshot = null, reloadSnapshot = null, checkSnapshot = null,
 } = {}) {
   offlineReader = windows || offlineReader === true;
   const pinnedId = lockDefaultConversation && isValidConversationId(defaultConversationId) ? defaultConversationId.trim() : '';
@@ -187,6 +188,9 @@ export function createRecapService({
   }
   if (reloadSnapshot !== null && (!snapshot || typeof reloadSnapshot !== 'function')) {
     throw new Error('A refresh requires a locked offline snapshot.');
+  }
+  if (checkSnapshot !== null && (!reloadSnapshot || typeof checkSnapshot !== 'function')) {
+    throw new Error('File checks require a refreshable offline snapshot.');
   }
   if (offlineReader) allowModel = false;
   const recapCache = new RecapCache(16);
@@ -309,6 +313,15 @@ export function createRecapService({
       }
     } catch { /* Keep every route on the previous snapshot. Never return a path or raw error. */ }
     return failure('snapshot_unavailable', '刷新失败，请稍后再试。');
+  }
+
+  function handleFileState({conversationId,fingerprint,...extra}={}) {
+    if (conversationId!==pinnedId || Object.keys(extra).length ||
+        typeof fingerprint!=='string' || !/^[a-f0-9]{16}$/.test(fingerprint))
+      return {ok:false,state:'invalid_view'};
+    if (fingerprint!==snapshot.fingerprint) return {ok:true,state:'other_page'};
+    const status=checkSnapshot(snapshot);
+    return {ok:true,state:['same','changed','replaced'].includes(status)?status:'unavailable'};
   }
 
   function handleOriginal(params = {}) {
@@ -550,7 +563,8 @@ export function createRecapService({
     };
   }
 
-  return { handleIndex, handleRecap, handleRefresh: reloadSnapshot ? handleRefresh : null, handleOriginal, handleCopy, handleHealth, handleCompat, handleAssist, recapCache };
+  return { handleIndex, handleRecap, handleRefresh: reloadSnapshot ? handleRefresh : null,
+    handleFileState: checkSnapshot ? handleFileState : null, handleOriginal, handleCopy, handleHealth, handleCompat, handleAssist, recapCache };
 }
 
 async function tryLoadSidecarSdk() {
@@ -624,7 +638,7 @@ export async function startStandaloneServer({
   lockDefaultConversation = false,
   allowFixtureModel = false,
   offlineReader = false, windowsExample = false, readerExpiresAt = 0,
-  snapshot = null, reloadSnapshot = null, progressWitness = null,
+  snapshot = null, reloadSnapshot = null, checkSnapshot = null, progressWitness = null,
 } = {}) {
   offlineReader = windows || offlineReader === true;
   if (snapshot !== null && allowFixtureModel) throw new Error('A snapshot cannot enable inference.');
@@ -635,15 +649,16 @@ export async function startStandaloneServer({
   }
   if (defaultConversationId && !isValidConversationId(defaultConversationId)) throw new Error('Invalid conversation.');
   if (defaultConversationId) lockDefaultConversation = true;
-  const service = createRecapService({ appDataDir, defaultConversationId, lockDefaultConversation, offlineReader, snapshot, reloadSnapshot,
+  const service = createRecapService({ appDataDir, defaultConversationId, lockDefaultConversation, offlineReader, snapshot, reloadSnapshot, checkSnapshot,
     allowModel: !offlineReader && allowFixtureModel === true && Boolean(defaultConversationId) && realRequestedAppData !== realDefaultAppData });
   const readerSnapshot = Boolean(snapshot);
   const readerCanRefresh = Boolean(service.handleRefresh);
+  const readerAlerts = Boolean(service.handleFileState) && Number.isSafeInteger(readerExpiresAt) && readerExpiresAt>0;
   const readerProgress=offlineReader && readerSnapshot && readerCanRefresh &&
     Boolean(defaultConversationId) && typeof progressWitness==='function';
   const preload=STANDALONE_PRELOAD_STUB + (offlineReader && Number.isSafeInteger(readerExpiresAt) && readerExpiresAt>0 ?
     'window.sidecar.readerExpiresAt='+readerExpiresAt+';' : '');
-  const view = {offlineReader,readerSnapshot,readerCanRefresh,readerProgress,browserReport:offlineReader,
+  const view = {offlineReader,readerSnapshot,readerCanRefresh,readerProgress,readerAlerts,browserReport:offlineReader,
     windowsExample:windowsExample===true && offlineReader && !readerSnapshot};
   const server = createServer(async (req, res) => {
     try {
@@ -654,6 +669,7 @@ export async function startStandaloneServer({
 
       const dataRoute = ['/api/index', '/api/recap', '/api/original', '/api/copy', '/api/assist', '/api/compat'].includes(pathName) ||
         (readerCanRefresh && pathName === '/api/refresh') ||
+        (readerAlerts && pathName === '/api/file-state') ||
         (readerProgress && pathName === '/api/progress');
       if (dataRoute && (req.headers.host !== '127.0.0.1:' + server.address().port ||
         req.headers.origin !== 'http://' + req.headers.host ||
@@ -708,6 +724,10 @@ export async function startStandaloneServer({
       else if (pathName === '/api/index') payload = service.handleIndex(params);
       else if (pathName === '/api/recap') payload = service.handleRecap(params);
       else if (readerCanRefresh && pathName === '/api/refresh') payload = service.handleRefresh(params);
+      else if (readerAlerts && pathName === '/api/file-state') {
+        if (Date.now()>=readerExpiresAt) {res.writeHead(410).end();return;}
+        payload=service.handleFileState(params);
+      }
       else if (readerProgress && pathName === '/api/progress') {
         // No file contents or marks travel here. The transient ID must be
         // for this server even when a local port has been reused.

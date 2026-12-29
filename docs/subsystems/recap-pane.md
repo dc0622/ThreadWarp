@@ -9,7 +9,7 @@
 3. [日志解析](../../plugin/sidecars/recap_pane/lib/transcript.mjs)按唯一 ID 匹配同批工具调用，归属不明标为未知。答复分为已答、仅有进度、已中断和未答。按数据目录、会话及文件元数据缓存。
 4. [本地分析](../../plugin/sidecars/recap_pane/lib/analyzer.mjs)区分生效、执行、验证与用户认可。仅有 AI 自述成功仍显示「未见执行证据」和「未验证」。状态追问保留在对话和演变中。日志不完整时，结论只覆盖可读部分。
 
-[单文件阅读器](../../scripts/windows/reader.mjs)绑定手选文件，禁用轮询和模型。刷新先同步快照，核对原件、解析和分析成功才替换。[会话管理](../../plugin/sidecars/recap_pane/web/session.js)在变化后重查检索和引用。标记默认限本页。
+[单文件阅读器](../../scripts/windows/reader.mjs)仅绑定所选文件。[变动提醒](../../plugin/sidecars/recap_pane/web/reader-alerts.js)默认关闭，开启后可见页只查元数据。手动刷新先同步快照，核对原件、解析和分析成功才替换。[会话管理](../../plugin/sidecars/recap_pane/web/session.js)在变化后重查检索和引用。标记默认限本页。
 
 [进度工具](../../plugin/sidecars/recap_pane/web/progress-panel.js)凭临时编号和随机盐向本机核对文件身份。[读写与合并](../../plugin/sidecars/recap_pane/web/progress.js)核对已读前缀和收藏。确认合并时保留较晚的已读位置。刷新取消预览。[服务到期](../../plugin/sidecars/recap_pane/web/reader-time.js)后保留已核对的预览和导出。
 

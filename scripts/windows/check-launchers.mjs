@@ -153,6 +153,11 @@ async function longSnapshot({url,send,js,wait,frames,click,key,routes,errors,ext
 async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key,size,layout,routes,copies,errors,external}) {
   const encode=entries=>'\ufeff'+entries.map(row=>JSON.stringify(row)+'\r\n').join('');
   const count=()=>routes.filter(path=>path==='/api/refresh').length;
+  const checks=()=>routes.filter(path=>path==='/api/file-state').length;
+  const toggle=async()=>{
+    await js("document.querySelector('#file-alerts').focus();true");
+    await key(' ','Space',32);
+  };
   const open=async width=>{
     await size(width);
     await send('Page.navigate',{url});
@@ -255,6 +260,19 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   assert.equal(await js('document.activeElement.id'),'drawer-close','Focus must remain inside the open drawer');
   assert.deepEqual(copies.map(c=>[c.turn,c.mode,c.text,c.verifyOnly]),[[6,'raw',quote,true]]);
   await click('#drawer-close');
+  assert.equal(checks(),0,'Metadata checks are opt-in and local to the current tab');
+  assert(await js("document.querySelector('#file-alerts:enabled:not(:checked)').checkVisibility()"));
+  const {root:doc}=await send('DOM.getDocument',{depth:0});
+  const {nodeId}=await send('DOM.querySelector',{nodeId:doc.nodeId,selector:'#file-alerts'});
+  const {nodes:[control]}=await send('Accessibility.getPartialAXTree',{nodeId,fetchRelatives:false});
+  assert.equal(control.name.value,'变动提醒');
+  assert.equal(control.role.value,'checkbox');
+  assert.match(control.description.value,/每 10 秒.*不自动读正文/);
+  await toggle();
+  await wait("document.querySelector('#file-alert-note').textContent.includes('另一页')");
+  await toggle();
+  assert.equal(checks(),1);
+  assert(await js("document.querySelector('#file-alerts:not(:checked)') && !document.querySelector('#btn-top[data-alert]')"));
   // Sync must not consume a pending append until an explicit second refresh.
   fs.appendFileSync(file,JSON.stringify({...rows[0],step_index:14,content:'继续核对第八轮。'})+'\r\n');
   await refresh('已同步另一页面的快照');
@@ -325,6 +343,38 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   await marked(6,8);
   assert.equal(fs.readFileSync(file,'utf8'),appended);
   await layout('extra');
+
+  // A real interval elapses while reading the original snapshot. Neither
+  // the current card nor its focus may change before an explicit refresh.
+  assert.equal(checks(),1);
+  assert(await js("document.visibilityState==='visible' && !document.querySelector('#file-alerts').checked"));
+  await size(280,310);
+  await js("performance.clearResourceTimings();true");
+  await toggle();
+  await wait("performance.getEntriesByType('resource').some(e=>e.name.endsWith('/api/file-state'))");
+  assert.equal(checks(),2);
+  await js("window.beforeAlert=document.querySelector('#turn-8');window.alertFocus=beforeAlert.querySelector('[data-pin]');alertFocus.focus();true");
+  await wait("document.activeElement===window.alertFocus");
+  fs.appendFileSync(file,' ');
+  await wait("document.querySelector('#file-alert-note[role=status]').textContent.includes('文件有变动')",18000);
+  assert.equal(checks(),3);
+  assert(await js("document.activeElement===window.alertFocus && beforeAlert===document.querySelector('#turn-8') && beforeAlert.contains(alertFocus)"));
+  await marked(6,8);
+  assert(await js("document.querySelector('#btn-top[data-alert] span').checkVisibility()"));
+  await js("document.querySelector('#btn-top').focus();true");
+  const enter={key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13};
+  await send('Input.dispatchKeyEvent',{...enter,type:'keyDown',text:'\r'});
+  await wait("document.activeElement.id==='refresh-file' && scrollY===0");
+  await send('Input.dispatchKeyEvent',{...enter,type:'keyDown',text:'\r',autoRepeat:true});
+  await send('Input.dispatchKeyEvent',{...enter,type:'keyUp'});
+  await size(390);
+  await layout('alerts');
+  assert(await js("document.querySelector('#btn-top[data-alert]')!==null"));
+  await js("Date.now=()=>window.sidecar.readerExpiresAt+1;document.dispatchEvent(new Event('visibilitychange'));true");
+  assert(await js("document.querySelector('#file-alerts:disabled:not(:checked)') && !document.querySelector('#btn-top[data-alert]')"));
+  assert.equal(checks(),3);
+  fs.writeFileSync(file,appended);
+  console.log(JSON.stringify({metadataChecks:checks(),readerAlert:true,otherPageAlert:true,heldCard:8,repeatedEnterIgnored:true,expiredAlertCleared:true}));
   console.log(JSON.stringify({firstReplyClearedInvalidMark:true,undoBeforeChange:true,undoExpiredAfterChange:true,
     sameWrite:'answer + new question',recoveredAt:6,total:8,keyboardRefresh:true}));
 
@@ -502,6 +552,7 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
       await wait("document.querySelectorAll('.turn').length===7");
       await skipToTools();
       assert(await js("document.querySelector('#progress-fold').hidden"));
+      assert(!await js("document.querySelector('#file-alerts').checkVisibility()"));
       assert.match(await js("document.querySelector('#reader-label').innerText"),/公开样例|Sample/);
       assert(await js("!document.querySelector('#snapshot-note').checkVisibility() && document.querySelector('#example-note summary').innerText.includes('Read.cmd')"));
       await click('#example-note summary');
@@ -1044,6 +1095,10 @@ export async function testReader(kit) {
     assert.equal(recap.turnSummaries.at(-1).replyState,'unanswered');
     assert.deepEqual(deltaSinceBookmark.newTurns,[5,6,7]);
     const {fingerprint}=recap;
+    const checkFile=params=>request('file-state',{fingerprint,...params});
+    assert.deepEqual(await checkFile(),{ok:true,state:'changed'});
+    for(const extra of [{path:file},{conversationId:randomUUID()},{fingerprint:null}])
+      assert.deepEqual(await checkFile(extra),{ok:false,state:'invalid_view'});
     const index=await request('index',{etag:fingerprint});
     assert(index.unchanged && index.turnCount===7 && !index.statOnlyHit);
     const {hits}=await request('original',{fingerprint,search:quote});
@@ -1060,6 +1115,7 @@ export async function testReader(kit) {
     assert(local.ok && local.hits.some(hit=>hit.anchor.turnIndex===6));
     assert.equal((await request('assist',{action:'current'})).state,'offline');
     fs.renameSync(file,other);
+    assert.deepEqual(await checkFile(),{ok:true,state:'unavailable'});
     const reopened=await startReader(other);
     try {
       const changed=session(reopened.url);

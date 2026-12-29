@@ -6,6 +6,7 @@ ThreadWarp  |  Windows x64 便携阅读器  /  Portable Reader
   Preview.cmd  试读七轮公开样例。点第 6 轮的数字核对原句。
   Read.cmd     选择一份本地 Antigravity JSONL，建议用 transcript_full.jsonl。
                上限 96 MiB。点「刷新文件」重读原文件，文件被替换时重新选择。
+               可勾选「变动提醒」。本页可见时每 10 秒检查文件信息，提醒后暂停。
 
 找日志
   双击 Read.cmd。在选择器地址栏粘贴默认位置，或进入你设置的数据目录。
@@ -33,7 +34,9 @@ Node.js 及第三方许可见 runtime\LICENSE。ThreadWarp 许可见 LICENSE.md�
 Extract the entire ZIP into a new local folder. The Windows x64 Node.js runtime is included.
 Use a local browser. The picker needs Windows PowerShell and an interactive desktop.
 Preview.cmd opens seven public sample turns. Read.cmd opens one local Antigravity JSONL
-(up to 96 MiB). Refresh to read new turns in the same file. Reselect a replaced file.
+(up to 96 MiB). Click 刷新文件 to read new turns. Reselect a replaced file.
+Optional 变动提醒 checks file metadata every 10 seconds while this tab is visible.
+It pauses on a change. Only a manual refresh reads new text.
 
 To find a log, run Read.cmd and go to the configured folder or the default address below.
 %USERPROFILE%\.gemini\antigravity\brain

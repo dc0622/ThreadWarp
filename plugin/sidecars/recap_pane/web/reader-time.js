@@ -16,6 +16,7 @@ function requireReader() {
 function installReaderLifetime() {
   const end=readerExpiresAt;
   if (!end) return;
+  if (typeof bindReaderAlerts==='function') smart.readerAlerts=bindReaderAlerts();
   const bar=document.createElement('div');
   bar.id='reader-lifetime';
   bar.hidden=true;
