@@ -2479,6 +2479,30 @@ async function run() {
           resumeCalls.slice(start).join()==='summary,summary' && !external && !wrongConversation && !agyStats.requests,
           {selected,again,fresh,recent});
       },{turn:4,width:350,height:580,turns:7});
+      await resumeCase('自选预览跟随侧栏高度',async()=>{
+        const start=resumeCalls.length;
+        await activate('#rail [data-panel=model]');
+        await wait("!document.querySelector('#reload-models').disabled");
+        await activate('#summary-custom');
+        await send('Input.insertText',{text:'1, 5-7'});
+        const view=()=>js(`(()=>{
+          const q=id=>document.getElementById(id), list=q('summary-preview');
+          const box=q('tool-panel').getBoundingClientRect();
+          const input=q('summary-range'), button=q('summary-submit');
+          return {focus:document.activeElement===input,field:input.getBoundingClientRect().top>=box.top,
+            action:button.getBoundingClientRect().bottom<=box.bottom && button.innerText==='只复盘所选 3 轮',
+            rows:list.children.length,skipped:list.lastElementChild.classList.contains('skip'),
+            overflow:list.scrollHeight-list.clientHeight};
+        })()`);
+        await frames();
+        const short=await view();
+        await size(420,940);
+        await frames();
+        const tall=await view();
+        check('自选范围在窄栏可见输入和确认，高栏直接看全四个轮号及跳过原因',
+          [short,tall].every(v=>v.focus && v.field && v.action && v.skipped && v.rows===4) &&
+          short.overflow>0 && !tall.overflow && resumeCalls.length===start && !agyStats.requests,{short,tall});
+      },{turn:4,width:300,height:530,turns:7});
       const many=Array.from({length:84},(_,step_index)=>({...walkthroughRows[step_index%12],step_index}));
       fs.writeFileSync(draftFile,many.map(row=>JSON.stringify(row)).join('\n')+'\n');
       await scenario('自选复盘逐页核对',async()=>{
@@ -2515,7 +2539,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=149;
+  const expected=150;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});

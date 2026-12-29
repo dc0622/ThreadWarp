@@ -328,7 +328,8 @@ body:has(#tool-panel:not([hidden]),#drawer[open]) #reader-lifetime{visibility:hi
 #summary-range{font-variant-numeric:tabular-nums}
 #summary-selection .model-helpers{margin-top:5px;gap:4px 16px}
 #summary-selected{margin:5px 0 0;color:var(--sub)}
-#summary-preview{list-style:none;padding:0;margin:7px 0 0;max-height:min(24dvh,155px);overflow:auto;border-radius:10px;background:var(--paper);border:1px solid var(--rule);font-size:12px}
+/* Let the list grow in tall panes, reserving space for the model, range and confirmation. */
+#summary-preview{list-style:none;padding:0;margin:7px 0 0;max-height:clamp(min(24dvh,155px),100dvh - 600px,336px);overflow:auto;border-radius:10px;background:var(--paper);border:1px solid var(--rule);font-size:12px}
 #summary-preview li{display:flex;gap:9px;padding:7px 8px;line-height:1.4}
 #summary-preview li+li{border-top:1px solid var(--rule)}
 #summary-preview b{font-variant-numeric:tabular-nums;color:var(--teal);font-weight:570;flex:none}

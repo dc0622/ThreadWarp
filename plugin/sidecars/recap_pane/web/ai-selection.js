@@ -59,6 +59,16 @@ function bindAISelection() {
     page.replaceChildren(...options);
     showPage(0);
   }
+  // When the selection grows, keep the confirmation next to its input.
+  // A short pane still needs the field and its focus ring above the fold.
+  function showSelection() {
+    const tray=$('tool-panel');
+    if (!pending?.turns.length || tray.scrollHeight<=tray.clientHeight) return;
+    const box=tray.getBoundingClientRect();
+    const missing=submit.getBoundingClientRect().bottom-box.bottom+12;
+    const room=input.getBoundingClientRect().top-box.top-14;
+    if (missing>0 && room>0) tray.scrollTop+=Math.min(room,Math.ceil(missing));
+  }
   function sync(checking=smart.model==='follow' && !smart.liveChecked) {
     $('summary-default').textContent=state.sinceBookmark?'仅新增':'全部问答';
     $('summary-custom').disabled=!!smart.job || smart.stopping || !state.recap;
@@ -100,12 +110,13 @@ function bindAISelection() {
     inspect(hint);
     sync();
     input.focus();
+    showSelection();
   }
   $('summary-default').onclick=()=>toggle(false);
   $('summary-custom').onclick=()=>toggle(true);
   $('summary-pins').onclick=()=>fill(t=>isPinned(t.turnIndex),'暂时没有收藏。');
   $('summary-follow').onclick=()=>fill(followUpState,'暂时没有待跟进的轮次。');
-  input.oninput=()=>{if (active) {inspect();sync();}};
+  input.oninput=()=>{if (active) {inspect();sync();showSelection();}};
   page.onchange=()=>showPage(page.selectedIndex);
   prev.onclick=()=>showPage(page.selectedIndex-1);
   next.onclick=()=>showPage(page.selectedIndex+1);
@@ -152,6 +163,7 @@ function bindAISelection() {
     inspect();
     sync();
     input.focus();
+    showSelection();
   }
   function openExport(button) {
     const item=currentResult();
