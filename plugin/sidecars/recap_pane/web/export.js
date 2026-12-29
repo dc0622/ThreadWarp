@@ -116,7 +116,7 @@ function exportSelection(scope, bm) {
   if (scope !== 'custom') return {error:'请选择导出范围。'};
   const input=$('export-range');
   if (input.dataset.summary && (input.dataset.summary!==state.recap.fingerprint || state.pendingNewTurns))
-    return {error:'对话已变化，请刷新后重新核对自选轮次。'};
+    return {error:state.pendingNewTurns?'对话已变化，请刷新后重新核对自选轮次。':'对话已变化，请重新输入轮号或重新复盘。'};
   return {title:'自选复盘',...turnRange(all,input.value.trim())};
 }
 
@@ -149,25 +149,28 @@ function syncExportControls(page=null) {
   $('export-range-row').hidden = scope !== 'custom';
   const selection = exportSelection(scope, getBookmark());
   const ready = state.phase === 'ready' && state.boundConvId && state.boundConvId === readBoundConversationId();
-  const hasFollow = scope==='delta' || scope==='handoff';
+  const custom=scope==='custom';
+  const hasFollow = custom || scope==='delta' || scope==='handoff';
   const bundle = ready && !selection.error && hasFollow ?
-    followUpGroups(scope==='delta' ? selection.turns : state.recap.turnSummaries) : {groups:[],count:0};
+    followUpGroups(scope==='handoff' ? state.recap.turnSummaries : selection.turns,{originalsOnly:custom}) : {groups:[],count:0};
   const rounds=bundle.groups.length;
   const draft = state.exportDraft && hasFollow;
-  const needsRefresh=Boolean(ready && state.pendingNewTurns && hasFollow);
+  const needsRefresh=Boolean(ready && state.pendingNewTurns && hasFollow && (!custom || draft));
   $('export-refresh').hidden=!needsRefresh;
+  const emptyDraft=custom?'所选轮次没有待跟进的原句。':'当前范围已没有待跟进的问题。';
   const blocked = !ready ? '读取当前对话后即可导出。' : needsRefresh ? '对话有变化，刷新后再核对本次导出的内容。' :
-    selection.error || (draft && !rounds ? '当前范围已没有待跟进的问题。' : '');
+    selection.error || (draft && !rounds ? emptyDraft : '');
   const active=draft && !blocked;
-  prepareChoices(bundle,active);
-  const md = blocked ? '' : active ? buildFollowUpDraft(followUpQuestions(bundle,draftChoice.excluded)) :
+  prepareChoices(bundle,active,custom ? selection.turns : undefined);
+  const md = blocked ? '' : active ? buildFollowUpDraft(followUpQuestions(bundle,draftChoice.excluded),custom) :
     buildMarkdownExport(scope,bundle,page);
   const error=blocked || (active && !md ? '请至少选一项再复制或下载。' :
     active && draftChoice.review ? '原文或范围已变化，请核对所选问题再确认。' : '');
   const toggle=$('export-draft');
   toggle.hidden=!draft && (!rounds || Boolean(error));
   toggle.setAttribute('aria-pressed',String(draft));
-  toggle.textContent=draft?'返回'+(scope==='delta'?'增量':'交接')+'简报':'查看追问草稿 · '+rounds+' 轮';
+  const back=custom?'返回自选复盘':scope==='delta'?'返回增量简报':'返回交接简报';
+  toggle.textContent=draft?back:'查看追问草稿 · '+rounds+' 轮';
   const offlinePage=$('export-page');
   offlinePage.hidden=draft || window.sidecar?.browserDownloads!==true || typeof readingReport!=='function';
   offlinePage.disabled=offlinePage.hidden || !md || Boolean(error);
@@ -182,9 +185,10 @@ function syncExportControls(page=null) {
     pinned:'收藏问答 · '+(selection.turns?.length || 0)+' 轮',
     custom:'已选 '+(selection.turns?.length || 0)+' 轮，按原顺序去重',
   };
-  $('export-hint').textContent = error || (draft?(scope==='delta'?'仅已读后':'全对话')+' · '+rounds+' 轮待跟进 · 不会自动发送':
+  const range=custom?'所选 '+(selection.turns?.length || 0)+' 轮':scope==='delta'?'仅已读后':'全对话';
+  $('export-hint').textContent = error || (draft?range+' · '+rounds+' 轮待跟进 · 不会自动发送':
     purpose[scope]+' · 仅在本机生成');
-  $('export-range').setAttribute('aria-invalid',String(Boolean(scope==='custom' && $('export-range').value && error)));
+  $('export-range').setAttribute('aria-invalid',String(Boolean(custom && $('export-range').value && selection.error)));
   const pre = $('export-text');
   if (pre.textContent !== md) {
     // Invalidate any pending permission result, even if the user immediately

@@ -2245,6 +2245,52 @@ async function run() {
           {handoff,modelCalls:report.modelCalls,external,wrongConversation,clipboardProbes:await js('window.copyProbes'),
             copyRequests,submissions:resumeCalls.slice(draftOffset)});
       },{turn:4,turns:7});
+      await resumeCase('只追问自选轮次的原句',async()=>{
+        const range=async text=>{
+          await js("document.querySelector('#export-range').select()");
+          await send('Input.insertText',{text});
+          await frames();
+        };
+        const blocked=()=>js("document.querySelector('#export-copy').disabled && document.querySelector('#export-download').disabled");
+        await activate('#btn-export');
+        await activate('[data-export-scope=custom]');
+        await range('1, 5-6');
+        await activate('#export-draft');
+        const original=await readExport();
+        const items=original.md.split('\n').filter(line=>line.startsWith('- '));
+        check('自选三轮只列两条历史原句，不重复已答子问或带上第七轮',
+          original.scope==='custom' && original.toggle==='返回自选复盘' && original.hint.includes('所选 3 轮 · 2 轮待跟进') &&
+          original.rendered && original.privateHidden && items.length===2 &&
+          items[0]==='- 第 1 轮（当时待核对）「审计日志里的敏感请求头脱敏核查了吗？ 当时答复：审计日志还需单独核对。」' &&
+          items[1]==='- 第 6 轮（当时待验证）「生产环境验证过没有？ 当时答复：生产环境尚未验证。」',
+          {items,hint:original.hint});
+        const file=path.join(await draftFolder(),'threadwarp-custom-follow-up.md');
+        await activate('#export-download');
+        await until(()=>fs.existsSync(file),'未下载自选追问草稿');
+        await range('6, 1, 6');
+        const moved=await readExport();
+        const held=await blocked() && await js("document.querySelector('#export-review').checkVisibility() && !document.querySelector('#export-status').textContent");
+        await activate('#export-review');
+        await activate('#export-choose');
+        await activate('#draft-items [data-question="0"]');
+        await activate('#export-choose');
+        const trimmed=await readExport();
+        await range('T1、T6');
+        const equivalent=!await blocked() && trimmed.md===(await readExport()).md;
+        await range('5-6');
+        const recent=await readExport();
+        check('自选范围改变即使草稿相同也需确认，等价轮号保留选择，收窄后只追问所选原句',
+          held && equivalent && moved.md===original.md && fs.readFileSync(file).equals(Buffer.from(original.md)) &&
+          !original.md.includes(id.slice(0,8)) && !trimmed.md.includes('审计日志') && trimmed.md.includes(items[1]) &&
+          recent.md===trimmed.md && await blocked() && (await savedRead())?.turn===4 &&
+          await js("document.querySelector('#export-range').getAttribute('aria-invalid')==='false'") &&
+          !external && !wrongConversation && !agyStats.requests && resumeCalls.length===draftOffset &&
+          !await js('window.copyProbes') && copyRequests===11,{held,equivalent,hint:recent.hint});
+        await range('5');
+        const none=await readExport();
+        check('改为无待跟进问题的自选轮次即移除旧草稿并停止导出',
+          !none.md && none.hint.includes('没有待跟进') && await blocked(),{hint:none.hint});
+      },{turn:4,turns:7,width:350,height:580});
       await resumeCase('待跟进与已读范围、精确查找和续读',async()=>{
         const count=()=>js("document.querySelector('[data-cfilter=follow][aria-pressed=true]')?.innerText");
         await activate('[data-cfilter=follow]');
@@ -2418,7 +2464,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=143;
+  const expected=146;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});

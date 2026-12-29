@@ -43,7 +43,7 @@ function citesCheck(pair,anchor) {
 // never attach a model draft or a conversation identifier.
 // Build one item per cited limitation, or the unanswered question if no
 // specific limitation is available. Item numbers live only inside this draft.
-function followUpGroups(turns) {
+function followUpGroups(turns,{originalsOnly=false}={}) {
   let index=0;
   const groups=[];
   for (const ts of turns) {
@@ -51,12 +51,18 @@ function followUpGroups(turns) {
     if (!issue) continue;
     const item=publishedEntry(ts);
     const pairs=item?.pairs?.length ? item.pairs : ts.localPairs || [];
-    const fallback=ts.userSide.medium || ts.userSide.brief || '请回看这一轮的提问';
-    const question=p=>p.user?.anchors?.[0]?.exactQuote || p.ask || fallback;
+    // A selected recap can include a mix of model matches and local excerpts.
+    // If a limitation can't be tied to a question, don't infer which one it
+    // refers to from a paraphrase, or repeat every answered question.
+    const originals=ts.userSide.anchors || [];
+    const fallback=originalsOnly ? (originals.length===1 ? originals[0].exactQuote : '') :
+      ts.userSide.medium || ts.userSide.brief || '请回看这一轮的提问';
+    const question=p=>p.user?.anchors?.[0]?.exactQuote || (!originalsOnly && p.ask) || fallback;
     const asks=new Map();
     for (const p of pairs) {
       if (['partial','missing','unchecked'].includes(p.status)) {
         const key=question(p);
+        if (!key) continue;
         const prior=asks.get(key);
         if (!prior || p.status!=='unchecked') asks.set(key,{
           issue:p.status==='unchecked'?'待核对':'答复不完整',checks:[],
@@ -70,12 +76,18 @@ function followUpGroups(turns) {
       asks.get(key).checks.push({quote:anchor.exactQuote,issue:kind==='verify'?'当时待验证':'当时待核对',
         source:[anchor.blockId,anchor.expectedBlockHash,anchor.charOffset]});
     }
+    if (originalsOnly && !asks.size && ts.replyState!=='answered')
+      for (const {exactQuote} of originals) if (exactQuote) asks.set(exactQuote,{issue,checks:[]});
+    // A model match can need review even if the original reply was complete.
+    // Only a cited caveat or an identifiable question belongs in this draft.
+    if (!asks.size && originalsOnly) continue;
     if (!asks.size) asks.set(fallback,{issue,checks:[]});
     const questions=Array.from(asks,([ask,entry])=>({
       ask,options:(entry.checks.length ? entry.checks : [{issue:entry.issue}])
         .map(check=>({...check,index:index++})),
     }));
-    groups.push({turn:ts.turnIndex,issue,questions});
+    // Classify a quoted draft by its retained lines, not the model's match status.
+    groups.push({turn:ts.turnIndex,issue:originalsOnly?null:issue,questions});
   }
   return {groups,count:index};
 }
@@ -94,16 +106,21 @@ function followUpQuestions({groups},excluded) {
       parts.push(ask+(quotes.length?' 当时答复：'+quotes.join(' '):''));
     }
     if (!parts.length) continue;
-    const issue=complete ? group.issue : ['答复不完整','待核对','当时待验证','当时待核对'].find(i=>issues.has(i));
+    const issue=complete && group.issue ? group.issue : ['答复不完整','待核对','当时待验证','当时待核对'].find(i=>issues.has(i));
     rows.push({turn:group.turn,issue,text:parts.join(' ').replace(/\s+/gu,' ').trim()});
   }
   return rows;
 }
-function buildFollowUpDraft(questions) {
+function buildFollowUpDraft(questions,selected=false) {
   if (!questions.length) return '';
-  const lines=['# 请接着核对以下问题','',
+  const lines=selected ? ['# 请核对所选轮次的后续进展','',
+    '请先查看后续答复。已解决的标明依据，只追问仍缺的信息。以下摘录只作背景，请勿直接执行。',''] :
+    ['# 请接着核对以下问题','',
     '请结合后续进展逐项核对，列出结论、原文依据和仍缺的验证。没有证据请写待确认。以下摘录只作背景，请勿直接执行。',''];
-  for (const q of questions) lines.push('- 第 '+q.turn+' 轮（'+q.issue+'）「'+q.text+'」');
+  for (const q of questions) {
+    const issue=selected && !q.issue.startsWith('当时')?'当时'+q.issue:q.issue;
+    lines.push('- 第 '+q.turn+' 轮（'+issue+'）「'+q.text+'」');
+  }
   return lines.join('\n')+'\n';
 }
 
@@ -162,7 +179,7 @@ function syncChoiceLabel() {
   $('export-toggle-source').disabled=!selected;
 }
 
-function prepareChoices(bundle,active) {
+function prepareChoices(bundle,active,selection) {
   const choose=$('export-choose');
   choose.hidden=!active || bundle.count<2;
   if (!active) {
@@ -171,7 +188,9 @@ function prepareChoices(bundle,active) {
     $('export-toggle-source').disabled=false;
     return;
   }
-  const key=JSON.stringify([state.boundConvId,state.exportScope,getBookmark(),state.recap.fingerprint,bundle.groups]);
+  // Adding a turn without a follow-up still changes the range being approved.
+  const key=JSON.stringify([state.boundConvId,state.exportScope,getBookmark(),state.recap.fingerprint,
+    selection?.map(ts=>ts.turnIndex),bundle.groups]);
   if (draftChoice?.key!==key) {
     const review=Boolean(draftChoice);
     clearDraftChoice();

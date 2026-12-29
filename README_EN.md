@@ -44,6 +44,7 @@ If a single turn covers several questions, choose **复盘这轮** in the Mac pa
 1. Open **模型 → 自选轮次** and enter `1, 5-7`. You can also start with starred turns (**填入收藏**) or open follow-ups (**填入待跟进**) and edit the numbers.
 2. Turn 7 is still waiting for a reply. Click **只复盘所选 3 轮** to review turns 1, 5 and 6. If you marked turn 4 as read and selected **只看新增**, the same range includes only turns 5 and 6.
 3. Click a turn number to check the original audit or production verification claim. Choose **导出所选** to preview those turns in Markdown.
+4. Choose **查看追问草稿**. The draft also skips turn 7. If several questions are listed, use **选问题** to keep only the production check from turn 6. Drafting runs locally without another model call.
 
 **AI 已核对** means the summary has matching source lines. Check the original text for local excerpts (**仅本地摘录**) and unresolved matches (**待核对**). Verifying a production claim still requires test evidence.
 
@@ -110,7 +111,7 @@ Press `P` to star a turn or enter `3, 6-7` under 自选轮次. The six export op
 
 <p align="center"><img src="docs/images/windows-report.png" width="720" alt="The offline brief links to turns 5, 6 and 7, with a link from the pending verification to turn 6" /></p>
 
-Follow-up drafts use Markdown only. Hiding the conversation ID changes only the heading and filename. Review the text before sharing.
+You can also draft a follow-up directly from **导出 → 自选轮次**. Check later replies and uncheck resolved questions before copying or downloading the Markdown draft. Hiding the conversation ID changes only the heading and filename. Review the text before sharing.
 
 </details>
 
