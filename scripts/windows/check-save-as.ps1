@@ -1,0 +1,318 @@
+# Optional diagnostic on a disposable GitHub Windows runner. Chrome for Testing
+# must be downloaded and checked in the separate preparation step.
+[CmdletBinding()]
+param(
+    [string] $Kit,
+    [string] $ChromeZip,
+    [switch] $InspectOnly
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if (!$InspectOnly -and (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or
+    $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or !$env:RUNNER_TEMP -or
+    $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64' -or
+    [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64')) {
+    throw 'This diagnostic is limited to GitHub-hosted Windows x64 runners.'
+}
+
+# No keyboard simulation, foreground switch, global window enumeration, title
+# matching or clipboard. Only the current test browser and the executable's
+# own CDP-reported processes can supply candidate threads. Match the proposed
+# file name and both dialog controls before clicking either button.
+$driver = @'
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public sealed class ThreadWarpSaveDialog {
+    private readonly Process browser;
+    private readonly string executable, target;
+    private readonly DateTime started;
+    private readonly int session;
+    private const string suggested = "threadwarp-delta.md";
+    private IntPtr pending;
+    private uint pendingPid, pendingTid;
+    private bool filled;
+    private delegate bool Visit(IntPtr window, IntPtr unused);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint id, Visit callback, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Visit callback, IntPtr data);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr h, StringBuilder value, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]
+    static extern IntPtr ReadName(IntPtr h, uint message, IntPtr n, StringBuilder value,
+                                  uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]
+    static extern IntPtr SetName(IntPtr h, uint message, IntPtr n, string value,
+                                 uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
+    public ThreadWarpSaveDialog(Process process, string exe, string file) {
+        browser = process;
+        executable = exe;
+        target = file;
+        started = process.StartTime.ToUniversalTime();
+        session = process.SessionId;
+        if (!Match(process)) throw new InvalidOperationException("Unexpected browser executable.");
+    }
+    private bool Match(Process p) {
+        return !p.HasExited && p.SessionId == session && p.StartTime.ToUniversalTime() >= started &&
+            String.Equals(p.MainModule.FileName, executable, StringComparison.OrdinalIgnoreCase);
+    }
+    private static bool Own(IntPtr h, uint process, uint thread) {
+        uint pid;
+        return GetWindowThreadProcessId(h, out pid) == thread && pid == process;
+    }
+    private static string Class(IntPtr h) {
+        var name = new StringBuilder(64);
+        GetClassName(h, name, name.Capacity);
+        return name.ToString();
+    }
+    private static bool NameField(IntPtr h, IntPtr dialog, uint pid, uint tid) {
+        for (int i=0; i<8 && h!=dialog && h!=IntPtr.Zero && Own(h,pid,tid); i++,h=GetParent(h)) {
+            int id = GetDlgCtrlID(h);
+            if (id == 1148 || id == 1152) return true;
+        }
+        return false;
+    }
+    private string ProbeDialog(IntPtr dlg, uint pid, uint tid, bool cancel) {
+        IntPtr name = IntPtr.Zero, accept = IntPtr.Zero, reject = IntPtr.Zero;
+        int fields = 0;
+        EnumChildWindows(dlg, (h,unused)=>{
+            if (!Own(h,pid,tid) || !IsWindowVisible(h)) return true;
+            var type = Class(h);
+            if (type=="Edit" && NameField(h,dlg,pid,tid)) { name=h; fields++; }
+            if (type=="Button" && GetDlgCtrlID(h)==1) accept=h;
+            if (type=="Button" && GetDlgCtrlID(h)==2) reject=h;
+            return true;
+        }, IntPtr.Zero);
+        var button=cancel ? reject : accept;
+        if (fields!=1 || accept==IntPtr.Zero || reject==IntPtr.Zero) return "waiting-controls";
+        if (!Own(name,pid,tid) || !IsWindowEnabled(name) || !IsWindowEnabled(button)) return "waiting-enabled";
+        // WM_GETTEXT and WM_SETTEXT, Unicode, fail if the other thread stalls.
+        IntPtr result;
+        var value = new StringBuilder(512);
+        if (ReadName(name,13,(IntPtr)value.Capacity,value,2,400,out result)==IntPtr.Zero) return "waiting-text";
+        if (value.ToString()!=(filled ? target : suggested)) return filled ? "waiting-target" : "waiting-suggestion";
+        if (!Own(dlg,pid,tid) || !Own(button,pid,tid) || !Own(name,pid,tid) ||
+            !IsWindowVisible(dlg) || browser.HasExited) return "waiting-owner";
+        if (!cancel && !filled) {
+            if (SetName(name,12,IntPtr.Zero,target,2,400,out result)==IntPtr.Zero || result==IntPtr.Zero)
+                return "waiting-set-name";
+            filled=true;
+            pending=dlg; pendingPid=pid; pendingTid=tid;
+            return "named";
+        }
+        if (!cancel && (dlg!=pending || pid!=pendingPid || tid!=pendingTid ||
+            File.Exists(target) || Directory.Exists(target))) return "changed-target";
+        if (!PostMessage(button,0x00F5,IntPtr.Zero,IntPtr.Zero)) return "waiting-click";
+        pending=dlg; pendingPid=pid; pendingTid=tid;
+        return cancel ? "cancel-click" : "save-click";
+    }
+    public bool Closed() {
+        return pending!=IntPtr.Zero && !Own(pending,pendingPid,pendingTid);
+    }
+    public string Probe(int[] ids, bool cancel) {
+        if (browser.HasExited || Array.IndexOf(ids,browser.Id)<0) return "lost-browser";
+        string stage="waiting-dialog";
+        foreach (int id in ids) {
+            try {
+                using (Process process=Process.GetProcessById(id)) {
+                    if (!Match(process)) continue;
+                    foreach (ProcessThread thread in process.Threads) {
+                        uint tid=(uint)thread.Id;
+                        EnumThreadWindows(tid,(h,state)=>{
+                            if (!Own(h,(uint)id,tid) || !IsWindowVisible(h) || Class(h)!="#32770") return true;
+                            if (filled && h!=pending) return true;
+                            stage=ProbeDialog(h,(uint)id,tid,cancel);
+                            return false;
+                        },IntPtr.Zero);
+                        if (stage=="named" || stage.EndsWith("-click") || stage=="changed-target") return stage;
+                    }
+                }
+            } catch (ArgumentException) {
+            } catch (InvalidOperationException) {
+            } catch (Win32Exception) { } // A renderer may disappear between polls.
+        }
+        return stage;
+    }
+}
+'@
+Add-Type -TypeDefinition $driver
+$client = Join-Path $PSScriptRoot 'check-save-as.mjs'
+$node = (Get-Command -Name node -CommandType Application | Select-Object -First 1).Source
+& $node --check $client
+if ($LASTEXITCODE) { throw 'Cannot parse companion test.' }
+if ($InspectOnly) {
+    [ordered]@{ compiled=$true; syntaxChecked=$true; nativeDialogRun=$false } | ConvertTo-Json -Compress
+    return
+}
+
+$tempRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($env:RUNNER_TEMP))
+foreach ($item in @($Kit,$ChromeZip)) {
+    if (!$item -or ![IO.Path]::IsPathFullyQualified($item) -or
+        ![IO.Path]::GetFullPath($item).StartsWith($tempRoot + '\',[StringComparison]::OrdinalIgnoreCase) -or
+        ([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Pass the unpacked runner kit and pinned Chrome ZIP under RUNNER_TEMP.'
+    }
+}
+$expected = '15213afbf51b58d415731ad42d53fac7e2151b534c4325c2b14c5899e9ca9f31'
+if ((Get-FileHash -LiteralPath $ChromeZip -Algorithm SHA256).Hash -ne $expected) {
+    throw 'Chrome for Testing archive digest mismatch.'
+}
+$work = Join-Path $tempRoot ('tw-save-' + [guid]::NewGuid().ToString('N').Substring(0,12))
+$profile = Join-Path $work 'profile'
+$downloads = Join-Path $work 'downloads'
+$outputFile = Join-Path $downloads '第 4 轮后 & [T6] 简报.md'
+$chrome = Join-Path $work 'chrome-win64/chrome.exe'
+$browser = $clientProcess = $proxy = $null
+function New-ThreadWarpChildInfo([string]$Exe,[string[]]$Options) {
+    $info = [Diagnostics.ProcessStartInfo]::new($Exe)
+    $info.WorkingDirectory = $work
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $info.RedirectStandardError = $true
+    $info.Environment.Clear()
+    foreach ($key in @('SystemRoot','SystemDrive','WINDIR','ComSpec','ProgramFiles','ProgramFiles(x86)',
+        'ProgramData','CommonProgramFiles','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS')) {
+        $value = [Environment]::GetEnvironmentVariable($key)
+        if ($value) { $info.Environment[$key] = $value }
+    }
+    foreach ($key in @('TEMP','TMP','TMPDIR')) { $info.Environment[$key] = Join-Path $work 'tmp' }
+    foreach ($key in @('HOME','USERPROFILE')) { $info.Environment[$key] = Join-Path $work 'home' }
+    $info.Environment['APPDATA'] = Join-Path $work 'home/roaming'
+    $info.Environment['LOCALAPPDATA'] = Join-Path $work 'home/local'
+    $info.Environment['PATH'] = Join-Path $env:SystemRoot 'System32'
+    $info.Environment['RECAP_DISABLE_OS_CLIPBOARD'] = '1'
+    foreach ($option in $Options) { $info.ArgumentList.Add($option) }
+    return $info
+}
+function Close-ThreadWarpProcess([Diagnostics.Process]$Process) {
+    if ($null -eq $Process) { return }
+    try {
+        if (!$Process.HasExited -and !$Process.WaitForExit(1800)) {
+            $Process.Kill($true)
+            if (!$Process.WaitForExit(5000)) { throw 'An isolated process did not exit.' }
+        }
+    } finally { $Process.Dispose() }
+}
+function Test-ThreadWarpDialog {
+    $ui = [ThreadWarpSaveDialog]::new($browser,$chrome,$outputFile)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $steps = @('cancel','save')
+    $index = 0
+    $pendingClick = $false
+    $last = ''
+    $proof = $null
+    while ($timer.Elapsed.TotalSeconds -lt 95) {
+        $next = $clientProcess.StandardOutput.ReadLineAsync()
+        if (!$next.Wait(26000)) { throw 'Reader operation timed out.' }
+        if ($null -eq $next.Result) { break }
+        $row = $next.Result | ConvertFrom-Json
+        if ($index -eq 2) {
+            if ($proof -or $row.product -cne 'Chrome/159.0.8154.112' -or $row.turns -ne 7 -or
+                $row.bookmark -ne 4 -or $row.pinned -ne 6 -or $row.cancelFiles -ne 0 -or
+                !$row.retry -or !$row.unicodeName -or $row.verifiedBytes -le 0 -or
+                $row.external -ne 0 -or $row.errors -ne 0 -or $row.modelCalls -ne 0) {
+                throw 'Unexpected save evidence.'
+            }
+            $proof = $row
+            continue
+        }
+        if ($row.action -cne $steps[$index] -or $browser.HasExited) { throw 'Unexpected dialog sequence.' }
+        $reply = 'wait'
+        if (!$pendingClick) {
+            $mark = $ui.Probe([int[]]$row.pids,($index -eq 0))
+            $pendingClick = $mark -ceq ($row.action + '-click')
+            if ($mark -in 'changed-target','lost-browser') { throw 'The expected native dialog changed.' }
+        } elseif ($ui.Closed()) {
+            if ($index -eq 0 -and [IO.Directory]::GetFileSystemEntries($downloads).Count) {
+                throw 'Cancel created an unexpected file.'
+            }
+            $index++
+            $reply = $mark = 'dismissed'
+            $pendingClick = $false
+        } else { $mark = 'waiting-close' }
+        if ($last -cne $mark) {
+            Write-Host "Save As $($row.action) -- $mark"
+            $last = $mark
+        }
+        $clientProcess.StandardInput.WriteLine($reply)
+        $clientProcess.StandardInput.Flush()
+    }
+    if (!$clientProcess.WaitForExit(5000) -or !$errors.Wait(2500)) { throw 'Reader shutdown timed out.' }
+    if ($clientProcess.ExitCode -or !$proof -or $errors.Result) {
+        if ($errors.Result -match '^Save As diagnostic stopped at ([a-z-]+)\s*$') {
+            Write-Host "Save As stopped at $($Matches[1])"
+        }
+        throw 'Reader test failed or no native dialog was verified.'
+    }
+    if (!$browser.WaitForExit(8000) -or $browser.ExitCode) { throw 'Browser did not shut down normally.' }
+    if ([IO.Directory]::GetFileSystemEntries($downloads).Count -ne 1 -or
+        (Get-Item -LiteralPath $outputFile).Length -ne $proof.verifiedBytes) { throw 'Final file mismatch.' }
+    return $proof
+}
+
+$null = New-Item -Path $work -ItemType Directory
+try {
+    [IO.Compression.ZipFile]::ExtractToDirectory($ChromeZip,$work)
+    if ((Get-FileHash -LiteralPath $chrome -Algorithm SHA256).Hash -ne
+        '4b1329067f1aff5e187ddee67383f26281951f6435569cd5129659b7b429d521') {
+        throw 'Chrome for Testing binary digest mismatch.'
+    }
+    foreach ($path in @('home/local','home/roaming','tmp','profile/Default','downloads')) {
+        $null = [IO.Directory]::CreateDirectory((Join-Path $work $path))
+    }
+    # Equivalent to enabling "Ask where to save each file" in this fresh
+    # profile. Keep the actual browser download manager and its native prompt.
+    $prefs = @{
+        download=@{prompt_for_download=$true;default_directory=$downloads;directory_upgrade=$true}
+        savefile=@{default_directory=$downloads}
+    } | ConvertTo-Json -Compress -Depth 4
+    [IO.File]::WriteAllText((Join-Path $profile 'Default/Preferences'),$prefs)
+    # A local listener that never forwards anything. The reader is loopback.
+    $proxy = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $proxy.Start()
+    $browserInfo = New-ThreadWarpChildInfo $chrome @(
+        "--user-data-dir=$profile",'--no-first-run','--no-default-browser-check','--disable-extensions',
+        '--disable-default-apps','--disable-component-update','--disable-background-networking',
+        '--disable-sync','--disable-quic','--disable-gpu','--metrics-recording-only',
+        "--proxy-server=http://127.0.0.1:$($proxy.LocalEndpoint.Port)",'--proxy-bypass-list=127.0.0.1',
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--window-size=1100,850',
+        '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','about:blank')
+    $browser = [Diagnostics.Process]::Start($browserInfo)
+    $null = $browser.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+    $null = $browser.StandardOutput.BaseStream.CopyToAsync([IO.Stream]::Null)
+    $info = New-ThreadWarpChildInfo $node @($client,'--hosted-save-as',$Kit,[string]$browser.Id)
+    foreach ($key in @('GITHUB_ACTIONS','RUNNER_OS','RUNNER_ARCH','RUNNER_ENVIRONMENT')) {
+        $info.Environment[$key] = [Environment]::GetEnvironmentVariable($key)
+    }
+    $info.Environment['RUNNER_TEMP'] = $tempRoot
+    $info.RedirectStandardInput = $true
+    $clientProcess = [Diagnostics.Process]::Start($info)
+    $errors = $clientProcess.StandardError.ReadToEndAsync()
+    $result = Test-ThreadWarpDialog
+} finally {
+    try { Close-ThreadWarpProcess $clientProcess }
+    finally {
+        try { Close-ThreadWarpProcess $browser }
+        finally {
+            if ($proxy) { $proxy.Stop() }
+            for ($attempt=0; $attempt -lt 30 -and [IO.Directory]::Exists($work); $attempt++) {
+                try { [IO.Directory]::Delete($work,$true) }
+                catch [IO.IOException] { Start-Sleep -Milliseconds 200 }
+                catch [UnauthorizedAccessException] { Start-Sleep -Milliseconds 200 }
+            }
+            if (Test-Path -LiteralPath $work) { throw 'Incomplete temporary profile cleanup.' }
+        }
+    }
+}
+$result | Add-Member -NotePropertyMembers @{nativeDialogRun=$true;nativeSaveAs=$true;cleaned=$true;platform='win32'}
+$result | ConvertTo-Json -Compress
