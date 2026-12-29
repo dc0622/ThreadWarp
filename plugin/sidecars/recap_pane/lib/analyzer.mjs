@@ -612,21 +612,13 @@ function extractConceptAndFileTokens(text) {
   return { concepts, fileStems, identTokens, zhBigrams };
 }
 
-const tokenCache = new Map();
-function cachedConceptAndFileTokens(text) {
-  const key = String(text || '');
-  const hit = tokenCache.get(key);
-  if (hit) return hit;
-  const val = extractConceptAndFileTokens(key);
-  if (tokenCache.size >= 1024) tokenCache.clear();
-  tokenCache.set(key, val);
-  return val;
+function topicTokens(text) {
+  const { concepts, fileStems, identTokens, zhBigrams } = extractConceptAndFileTokens(text);
+  const terms = new Set([...concepts, ...fileStems, ...identTokens, ...zhBigrams]);
+  return { concepts, fileStems, terms };
 }
 
-function topicSimilarity(a, b) {
-  const ta = cachedConceptAndFileTokens(a);
-  const tb = cachedConceptAndFileTokens(b);
-
+function topicSimilarity(ta, tb) {
   // Strong bonus when sharing concrete file stems or specific concepts
   let sharedConcepts = 0;
   for (const c of ta.concepts) if (!broadTopics.has(c) && tb.concepts.has(c)) sharedConcepts++;
@@ -651,13 +643,86 @@ function topicSimilarity(a, b) {
     if ((aHasX && bHasY) || (aHasY && bHasX)) return 0;
   }
 
-  const setA = new Set([...ta.concepts, ...ta.fileStems, ...ta.identTokens, ...ta.zhBigrams]);
-  const setB = new Set([...tb.concepts, ...tb.fileStems, ...tb.identTokens, ...tb.zhBigrams]);
+  const setA = ta.terms;
+  const setB = tb.terms;
   if (!setA.size || !setB.size) return 0;
   let inter = 0;
   for (const x of setA) if (setB.has(x)) inter++;
   const jacc = inter / (setA.size + setB.size - inter);
   return Math.min(1, jacc + sharedStems * 0.35 + sharedConcepts * 0.22);
+}
+
+// This index belongs to one ledger pass. A non-zero score requires at least
+// one shared term. When both texts name files they must share a stem too.
+// A title can omit a file mentioned in the full statement, so index both.
+function topicMatcher(items) {
+  const withoutFiles = new Map(), withFiles = new Map(), byStem = new Map();
+  const entries = new Map();
+  let indexed = 0;
+  function post(field, add) {
+    const { fileStems, terms } = field.tokens;
+    const words = fileStems.size ? withFiles : withoutFiles;
+    for (const [index, keys] of [[words, terms], [byStem, fileStems]]) {
+      for (const key of keys) {
+        if (add) {
+          if (!index.has(key)) index.set(key, new Set());
+          index.get(key).add(field);
+        } else {
+          const set = index.get(key);
+          set.delete(field);
+          if (!set.size) index.delete(key);
+        }
+      }
+    }
+  }
+
+  function update(item, order) {
+    const before = entries.get(item);
+    const eligible = !item.holdFamily && item.scope !== 'turn_scoped' &&
+      !['superseded','discussion_only'].includes(item.status4D.requirementStatus);
+    if (before) {
+      if (eligible && item.title === before.title && item.currentStatement === before.statement) return;
+      for (const field of before.fields) post(field, false);
+      entries.delete(item);
+      order = before.order;
+    }
+    if (!eligible) return;
+    const fields = [item.title, item.title + ' ' + item.currentStatement]
+      .map(text => ({ item, order, tokens: topicTokens(text) }));
+    entries.set(item, { title: item.title, statement: item.currentStatement, order, fields });
+    for (const field of fields) post(field, true);
+  }
+
+  function find(text) {
+    // Include the previous snapshot on the first search and newly created
+    // items on subsequent searches, even within the same turn.
+    for (; indexed < items.length; indexed++) update(items[indexed], indexed);
+    const query = topicTokens(text);
+    const candidates = new Set();
+    const include = (index, keys) => {
+      for (const key of keys) {
+        const fields = index.get(key);
+        if (fields) for (const field of fields) candidates.add(field);
+      }
+    };
+    include(withoutFiles, query.terms);
+    if (query.fileStems.size) include(byStem, query.fileStems);
+    else include(withFiles, query.terms);
+
+    // Posting order changes on revision. Ties still follow the original ledger.
+    let best = null, bestSim = 0;
+    for (const field of candidates) {
+      if (bestSim === 1 && field.order >= best.order) continue;
+      const sim = topicSimilarity(field.tokens, query);
+      if (sim >= 0.24 && (!best || sim > bestSim || (sim === bestSim && field.order < best.order))) {
+        best = field;
+        bestSim = sim;
+      }
+    }
+    return best?.item;
+  }
+
+  return { find, update };
 }
 
 /**
@@ -1250,24 +1315,7 @@ function extractItemsFromTurns(turns, previous = null) {
   const evById = new Map();
   const analyzedThroughTurn = turns.length ? turns[turns.length - 1].turnIndex : 0;
 
-  const findMatchingItem = (text, preferredKinds = null) => {
-    let best = null;
-    let bestSim = 0;
-    for (const it of items) {
-      if (it.holdFamily || it.scope === 'turn_scoped' ||
-          ['superseded','discussion_only'].includes(it.status4D.requirementStatus)) continue;
-      if (preferredKinds && !preferredKinds.includes(it.kind)) continue;
-      const sim = Math.max(
-        topicSimilarity(`${it.title} ${it.currentStatement}`, text),
-        topicSimilarity(it.title, text),
-      );
-      if (sim > bestSim && sim >= 0.24) {
-        bestSim = sim;
-        best = it;
-      }
-    }
-    return best;
-  };
+  const matcher = topicMatcher(items);
 
   for (const turn of turns) {
     // Later deferrals distinguish an actual write from a read-only check.
@@ -1322,6 +1370,7 @@ function extractItemsFromTurns(turns, previous = null) {
     }
 
     // Step A: Process every salient user semantic unit (already contrast-split & multi-object expanded!)
+    const firstNewItem = items.length; // User clauses precede every AI proposal in this turn.
     const actions = userClauses.filter(c => !['question','offer'].includes(c.polarity));
     const discussions = userClauses.filter(c => ['question','offer'].includes(c.polarity));
     const selected = pickTopClauses(actions, 5, 1.4);
@@ -1387,7 +1436,7 @@ function extractItemsFromTurns(turns, previous = null) {
       //    rollback sticky columns, retroactive correction restoring PDF, defer P2 Prometheus, etc.!)
       const gate = pol === 'review' ? null : detectHoldFamily(c.clean);
       const existing = pol === 'review' || isTurnScoped || gate || detectLiftFamilies(c.clean).length
-        ? null : findMatchingItem(c.clean);
+        ? null : matcher.find(c.clean);
       if (existing && existing.introducedAtTurn < turn.turnIndex) {
         const prevStmt = existing.currentStatement;
         const matchedWrites = findMatchedEvidences(`${existing.title} ${c.clean}`, okWrites, () => true);
@@ -1492,12 +1541,13 @@ function extractItemsFromTurns(turns, previous = null) {
           reason: `第 ${turn.turnIndex} 轮用户更新/表态`,
           anchors: anchor ? [anchor] : [],
         });
+        matcher.update(existing);
         addAnchor(existing,anchor);
         continue;
       }
 
       // 3. Create new tracked item for this semantic unit (cap 5 per turn)
-      const createdThisTurn = items.filter((it) => it.introducedAtTurn === turn.turnIndex && it.origin !== 'ai_proposal').length;
+      const createdThisTurn = items.length - firstNewItem;
       if (createdThisTurn >= 5) continue;
 
       let kind = 'execution_task';
@@ -1621,7 +1671,7 @@ function extractItemsFromTurns(turns, previous = null) {
         2,
       );
       for (const prop of propCandidates) {
-        if (findMatchingItem(prop.clean)) continue;
+        if (matcher.find(prop.clean)) continue;
         // Skip if this proposal was already executed in the same turn by object-matched write evidence
         if (findMatchedEvidences(prop.clean, okWrites, () => true).length > 0) continue;
         const anchor = buildVerifiedAnchor(turn.turnIndex, 'assistant', prop.block, prop.verbatim, prop.offset);
@@ -1690,6 +1740,7 @@ export function deriveViews(items, analyzedThroughTurn, isHistoryComplete = true
     }
   }
 
+  const expired = new Set(expiredTurnScopedIds);
   const modMap = new Map();
   for (const it of items) {
     if (!modMap.has(it.module)) modMap.set(it.module, []);
@@ -1699,7 +1750,7 @@ export function deriveViews(items, analyzedThroughTurn, isHistoryComplete = true
       turnIndex: it.lastUpdatedAtTurn,
       requirementStatus: it.status4D?.requirementStatus,
       scope: it.scope,
-      scopeExpired: expiredTurnScopedIds.includes(it.id),
+      scopeExpired: expired.has(it.id),
       hasBeforeAfterDiff: (it.revisionHistory || []).some((r) => r.before !== null),
     });
   }

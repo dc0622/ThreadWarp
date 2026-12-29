@@ -1,38 +1,33 @@
 <h1 align="center"><img src="plugin/assets/logo.svg" width="38" height="38" alt="" /> ThreadWarp</h1>
 
-<p align="center"><strong>在 Antigravity 里续读长对话、查原话</strong></p>
+<p align="center"><strong>给 Antigravity 长对话加一条已读线</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-mac-v0.11.0.zip"><strong>Mac</strong></a>&ensp;
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-windows-portable-x64-v0.11.0.zip"><strong>Windows x64 便携版</strong></a>&ensp;
-  <a href="#试用七轮样例">试用</a>&ensp;
-  <a href="README_EN.md">English</a>
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-mac-v0.11.0.zip"><strong>Mac&nbsp;侧栏</strong></a>&emsp;<a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-windows-portable-x64-v0.11.0.zip"><strong>Windows&nbsp;x64&nbsp;阅读器</strong></a><br />
+  <a href="#试用七轮样例">离线试用</a>&ensp;·&ensp;<a href="#安装与更新">安装与校验</a>&ensp;·&ensp;<a href="README_EN.md">English</a>
 </p>
 
-<p align="center"><picture><source media="(max-width: 560px)" srcset="docs/images/workflow-mobile.png" /><img src="docs/images/workflow.png" width="100%" alt="第 6 轮摘要里的 P99 数字和原文高亮相互对应，原文还说明生产环境尚未验证" /></picture></p>
+<p align="center"><picture><source media="(max-width: 560px)" srcset="docs/images/workflow-mobile.png" /><img src="docs/images/workflow.png" width="100%" alt="已读至第 4 轮，3 轮未读、2 轮待跟进。第 6 轮显示 P99 降到了 190 毫秒，生产环境尚未验证。" /></picture></p>
 
-**“加完索引，线上到底快了多少？”** [七轮样例](scripts/preview.mjs)里，测试时的 P99 从 **1840 毫秒降至 190 毫秒**。点蓝色数字核对原文，下一句是 **“生产环境尚未验证。”**
+[七轮样例](#试用七轮样例)里，P99 从 **1840 毫秒降到 190 毫秒**。点蓝色数字，选 [查看原文](docs/images/workflow.png)，下一句是 **“生产环境尚未验证。”**
 
-ThreadWarp 只读当前会话或手动选择的日志。逐轮摘要、原文查找、决定清单、续读和导出都在本机完成。**无需调用模型就能用。**
+只读当前会话或你选的日志。摘要、精确搜索、决定清单、追问草稿和导出都在本机完成，**无需调用模型**。
 
 ## 从第 4 轮接着读
 
-在第 4 轮点 **标记已读**，或按 `B`。卡片和轮次导航会显示蓝色「已读至此」，下一轮前多一条「从这里续读」分界线。回来后按 `R` 继续第 5 轮，或点 **查看变化**，先读一遍新增问答和决定。
+1. **离开前**，第 4 轮按 `B` 或点 **标记已读**。卡片和轮次导航显示「已读至此」，第 5 轮前出现「从这里续读」。
+2. **回来后**，按 `R` 继续第 5 轮，或点 **查看变化** 先看大纲。选 **只看新增 → 待跟进 2**。第 6 轮当时还缺生产验证，第 7 轮还没答完。点「当时待验证」旁的原句可回查上下文。
+3. **只想追问生产验证？** 点 **2 轮待跟进 → 选问题**，取消勾选第 7 轮。草稿只保留第 6 轮的问题和原话，核对后可复制或下载。插件不会代发。
+
+**增量简报** 保留已读线后的全部问答、决定变化和待跟进项。选 **导出 → 交接简报**，还能看到较早的待核对事项和收藏。勾选只影响本次草稿。
+
+<details>
+<summary><strong>实拍 · 已读线、Mac 续读大纲与追问草稿</strong></summary>
 
 <p align="center"><img src="docs/images/resume.png" width="680" alt="已读至第 4 轮。第 5 至 7 轮有 3 项决定、2 轮待跟进、2 轮可供 AI 复盘，预计一批" /></p>
 
-**只想看漏掉了什么？** 点 **只看新增 → 待跟进 2**。列表从 3 轮缩到 2 轮，点「当时待验证」旁的原句，就能看到完整上下文。
-
-- **第 6 轮有答复，还缺生产验证。** 「当时待验证」描述原话里的状态，后面的进展仍要核对。
-- **第 7 轮还没答完。** 点 **2 轮待跟进 → 选问题**，取消第 7 轮。草稿里就只剩第 6 轮的生产验证问题和当时的原话。确认后可以复制或下载，插件不会替你发送。
-
-**增量简报** 保留已读线后的决定变化、全部待跟进项和问答。选 **导出 → 交接简报**，还能看到较早的待核对事项和收藏。勾选只影响这次草稿。
-
-<details>
-<summary><strong>查看已读线、深色窄栏和追问草稿</strong></summary>
-
 <p align="center"><img src="docs/images/read-line.png" width="750" alt="第 4 轮蓝色已读至此标签、卡片描边和第 5 轮前的从这里续读分界线" /></p>
-<p align="center"><img src="docs/images/dark.png" width="46%" alt="深色窄栏里的续读大纲" /> <img src="docs/images/follow-up.png" width="42%" alt="勾选第 6 轮生产验证，取消第 7 轮，草稿只保留所选问题" /></p>
+<p align="center"><img src="docs/images/dark.png" width="360" alt="深色窄栏里的续读大纲" /> <img src="docs/images/follow-up.png" width="322" alt="勾选第 6 轮生产验证，取消第 7 轮，草稿只保留所选问题" /></p>
 
 同一个问题有多条待核对原句时，可逐条选择。原文或已读范围变了，请按提示重新核对。关闭导出面板或切换范围会重置选择。
 
@@ -63,7 +58,7 @@ Mac 原生侧栏支持按需 AI 复盘。一句话就能看明白的结果，直
 node scripts/preview.mjs
 ```
 
-在本机浏览器打开终端打印的地址。先点 **1840 毫秒降到 190 毫秒** 看原文，再给第 4 轮标记已读，点「查看变化」和「2 轮待跟进」。样例使用临时目录，不读取个人聊天，不提供 AI、桌面桥接或更新。按 `Ctrl+C` 关闭，最长运行 30 分钟。
+在本机浏览器打开终端打印的地址。先点 **1840 毫秒降到 190 毫秒** 看原文，再给第 4 轮标记已读，点「查看变化」和「2 轮待跟进」。[样例数据](scripts/preview.mjs)只写入临时目录。试用时不读取个人聊天，不提供 AI、桌面桥接或更新。按 `Ctrl+C` 关闭，最长运行 30 分钟。
 
 ## 查原话、查决定、带走结果
 
@@ -72,7 +67,7 @@ node scripts/preview.mjs
 
 宽栏左答右问，窄栏上下排。点击带下划线的词，可以预览、查看原文或复制原句。原文变动或位置无法确认时，会停止定位。增强模式还支持跳回主聊天。
 
-<p align="center"><img src="docs/images/keyword-menu.png" width="48%" alt="数字对应的关键词菜单" /> <img src="docs/images/source-highlight.png" width="48%" alt="高亮对应原句，并显示当时的提问" /></p>
+<p align="center"><img src="docs/images/keyword-menu.png" width="398" alt="数字对应的关键词菜单" /> <img src="docs/images/source-highlight.png" width="390" alt="高亮对应原句，并显示当时的提问" /></p>
 <p align="center"><img src="docs/images/recap.png" width="700" alt="本地摘要把同一轮的三个问题与答复逐一对齐" /></p>
 
 </details>

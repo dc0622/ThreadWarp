@@ -1,38 +1,33 @@
 <h1 align="center"><img src="plugin/assets/logo.svg" width="38" height="38" alt="" /> ThreadWarp</h1>
 
-<p align="center"><strong>Resume long Antigravity chats and check the original wording.</strong></p>
+<p align="center"><strong>Resume long Antigravity chats</strong></p>
 
 <p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-mac-v0.11.0.zip"><strong>Mac</strong></a>&ensp;
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-windows-portable-x64-v0.11.0.zip"><strong>Windows x64 portable</strong></a>&ensp;
-  <a href="#try-the-seven-turn-example">Demo</a>&ensp;
-  <a href="README.md">中文</a>
+  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-mac-v0.11.0.zip"><strong>Mac&nbsp;sidebar</strong></a>&emsp;<a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.11.0/conversation-recap-windows-portable-x64-v0.11.0.zip"><strong>Windows&nbsp;x64&nbsp;reader</strong></a><br />
+  <a href="#try-the-seven-turn-example">Offline&nbsp;demo</a>&ensp;·&ensp;<a href="#install-and-update">Install</a>&ensp;·&ensp;<a href="README.md">中文</a>
 </p>
 
-<p align="center"><picture><source media="(max-width: 560px)" srcset="docs/images/workflow-mobile.png" /><img src="docs/images/workflow.png" width="100%" alt="The P99 figure in the recap leads to the highlighted sentence in turn 6. The next sentence says production has not been verified." /></picture></p>
+<p align="center"><picture><source media="(max-width: 560px)" srcset="docs/images/workflow-mobile.png" /><img src="docs/images/workflow.png" width="100%" alt="Turn 4 is marked as read. Of the three unread turns, two need follow-up. Turn 6 reports a P99 improvement with production verification still pending." /></picture></p>
 
-**“Did that index speed up production?”** In the [seven-turn example](scripts/preview.mjs), turn 6 reports that P99 fell from **1,840 ms to 190 ms**. Click the blue number to read what follows. **“Not yet verified in production.”** These numbers belong to the sample conversation.
+In the [seven-turn example](#try-the-seven-turn-example), P99 drops from **1,840 ms to 190 ms**. Click the blue figure and choose [查看原文](docs/images/workflow.png). The very next sentence says the result was still unverified in production.
 
-ThreadWarp reads the current conversation or one local log you select. Summaries, exact search, decisions, reading progress, follow-up drafts and exports work locally without a model. The interface is in Simplified Chinese. Key labels appear below so you can follow along.
+ThreadWarp reads the current chat or a log you choose. Summaries, exact search, decisions, follow-up drafts and exports run locally without a model. The UI is in Simplified Chinese.
 
 ## You left at turn 4. What changed?
 
-Click **标记已读** on turn 4 or press `B`. Look for the blue **已读至此** badge, a divider before the first unread turn and a marker in the turn list. When you return, press `R` to jump to turn 5 or open **查看变化** for an outline of the new questions, answers and decisions.
+1. **Mark your place.** On turn 4, press `B` or click **标记已读**. Look for the blue **已读至此** badge on the card and in the turn list, with a divider just before turn 5.
+2. **Catch up.** Press `R` for turn 5 or click **查看变化** for a quick outline. Choose **只看新增 → 待跟进 2** to see the two open questions. Turn 6 still needed production checks at the time. Turn 7 has no final answer. Click the quote beside **当时待验证** to open the original exchange.
+3. **Draft a follow-up.** Click **2 轮待跟进 → 选问题** and uncheck turn 7. Review the production question and its source sentence before you copy or download the draft. ThreadWarp never sends it for you.
+
+**增量简报** includes all new exchanges, decisions and follow-ups. **导出 → 交接简报** adds earlier open questions and starred turns. Your selection only affects the draft.
+
+<details>
+<summary><strong>See the reading marker, Mac outline and follow-up draft</strong></summary>
 
 <p align="center"><img src="docs/images/resume.png" width="680" alt="Three unread turns, three decisions, two follow-ups and two eligible answers in one estimated AI batch" /></p>
 
-Choose **只看新增 → 待跟进 2** to narrow the three unread turns to the two that need a closer look. Click the amber quote to open the exact sentence in context.
-
-- **Turn 6 has an answer.** The source says production verification was still outstanding at the time. Click the row to check the exchange and look for later evidence.
-- **Turn 7 has no final answer.** Click **2 轮待跟进 → 选问题** and uncheck turn 7. Your draft now contains just the production question from turn 6 and the sentence that prompted it. Review it before copying or downloading. ThreadWarp never sends it for you.
-
-**增量简报** keeps all decisions, follow-ups and exchanges since your marker. Choose **导出 → 交接简报** to include earlier open questions and starred exchanges. Your selection only affects the draft.
-
-<details>
-<summary><strong>Reading boundary, dark mode and the follow-up draft</strong></summary>
-
 <p align="center"><img src="docs/images/read-line.png" width="750" alt="Blue badge and border at turn 4, with a divider before turn 5" /></p>
-<p align="center"><img src="docs/images/dark.png" width="46%" alt="Unread outline in a narrow dark pane" /> <img src="docs/images/follow-up.png" width="42%" alt="Only the turn 6 production question is checked for the draft. Turn 7 stays in the brief." /></p>
+<p align="center"><img src="docs/images/dark.png" width="360" alt="Unread outline in a narrow dark pane" /> <img src="docs/images/follow-up.png" width="322" alt="Only the turn 6 production question is checked for the draft. Turn 7 stays in the brief." /></p>
 
 If one question has several caveats, pick the individual sentences to keep. When the source or reading boundary changes, review the draft again. Closing the export panel or changing its scope resets the selection.
 
@@ -63,7 +58,7 @@ With **只看新增** selected, the header, right toolbar, model picker and quic
 node scripts/preview.mjs
 ```
 
-Open the local URL printed in your terminal. Click **1840 毫秒降到 190 毫秒** to inspect the source. Mark turn 4 as read and try **查看变化** and **2 轮待跟进**. The demo runs in a temporary directory without personal conversations, AI, desktop integration or update checks. Stop with `Ctrl+C`. The server closes after 30 minutes.
+Open the local URL printed in your terminal. Click **1840 毫秒降到 190 毫秒** to inspect the source. Mark turn 4 as read and try **查看变化** and **2 轮待跟进**. The [sample data](scripts/preview.mjs) stays in a temporary directory. The demo skips personal chats, AI, desktop integration and update checks. Stop with `Ctrl+C`. The server closes after 30 minutes.
 
 ## Find the source and share the result
 
@@ -72,7 +67,7 @@ Open the local URL printed in your terminal. Click **1840 毫秒降到 190 毫�
 
 Wide panes show answers on the left and questions on the right. Narrow panes stack them. Click an underlined term to preview the sentence, open the source or copy the quote. If the text changes or the location is uncertain, navigation stops. Enhanced mode also supports jumping to the main chat.
 
-<p align="center"><img src="docs/images/keyword-menu.png" width="48%" alt="Keyword menu for the timing measurement" /> <img src="docs/images/source-highlight.png" width="48%" alt="Original answer with the cited sentence highlighted and the question below" /></p>
+<p align="center"><img src="docs/images/keyword-menu.png" width="398" alt="Keyword menu for the timing measurement" /> <img src="docs/images/source-highlight.png" width="390" alt="Original answer with the cited sentence highlighted and the question below" /></p>
 <p align="center"><img src="docs/images/recap.png" width="700" alt="Local recap pairs three questions from one turn with their answers" /></p>
 
 </details>

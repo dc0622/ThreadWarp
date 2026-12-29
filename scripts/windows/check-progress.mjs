@@ -2,7 +2,7 @@
 // Never load a personal transcript, open a system picker or log the temporary URL.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 export async function checkProgress({file,rows,open,chrome,send,js,wait,click,key,size,layout,downloadFile,downloadPath}) {
@@ -33,9 +33,9 @@ export async function checkProgress({file,rows,open,chrome,send,js,wait,click,ke
     })()`);
     assert.deepEqual(actual,[read,pins,read,pins,null,null]);
   }
-  async function visit(turns,expectedPosts,test) {
-    const before=fs.readFileSync(file),start=posts.length;
-    const {url,id,origin,request,close}=await open();
+  async function visit(turns,expectedPosts,test,input=file) {
+    const before=fs.readFileSync(input),start=posts.length;
+    const {url,id,origin,request,close}=await open(input);
     try {
       assert(!sessions.has(id));
       if(sessions.size===1) {
@@ -61,7 +61,7 @@ export async function checkProgress({file,rows,open,chrome,send,js,wait,click,ke
         assert.deepEqual(Object.keys(data).sort(),['conversationId','salt']);
         assert(data.conversationId===id && data.salt===(req===posts[0]?deniedSalt:salt));
       }
-      assert(fs.readFileSync(file).equals(before),'Reading or merging modified the source');
+      assert(fs.readFileSync(input).equals(before),'Reading or merging modified the source');
       const health=await request('health');
       assert(health.readOnly && !health.inferenceEnabled && health.networkCallsMade===0);
       await send('Page.navigate',{url:'about:blank'});
@@ -239,10 +239,29 @@ export async function checkProgress({file,rows,open,chrome,send,js,wait,click,ke
     await wait("document.querySelector('#turn-counter').textContent==='1/8' && document.querySelector('#turn-6').getBoundingClientRect().top>innerHeight");
     await key('p','KeyP',80);
     await marks(6,[1,2,6]);
-    await key('p','KeyP',80);
+    // Shift and Caps Lock produce the same letter with different modifiers.
+    await key('P','KeyP',80,8);
     await marks(6,[2,6]);
     await key('r','KeyR',82);
     await wait("document.activeElement.id==='turn-7'");
+    await key('K','KeyK',75);
+    await wait("document.querySelector('#turn-6.kbd-focus')");
+    await key('J','KeyJ',74,8);
+    await wait("document.querySelector('#turn-7.kbd-focus')");
+    await key('B','KeyB',66);
+    await marks(7,[2,6]);
+    await key('O','KeyO',79,8);
+    await wait("document.querySelector('#drawer').open && document.querySelector('#drawer-title').innerText.includes('第 7/8 轮')");
+    await key('B','KeyB',66,8);
+    await marks(7,[2,6]);
+    await key('Escape','Escape',27);
+    await wait("!document.querySelector('#drawer').open");
+    for (const init of [{ctrlKey:true},{altKey:true},{metaKey:true},{isComposing:true},{keyCode:229},{repeat:true}]) {
+      await js(`['B','P'].forEach(key=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,...${JSON.stringify(init)}})))`);
+      await marks(7,[2,6]);
+    }
+    await key('R','KeyR',82,8);
+    await wait("document.activeElement.id==='turn-8'");
   });
   await visit(8,1,async()=>{
     await click('#turn-4 [data-bookmark]');
@@ -269,9 +288,39 @@ export async function checkProgress({file,rows,open,chrome,send,js,wait,click,ke
     assert(await js("document.activeElement.id==='progress-report' && document.querySelector('#progress-confirm').checkVisibility()"));
     await merge(5,[2,7]);
   });
-  fs.unlinkSync(file);
+  // Rehearse the README example after restarting the service and moving the log.
+  // The original file is still the same one, unlike the byte-identical copy.
+  fs.writeFileSync(file,original);
+  fs.unlinkSync(saved);
+  await visit(7,1,async()=>{
+    await click('#turn-4 [data-bookmark]');
+    await click('#turn-6 [data-pin]');
+    await marks(4,[6]);
+    await click('#progress-open');
+    await downloadFile('#progress-save');
+    const next=JSON.parse(fs.readFileSync(saved,'utf8'));
+    assert.notEqual(next.salt,salt);
+    assert.equal(next.read.length,4);
+    assert.deepEqual(next.pins.map(([n])=>n),[6]);
+    salt=next.salt;
+  });
+  const folder=join(dirname(file),'第 2 天'),moved=join(folder,'transcript_full.jsonl');
+  fs.mkdirSync(folder);
+  fs.renameSync(file,moved);
+  await visit(7,1,async()=>{
+    await click('#progress-open');
+    await pick();
+    await marks();
+    await layout('resume-file');
+    await merge(4,[6]);
+    await key('R','KeyR',82);
+    await wait("document.activeElement.id==='turn-5'");
+  },moved);
+  fs.unlinkSync(moved);
+  fs.rmdirSync(folder);
   console.log(JSON.stringify({progressSessions:sessions.size,progressBytes:bytes,proofRequests:posts.length,
+    movedOriginal:true,resumedFromFile:5,
     canceledDownloadRetried:true,refreshClearedPreview:true,warningShortcut:true,afterWarningMarks:true,expiredSaveStopped:true,expiredPreviewMerged:true,
-    keyboardTargetReset:true,undoPreserved:true,
+    keyboardTargetReset:true,uppercaseShortcuts:true,markKeyGuards:true,undoPreserved:true,
     rejectedCopy:true,quotaRollback:true,rejectedRequests:3,restored:7,resumeAfterReply:7,keptLater:8,edited:5,remainingPins:[2,7]}));
 }

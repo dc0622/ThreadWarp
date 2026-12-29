@@ -9,7 +9,7 @@ import {homedir,tmpdir} from 'node:os';
 import {testRows} from './recap-cases.mjs';
 import {walkthroughRows} from './preview.mjs';
 import {eligibleWindow,isTrustedAntigravityExecutable} from '../plugin/bridge/host.mjs';
-import {createRecapService} from '../plugin/sidecars/recap_pane/main.mjs';
+import {createRecapService,startStandaloneServer} from '../plugin/sidecars/recap_pane/main.mjs';
 import {promptForJump,expandSummary,localRanking,summaryBatches} from '../plugin/sidecars/recap_pane/lib/intelligence.mjs';
 import {parseTranscriptText,buildLightweightIndex} from '../plugin/sidecars/recap_pane/lib/transcript.mjs';
 import {buildVerifiedAnchor,resolveAnchorLocally} from '../plugin/sidecars/recap_pane/lib/anchor.mjs';
@@ -376,6 +376,53 @@ function checkDecisionQuestions(conversationId) {
   const keep=sequence('暂缓 PDF 导出。','确认暂不恢复 PDF 导出。');
   assert.deepEqual(statements(keep),[]);
   assert.equal(group(keep,'deferredIds').length,1);
+
+  // Separate files stay separate. A later clause listing them in reverse
+  // order still breaks an equal score in favour of the earliest item.
+  const revisions = (...texts) => sequence(...texts).items.map(it => it.revisionHistory.map(h => h.atTurn));
+  const left = '请修改 left.ts 的菜单。', right = '请修改 right.ts 的菜单。';
+  assert.deepEqual(revisions(left,right,'请修改 right.ts 和 left.ts 的菜单。'),[[1,3],[2]]);
+  // A revision can add a filename. A title without a filename must remain
+  // eligible even after the current statement mentions a concrete file.
+  assert.deepEqual(revisions(left,'请将 left.ts 的菜单改为 nav.ts 的弹窗。','请修改 nav.ts 的弹窗。'),[[1,2,3]]);
+  assert.deepEqual(revisions('请调整菜单颜色。','请调整 left.ts 的菜单颜色。','请修改 right.ts 的菜单颜色。'),[[1,2,3]]);
+  assert.deepEqual(revisions('请修改 left.ts 的菜单颜色。','请调整菜单颜色。','请调整 right.ts 的菜单颜色。'),[[1,2],[3]]);
+}
+
+// Compare the exact large HTTP body against the service's own JSON,
+// including cache metadata, Unicode, the final partial group and the delta.
+async function checkLargeRecap(home) {
+  const conversationId = randomUUID();
+  const rows = Array.from({length:514}, (_, step_index) => ({...testRows[step_index % testRows.length],step_index}));
+  rows[63].content = '核对 🦦 与中文。\n原句 "42"。';
+  const parsed = parseTranscriptText(rows.map(row => JSON.stringify(row)).join('\n'), {conversationId});
+  assert.equal(parsed.turns.length,257);
+  const server = await startStandaloneServer({
+    appDataDir:home, defaultConversationId:conversationId, offlineReader:true,
+    snapshot:{...parsed,ok:true,state:'ready'},
+  });
+  try {
+    const params = {conversationId,sinceTurn:255};
+    const request = () => fetch(server.baseUrl+'/api/recap', {
+      method:'POST', headers:{Origin:server.baseUrl,'Content-Type':'application/json'},
+      body:JSON.stringify(params), signal:AbortSignal.timeout(15000), redirect:'error',
+    });
+    const first = await request();
+    assert.equal(first.status,200);
+    assert.equal(first.headers.get('cache-control'),'no-store');
+    const initial = await first.json();
+    assert.deepEqual(initial.deltaSinceBookmark.newTurns,[256,257]);
+    assert.equal(initial.recap.cacheMeta.refreshMode,'full_build');
+    assert.equal(initial.recap.networkCallsMade,0);
+    const partial = await request();
+    await partial.body.cancel();
+    const expected = JSON.stringify(server.service.handleRecap(params));
+    const retry = await request();
+    assert.equal(retry.status,200);
+    assert((await retry.text()) === expected,'Large recap differs from the cached service response');
+  } finally {
+    await server.close();
+  }
 }
 
 function checkDecisionAppend(conversationId) {
@@ -496,6 +543,7 @@ try {
   checkSearchOccurrences(home);
   checkDecisionQuestions(conversationId);
   checkDecisionAppend(conversationId);
+  await checkLargeRecap(home);
   const search={conversationId,fingerprint,search:'240 毫秒'};
   const original=service.handleOriginal(search);
   assert.equal(original.hits.length,1);

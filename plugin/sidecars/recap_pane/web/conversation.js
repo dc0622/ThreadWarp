@@ -94,8 +94,8 @@ function turnFooter(ts) {
       (e.exitCode!=null?' ('+esc(e.exitCode)+')':'')+(e.targetPaths?.length?'　'+esc(e.targetPaths.join(' · ')):'')+'</div>').join('');
   const fold=ts.toolNoiseCount||evidence.length||merge?'<details class="fold"><summary>过程与记录 · '+
     Math.max(ts.toolNoiseCount,evidence.length)+' 步</summary><div class="ev-list">'+(steps||'仅记录了状态变化。')+merge+'</div></details>':'';
-  return other+'<div class="turn-actions">'+fold+
-    (ts.replyState==='answered'?'<button class="single-ai" type="button" data-assist="summary" data-turn="'+ts.turnIndex+'" title="仅将本轮问答交给所选模型，消耗账号额度">'+icon('ic-spark')+'复盘这轮</button>':'')+'</div>';
+  const assist=!smart.offline && ts.replyState==='answered'?'<button class="single-ai" type="button" data-assist="summary" data-turn="'+ts.turnIndex+'" title="仅将本轮问答交给所选模型，消耗账号额度">'+icon('ic-spark')+'复盘这轮</button>':'';
+  return other+(fold || assist ? '<div class="turn-actions">'+fold+assist+'</div>' : '');
 }
 const entryFor=turn=>smart.job?.previews?.get(turn) || smart.pairs.get(turn);
 const unreadLine='<div class="unread-line"><span>从这里续读</span></div>';

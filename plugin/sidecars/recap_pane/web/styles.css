@@ -257,7 +257,6 @@ body:has(#tool-panel:not([hidden]),#drawer[open]) #reader-lifetime{visibility:hi
 .evidence-line,.quote-match{display:block;text-align:left;margin-top:9px;width:100%;color:var(--soft);font-size:12.5px;line-height:1.6;border-left:2px solid var(--edge);border-radius:0;padding:2px 6px 2px 10px}
 .reference{padding:4px 0}
 .turn-actions{display:flex;align-items:flex-start;gap:4px;padding-bottom:10px}
-.turn-actions:empty{display:none}
 .single-ai{margin-left:auto;color:var(--soft);font-size:11px;flex:none;padding:4px 0}
 .fold{min-width:0;flex:1}
 .fold summary{font-size:11.5px;padding:3px 0;display:list-item;border-radius:4px}
@@ -285,7 +284,6 @@ select{width:100%;background:var(--rail);border:1px solid var(--rule);font-size:
 [data-reader=offline] .engine-line{margin:0 0 0 auto}
 [data-reader=offline] #btn-export{background:var(--flat);border:1px solid var(--rule);padding:5px 10px;color:var(--teal)}
 [data-reader=offline] .heading{gap:14px}
-[data-reader=offline] .turn-actions:has(>.single-ai:only-child),[data-reader=offline] .turn-actions:empty{display:none}
 #turn-rail .turn-pill>span{white-space:nowrap;flex:none;font-weight:580}
 #turn-rail .turn-pill{align-items:baseline}
 /* Keep progress actions separate from Markdown and its long preview. */

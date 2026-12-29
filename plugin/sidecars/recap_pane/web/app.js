@@ -4,7 +4,8 @@ const $ = (id) => document.getElementById(id);
 const isMacKeyboard = () => /^mac/i.test(navigator.userAgentData?.platform || navigator.platform);
 const esc = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const icon = (id) => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
+const icons = new Map();
+const icon = (id) => icons.get(id) || `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
 const shortText = (s, n = 16) => {
   if (s.length <= n) return s;
   const cut = s.slice(0,n-1).replace(/[\uD800-\uDBFF]$/,'');
@@ -1107,6 +1108,11 @@ window.addEventListener('message', (ev) => {
 if (!smart.snapshot && !readerExpiresAt) setInterval(pollIndexChanges, 4000);
 
 // Initial boot
+// A <use> shadow tree for each repeated button is costly in long chats.
+// Cache only the static icon definitions from the page, before loading any log.
+for (const symbol of document.querySelectorAll('body > svg > defs > symbol')) {
+  icons.set(symbol.id,`<svg aria-hidden="true" viewBox="${symbol.getAttribute('viewBox')}">${symbol.innerHTML}</svg>`);
+}
 if(typeof runtimeVersion==='string' && $('runtime-version')){
   $('runtime-version').textContent='v'+runtimeVersion;
   $('page-title').title='ThreadWarp '+runtimeVersion;

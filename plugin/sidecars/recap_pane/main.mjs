@@ -11,6 +11,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
+import { pipeline } from 'node:stream/promises';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve as resolvePath } from 'node:path';
@@ -590,6 +591,38 @@ function canonicalDir(p) {
   try { return realpathSync(p); } catch { return resolvePath(p); }
 }
 
+// Large standalone responses can exceed tens of MiB. Serialize the plain
+// envelope and recap in their usual key order, encoding whole groups of rows
+// rather than materializing the complete UTF-16 string and UTF-8 body at once.
+function* recapChunks(payload) {
+  const rows = 32;
+  function* record(object) {
+    yield '{';
+    let comma = '';
+    for (const [key, value] of Object.entries(object)) {
+      const prefix = comma + JSON.stringify(key) + ':';
+      if (object === payload && key === 'recap') {
+        yield prefix;
+        yield* record(value);
+      } else if (Array.isArray(value) && value.length > rows) {
+        yield prefix + '[';
+        for (let i = 0; i < value.length; i += rows) {
+          const group = JSON.stringify(value.slice(i, i + rows));
+          yield (i ? ',' : '') + group.slice(1, -1);
+        }
+        yield ']';
+      } else {
+        const encoded = JSON.stringify(value);
+        if (encoded === undefined) continue;
+        yield prefix + encoded;
+      }
+      comma = ',';
+    }
+    yield '}';
+  }
+  yield* record(payload);
+}
+
 export async function startStandaloneServer({
   port = 0,
   appDataDir,
@@ -697,15 +730,20 @@ export async function startStandaloneServer({
 
       if (payload !== null) {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify(payload));
+        if (payload.recap?.turnSummaries?.length > 256) {
+          await pipeline(recapChunks(payload), res);
+        } else res.end(JSON.stringify(payload));
         return;
       }
 
       res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: false, error: 'Not Found' }));
     } catch {
-      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      if (!res.writableEnded) res.end(JSON.stringify({ ok: false, error: 'Internal Error' }));
+      if (res.destroyed || res.writableEnded) return;
+      // A partially written recap cannot be followed by another JSON document.
+      if (res.headersSent) { res.destroy(); return; }
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: false, error: 'Internal Error' }));
     }
   });
   server.requestTimeout = 30_000;

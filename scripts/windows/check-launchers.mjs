@@ -98,6 +98,20 @@ async function longSnapshot({url,send,js,wait,frames,click,key,routes,errors,ext
   await wait("document.querySelectorAll('#content .turn').length==="+count,45000);
   await frames();
   const loaded=performance.now();
+  assert(await js(`(()=>{
+    const content=document.getElementById('content');
+    if (content.querySelector('.single-ai,.turn-actions:empty,.turn svg use')) return false;
+    return ['[data-bookmark]','[data-pin]','.read-source'].every(selector=>{
+      const svg=content.querySelector('#turn-1 '+selector+' svg[aria-hidden=true]');
+      return svg && svg.getBBox().width>0 && svg.getBBox().height>0;
+    });
+  })()`));
+  // Unvisited cards must be accessible before scrolling to them.
+  const {root}=await send('DOM.getDocument',{depth:0});
+  const {nodeId}=await send('DOM.querySelector',{nodeId:root.nodeId,selector:'#turn-'+(count-1)+' [data-bookmark]'});
+  const {nodes}=await send('Accessibility.getPartialAXTree',{nodeId,fetchRelatives:false});
+  assert(!nodes[0]?.ignored && nodes[0]?.role?.value==='button' && nodes[0]?.name?.value.includes('标记已读'));
+  const markStart=performance.now();
   await click('#turn-'+middle+' [data-bookmark]');
   await frames();
   const marked=performance.now();
@@ -129,7 +143,7 @@ async function longSnapshot({url,send,js,wait,frames,click,key,routes,errors,ext
   assert(routes.includes('/api/recap') && routes.includes('/api/original'));
   assert(!routes.includes('/api/assist') && !routes.includes('/api/copy'));
   console.log(JSON.stringify({platform:process.platform,longSnapshot:count,resumedAt:target,
-    initialMs:Math.round(loaded-began),bookmarkMs:Math.round(marked-loaded),resumeMs:Math.round(arrived-start),
+    initialMs:Math.round(loaded-began),bookmarkMs:Math.round(marked-markStart),resumeMs:Math.round(arrived-start),
     reusedCard:true,turnLookup:'T'+(count-1),sourceTurn:count-1,externalRequests:external.length}));
 }
 
@@ -419,8 +433,8 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
         '下载提示应完整显示在工具面板内');
     }
     if(checkpoints) {
-      const open=async()=>{
-        const view=await checkpoints.startReader(checkpoints.file,{timed:true});
+      const open=async input=>{
+        const view=await checkpoints.startReader(input,{timed:true});
         const selected=session(view.url);
         origin=selected.origin; // Allow only the current loopback service.
         return {...selected,close:view.close};
