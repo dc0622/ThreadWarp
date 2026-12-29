@@ -3,6 +3,7 @@
 // profile on an ephemeral GitHub runner may exercise the native Save As UI.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 import {homedir,tmpdir} from 'node:os';
 import {dirname,join,resolve,relative} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -104,9 +105,11 @@ export async function exercise(browser,url,folder,dialog) {
     }
   }
   const saved=join(folder,outputName);
+  // A download can have its final name before the browser has finished
+  // committing it. Do not shut Chrome down at the first directory event.
   const deadline=performance.now()+30000;
   while(performance.now()<deadline) {
-    if (fs.existsSync(saved) && fs.statSync(saved).size>=bytes.length) break;
+    if (state==='completed' && fs.existsSync(saved) && fs.statSync(saved).size>=bytes.length) break;
     await delay(100);
   }
   const files=fs.readdirSync(folder);
@@ -116,6 +119,7 @@ export async function exercise(browser,url,folder,dialog) {
     files[0].endsWith('.md')?'renamed':'other';
   // Keep diagnostics to fixed categories. Never print a file name or a URL.
   stage='delivery-'+state+'-'+kind;
+  assert.equal(state,'completed');
   assert.deepEqual(files,[outputName]);
   assert(fs.lstatSync(saved).isFile() && fs.readFileSync(saved).equals(bytes));
   stage='health';
@@ -127,7 +131,8 @@ export async function exercise(browser,url,folder,dialog) {
   stage='cleanup';
   await send('Fetch.disable');
   return {version:h.version,turns:7,bookmark:4,pinned:6,cancelFiles:0,retry:true,
-    unicodeName:true,proposedNames:2,verifiedBytes:bytes.length,external,errors,modelCalls:h.networkCallsMade};
+    unicodeName:true,proposedNames:2,completed:true,verifiedBytes:bytes.length,
+    sha256:createHash('sha256').update(bytes).digest('hex'),external,errors,modelCalls:h.networkCallsMade};
 }
 
 let stage='guard';

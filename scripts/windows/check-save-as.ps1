@@ -292,6 +292,7 @@ function Test-ThreadWarpDialog {
             if ($proof -or $row.product -cne 'Chrome/159.0.8154.112' -or $row.turns -ne 7 -or
                 $row.bookmark -ne 4 -or $row.pinned -ne 6 -or $row.cancelFiles -ne 0 -or
                 !$row.retry -or !$row.unicodeName -or $row.proposedNames -ne 2 -or $row.verifiedBytes -le 0 -or
+                !$row.completed -or $row.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
                 $row.external -ne 0 -or $row.errors -ne 0 -or $row.modelCalls -ne 0) {
                 throw 'Unexpected save evidence.'
             }
@@ -334,9 +335,18 @@ function Test-ThreadWarpDialog {
         throw 'Reader test failed or no native dialog was verified.'
     }
     if (!$browser.WaitForExit(8000) -or $browser.ExitCode) { throw 'Browser did not shut down normally.' }
-    if ([IO.Directory]::GetFileSystemEntries($downloads).Count -ne 1 -or
-        (Get-Item -LiteralPath $outputFile).Length -ne $proof.verifiedBytes) { throw 'Final file mismatch.' }
-    $proof | Add-Member -NotePropertyMembers @{suffixHidden=$ui.SuffixHidden}
+    $items = [IO.Directory]::GetFileSystemEntries($downloads)
+    $expectedName = [IO.File]::Exists($outputFile)
+    Write-Host "Save As after exit -- files=$($items.Length) expected=$expectedName"
+    if ($items.Length -ne 1 -or !$expectedName -or $items[0] -cne $outputFile) {
+        throw 'Unexpected directory after browser shutdown.'
+    }
+    $bytes = [IO.File]::ReadAllBytes($outputFile)
+    $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    if ($bytes.Length -ne $proof.verifiedBytes -or $actual -cne $proof.sha256) {
+        throw 'Saved file content changed during browser shutdown.'
+    }
+    $proof | Add-Member -NotePropertyMembers @{suffixHidden=$ui.SuffixHidden;afterExit=$true}
     return $proof
 }
 
