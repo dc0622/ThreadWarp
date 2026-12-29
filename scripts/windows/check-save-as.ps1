@@ -81,14 +81,23 @@ public sealed class ThreadWarpSaveDialog {
     // Only print fixed categories and control IDs, never dialog captions,
     // text from edits, file paths, process names, IDs or window handles.
     private static bool NameField(IntPtr h, IntPtr dialog, uint pid, uint tid, StringBuilder tree) {
-        bool expected=false;
+        // The modern Shell uses Edit 1001 in the nested file-name combo.
+        // 1001 alone is a generic control ID. Match the combo hierarchy as
+        // well as the suggested file name and the dialog controls below.
+        bool expected=false, combo=false, nested=false;
         for (int i=0; i<16 && h!=dialog && h!=IntPtr.Zero; i++,h=GetParent(h)) {
             if (!Own(h,pid,tid)) return false;
             int id = GetDlgCtrlID(h);
-            if (i<5) tree.Append(i==0 ? " edit=" : "/").Append(id);
+            if (i<7) tree.Append(i==0 ? " edit=" : "/").Append(id);
+            if (i==0) nested=id==1001;
+            if (i>0 && i<=4 && id!=0) nested=false;
+            if (i>0 && (Class(h)=="ComboBox" || Class(h)=="ComboBoxEx32")) {
+                combo=true;
+                if (tree.Length<150) tree.Append("(combo)");
+            }
             if (id == 1148 || id == 1152) expected=true;
         }
-        return expected && h==dialog;
+        return h==dialog && (expected || (nested && combo));
     }
     private string ProbeDialog(IntPtr dlg, uint pid, uint tid, bool cancel, StringBuilder tree) {
         IntPtr name = IntPtr.Zero, accept = IntPtr.Zero, reject = IntPtr.Zero;
