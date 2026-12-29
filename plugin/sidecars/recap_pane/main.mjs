@@ -22,7 +22,7 @@ import { loadConversationTranscript, buildLightweightIndex, checkTranscriptUncha
 import { resolveAnchorLocally } from './lib/anchor.mjs';
 import { searchOriginals } from './lib/search.mjs';
 import { RecapCache, computeDeltaSinceTurn } from './lib/analyzer.mjs';
-import { RecapIntelligence, usageEstimate, summaryScope } from './lib/intelligence.mjs';
+import { handleLocalSearch, RecapIntelligence, usageEstimate, summaryScope } from './lib/intelligence.mjs';
 import { agyStats, findAgyBinary, modelKey } from './lib/agy.mjs';
 import { isSource } from './lib/evidence.mjs';
 import { connectDesktop, installedVersion } from '../../bridge/host.mjs';
@@ -402,7 +402,7 @@ export function createRecapService({
   }
 
   async function handleAssist(params={}) {
-    if (offlineReader) return {ok:false,state:'offline',error:'仅本机阅读模式不支持模型或主对话操作。'};
+    if (offlineReader && params.action!=='local') return {ok:false,state:'offline',error:'仅本机阅读模式不支持模型或主对话操作。'};
     const idRes = resolveTargetConvId(params.conversationId);
     if (!idRes.ok) return idRes;
     try {
@@ -413,6 +413,7 @@ export function createRecapService({
           return assistant.handle({ok:false,conversationId:idRes.conversationId},params);
         throw error;
       }
+      if(offlineReader)return handleLocalSearch(parsed,params);
       const follow=['summary','search','cached'].includes(params.action) && (!params.model || params.model==='follow');
       const showConnection=native && (follow || ['current','models','jump'].includes(params.action));
       const connection=()=>desktop.status(idRes.conversationId);

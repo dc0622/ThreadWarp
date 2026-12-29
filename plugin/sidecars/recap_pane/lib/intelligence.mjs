@@ -278,6 +278,19 @@ export function localRanking(turns,query) {
   return sortHits(hits);
 }
 
+// Shared by the native assistant and the model-free reader. No job, CLI,
+// desktop bridge or model catalog is needed to rank visible original text.
+export function handleLocalSearch(parsed,params) {
+  const identity={conversationId:parsed?.conversationId,fingerprint:parsed?.fingerprint};
+  const fail=(error,state='error')=>({ok:false,...identity,state,error});
+  if(!parsed?.ok || !Array.isArray(parsed.turns) || !parsed.turns.length)
+    return fail('当前会话没有可处理的文字。');
+  if(!parsed.fingerprint || params.fingerprint!==parsed.fingerprint)
+    return fail('对话已更新，请刷新后再试。','stale');
+  const query=short(params.query,256);
+  return query?{ok:true,...identity,hits:localRanking(parsed.turns,query)}:fail('请输入搜索词。');
+}
+
 // Integer references are scoped to a single turn and speaker. The verifier
 // still has to find each excerpt uniquely in the original unsplit transcript.
 function numbered(text) {
@@ -595,16 +608,13 @@ export class RecapIntelligence {
       if (p.revision===j.revision && j.state==='running') return ok({unchanged:true,state:'running',...progress(j)});
       return ok(this.view(j));
     }
+    if (action==='local') return handleLocalSearch(parsed,p);
     if (!readable) return fail('当前会话没有可处理的文字。');
     if (p.fingerprint!==parsed.fingerprint) return fail('对话已更新，请刷新后再试。','stale');
     if (action==='jump') {
       if (!this.native) return fail('请在 Antigravity 主窗口中使用定位。');
       const result=await navigateToAnchor(parsed,this.root,p.anchor);
       return {...identity,...result};
-    }
-    if (action==='local') {
-      const q=short(p.query,256);
-      return q?ok({hits:localRanking(parsed.turns,q)}):fail('请输入搜索词。');
     }
     if (action==='current') {
       // On first open the host can still be reattaching the sidecar. Read the

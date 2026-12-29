@@ -309,6 +309,8 @@ async function testReader(kit) {
     assert(original.resolution.autoJumpAllowed && block.text.startsWith(quote+'。生产环境尚未验证。',hit.charOffset));
     for(const route of ['index','original','recap'])
       assert.equal((await request(route,{conversationId:randomUUID()})).state,'cross_session_blocked');
+    const local=await request('assist',{action:'local',query:'生产环境',fingerprint});
+    assert(local.ok && local.hits.some(hit=>hit.anchor.turnIndex===6));
     assert.equal((await request('assist',{action:'current'})).state,'offline');
     fs.renameSync(file,other);
     const reopened=await startReader(other);

@@ -100,6 +100,7 @@ jobs:
           digest-mismatch: error
 
       - name: 校验并解压独立的 Chrome for Testing（仅 CI 准备阶段联网）
+        id: browser
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -118,7 +119,9 @@ jobs:
       - name: 解压标准插件并离线验证公开样例、精确搜索、原文高亮、收藏和 Markdown 下载
         run: node scripts/check-windows.mjs --require-windows
 
-      - name: 展开 Windows 套件并验证五个入口、单文件续读与下载
+      - name: 展开 Windows 套件
+        if: "!cancelled() && steps.browser.outcome == 'success'"
+        id: kit
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -129,11 +132,18 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $destination
           $kit = Join-Path $destination "ThreadWarp-Windows-$version"
           "THREADWARP_KIT=$kit" >> $env:GITHUB_ENV
-          $env:THREADWARP_PROOF_DIR = Join-Path $env:RUNNER_TEMP 'threadwarp-preview'
           Get-FileHash -LiteralPath $archive -Algorithm SHA256 | Format-List Hash
-          node scripts/windows/check-launchers.mjs "$kit" --require-windows
+
+      - name: 逐文件核对并验证五个入口、单文件续读与下载
+        if: "!cancelled() && steps.kit.outcome == 'success'"
+        id: reader
+        shell: pwsh
+        run: |
+          $env:THREADWARP_PROOF_DIR = Join-Path $env:RUNNER_TEMP 'threadwarp-preview'
+          node scripts/windows/check-launchers.mjs "$env:THREADWARP_KIT" --require-windows
 
       - name: 保留公开七轮样例的 Windows 实拍
+        if: "!cancelled() && steps.reader.outcome == 'success'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: threadwarp-windows-preview
@@ -143,6 +153,8 @@ jobs:
           overwrite: true
 
       - name: 准备固定版本的 Google CLI 和已发布的 Windows 升级基线
+        if: "!cancelled() && steps.kit.outcome == 'success'"
+        id: cli
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -160,11 +172,13 @@ jobs:
           }
 
       - name: 用 Windows 官方 CLI 在空用户中验证注册、升级和回退
+        if: "!cancelled() && steps.cli.outcome == 'success'"
         shell: pwsh
         run: |
           node scripts/windows/check-native.mjs "$env:THREADWARP_KIT" "$env:RUNNER_TEMP/agy.exe" "$env:RUNNER_TEMP/conversation-recap-sidecar-v0.8.0.zip"
 
       - name: 在 Windows 原生文件选择器中打开公开样例并验证取消
+        if: "!cancelled() && steps.kit.outcome == 'success'"
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: pwsh

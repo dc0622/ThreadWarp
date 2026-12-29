@@ -361,13 +361,19 @@ async function probe() {
     for (const privateText of [conversationId,'本地 会话','240 毫秒',homedir().split(/[\\/]/).at(-2)]) {
       assert(!report.includes(privateText),'自检不应包含路径、会话标识或内容');
     }
-    for (const action of ['current','models','summary','jump']) {
+    for (const action of ['current','models','summary','jump','search','cached','status','cancel']) {
       const result=await request('/api/assist',{action});
       assert(!result.ok && result.state==='offline');
     }
     const {recap}=await request('/api/recap',{});
     assert.equal(recap.turnSummaries.length,5);
     const {fingerprint}=recap;
+    const local={action:'local',fingerprint,query:'索引'};
+    const ranked=await request('/api/assist',local);
+    assert(ranked.ok && ranked.hits.some(hit=>hit.anchor.turnIndex===2),'离线阅读仍需支持本地相似搜索');
+    assert.equal((await request('/api/assist',{...local,fingerprint:'stale'})).state,'stale');
+    assert.equal((await request('/api/assist',{...local,conversationId:randomUUID()})).state,'cross_session_blocked');
+    assert(!(await request('/api/assist',{...local,query:'  '})).ok);
     assert((await request('/api/index',{etag:fingerprint})).statOnlyHit);
     const {hits}=await request('/api/original',{fingerprint,search:'240 毫秒'});
     assert.equal(hits.length,1);
@@ -399,7 +405,7 @@ async function probe() {
     const health=await request('/api/health');
     assert(!health.inferenceEnabled && health.networkCallsMade===0);
     console.log(JSON.stringify({platform:process.platform, offlineSuites:suites.length, service:health.version,
-      turns:[5,6,2], originalVerified:true, markdown:['full','decisions','delta'], modelCalls:health.networkCallsMade}));
+      turns:[5,6,2], originalVerified:true, localSearch:true, markdown:['full','decisions','delta'], modelCalls:health.networkCallsMade}));
   } finally {
     await server.close();
   }
