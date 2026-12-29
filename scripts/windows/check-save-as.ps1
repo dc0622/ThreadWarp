@@ -36,6 +36,7 @@ public sealed class ThreadWarpSaveDialog {
     private IntPtr pending;
     private uint pendingPid, pendingTid;
     private bool filled;
+    public bool SuffixHidden { get; private set; }
     private string controls = "";
     public string Controls { get { return controls; } }
     private delegate bool Visit(IntPtr window, IntPtr unused);
@@ -133,9 +134,12 @@ public sealed class ThreadWarpSaveDialog {
         var value = new StringBuilder(512);
         if (ReadName(name,13,(IntPtr)value.Capacity,value,2,400,out result)==IntPtr.Zero) return "waiting-text";
         if (value.ToString()!=(filled ? target : suggested)) {
-            if (!filled && value.ToString()==Path.GetFileNameWithoutExtension(suggested)) return "hidden-extension";
-            if (value.Length==0) return "empty-name";
-            return filled ? "waiting-target" : "waiting-suggestion";
+            // The reader's click listener independently checked the full
+            // proposed name. Permit only its exact Shell display stem here,
+            // never a prefix, an alternative extension or a renamed target.
+            if (!filled && value.ToString()==Path.GetFileNameWithoutExtension(suggested)) SuffixHidden=true;
+            else if (value.Length==0) return "empty-name";
+            else return filled ? "waiting-target" : "waiting-suggestion";
         }
         if (!Own(dlg,pid,tid) || !Own(accept,pid,tid) || !Own(reject,pid,tid) || !Own(name,pid,tid) ||
             !IsChild(dlg,name) || !IsChild(dlg,accept) || !IsChild(dlg,reject) ||
@@ -170,7 +174,9 @@ public sealed class ThreadWarpSaveDialog {
                         EnumThreadWindows(tid,(h,state)=>{
                             if (!Own(h,(uint)id,tid) || !IsWindowVisible(h) || Class(h)!="#32770") return true;
                             if (filled && h!=pending) return true;
-                            stage=ProbeDialog(h,(uint)id,tid,cancel,tree);
+                            string outcome=ProbeDialog(h,(uint)id,tid,cancel,tree);
+                            if (tree.Length<420) tree.Append(" state=").Append(outcome);
+                            if (stage=="waiting-dialog" || outcome!="waiting-name-field") stage=outcome;
                             // Hosted Windows can add a separate shell helper
                             // dialog. A non-match must not hide another owned
                             // Save As dialog on this same browser thread.
@@ -265,7 +271,7 @@ function Test-ThreadWarpDialog {
         if ($index -eq 2) {
             if ($proof -or $row.product -cne 'Chrome/159.0.8154.112' -or $row.turns -ne 7 -or
                 $row.bookmark -ne 4 -or $row.pinned -ne 6 -or $row.cancelFiles -ne 0 -or
-                !$row.retry -or !$row.unicodeName -or $row.verifiedBytes -le 0 -or
+                !$row.retry -or !$row.unicodeName -or $row.proposedNames -ne 2 -or $row.verifiedBytes -le 0 -or
                 $row.external -ne 0 -or $row.errors -ne 0 -or $row.modelCalls -ne 0) {
                 throw 'Unexpected save evidence.'
             }
@@ -310,6 +316,7 @@ function Test-ThreadWarpDialog {
     if (!$browser.WaitForExit(8000) -or $browser.ExitCode) { throw 'Browser did not shut down normally.' }
     if ([IO.Directory]::GetFileSystemEntries($downloads).Count -ne 1 -or
         (Get-Item -LiteralPath $outputFile).Length -ne $proof.verifiedBytes) { throw 'Final file mismatch.' }
+    $proof | Add-Member -NotePropertyMembers @{suffixHidden=$ui.SuffixHidden}
     return $proof
 }
 

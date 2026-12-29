@@ -73,8 +73,22 @@ export async function exercise(browser,url,folder,dialog) {
   assert.deepEqual(markdown.match(/^### 第 .+$/gm),['### 第 05 轮','### 第 06 轮 ★','### 第 07 轮']);
   assert(markdown.includes('生产环境尚未验证') && markdown.includes('需要跟进（2）') && !markdown.includes(id.slice(0,8)));
   assert.deepEqual(fs.readdirSync(folder),[]);
+  // Keep the native dialog and the page's original link. Some Windows
+  // Shells omit a known file suffix in the name field. The full proposed
+  // name must appear on each click before the native driver may proceed.
+  await js(`(()=>{
+    window.archiveNames=[];
+    document.addEventListener('click',e=>{
+      const a=e.target.closest('#tool-panel a[download]');
+      if(a && a.href.startsWith('blob:'+location.origin+'/')) archiveNames.push(a.download);
+    },true);
+  })()`);
   for (const action of ['cancel','save']) {
-    await dialog(action,()=>click('#export-download'));
+    await dialog(action,async()=>{
+      await click('#export-download');
+      const names=await js('window.archiveNames');
+      assert.deepEqual(names,Array(action==='cancel'?1:2).fill('threadwarp-delta.md'));
+    });
     assert.equal(await read(),markdown);
     assert(await js("document.querySelector('#export-download:enabled')?.checkVisibility()"));
     assert.equal(await js("document.querySelector('#export-status').textContent"),
@@ -95,7 +109,7 @@ export async function exercise(browser,url,folder,dialog) {
   assert.equal(errors,0);
   await send('Fetch.disable');
   return {version:h.version,turns:7,bookmark:4,pinned:6,cancelFiles:0,retry:true,
-    unicodeName:true,verifiedBytes:bytes.length,external,errors,modelCalls:h.networkCallsMade};
+    unicodeName:true,proposedNames:2,verifiedBytes:bytes.length,external,errors,modelCalls:h.networkCallsMade};
 }
 
 let stage='guard';
