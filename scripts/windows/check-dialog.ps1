@@ -1,5 +1,5 @@
 # Exercise the shipped Windows PowerShell picker, without launching a browser.
-# UI Automation is confined to the child process's own dialog on a hosted VM.
+# The STA test driver is confined to the child process's own dialog on a hosted VM.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Kit,
@@ -25,106 +25,135 @@ if ($parts.Count -ne 1 -or !$text.Contains("'-NoLogo','-NoProfile','-STA','-Comm
 }
 $picker = $parts[0].Groups[1].Value
 
-# UIA must run on a separate MTA thread so the STA can dispatch the modal dialog.
-# Enumerate only the thread calling ShowDialog. Never search the entire desktop,
-# type global keystrokes or use the clipboard. Control IDs are locale-independent.
+# Run on the dialog's own STA. Cross-apartment UIA calls can block while the
+# modal shell dialog waits for its caller. Inspect only this thread's windows.
 $driver = @'
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
-using System.Windows.Automation;
+using System.Windows.Forms;
 
 public static class ThreadWarpPickerTest {
     const string Title = "ThreadWarp - Open an Antigravity transcript";
+    const uint BM_CLICK = 0x00F5;
     delegate bool WindowCallback(IntPtr window, IntPtr state);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint thread, WindowCallback fn, IntPtr state);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, WindowCallback fn, IntPtr state);
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr window, StringBuilder name, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetWindowText(IntPtr window, StringBuilder title, int count);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool SetWindowText(IntPtr window, string text);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
-    static readonly int owner = Process.GetCurrentProcess().Id;
-    static Thread worker;
-    static volatile string stage = "waiting for picker";
-    static volatile bool clicked;
-
-    static AutomationElement Find(AutomationElement root, string id) {
-        return root.FindFirst(TreeScope.Descendants, new AndCondition(
-            new PropertyCondition(AutomationElement.ProcessIdProperty, owner),
-            new PropertyCondition(AutomationElement.AutomationIdProperty, id)));
+    static readonly uint owner = (uint)Process.GetCurrentProcess().Id;
+    static readonly Timer timer = new Timer { Interval = 250 };
+    static readonly Stopwatch elapsed = new Stopwatch();
+    static uint thread;
+    static bool clicked, reported, filled;
+    static string previous;
+    static void Mark(string name) {
+        if (name == previous) return;
+        File.AppendAllText(Environment.GetEnvironmentVariable("TW_TRACE"), name + "\n");
+        previous = name;
     }
-    static bool Fill(AutomationElement dialog, string path) {
-        foreach (string id in new [] { "1148", "FileNameControlHost", "1152" }) {
-            var field = Find(dialog, id);
-            if (field == null) continue;
-            var edit = field.FindFirst(TreeScope.Descendants, new AndCondition(
-                new PropertyCondition(AutomationElement.ProcessIdProperty, owner),
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit))) ?? field;
-            object value;
-            if (!edit.Current.IsEnabled || !edit.TryGetCurrentPattern(ValuePattern.Pattern, out value)) continue;
-            var input = (ValuePattern)value;
-            if (input.Current.IsReadOnly) continue;
-            input.SetValue(path);
-            if (input.Current.Value == path) return true;
+    static bool Own(IntPtr window) {
+        uint process;
+        return GetWindowThreadProcessId(window, out process) == thread && process == owner;
+    }
+    static string Class(IntPtr window) {
+        var name = new StringBuilder(64);
+        GetClassName(window, name, name.Capacity);
+        return name.ToString();
+    }
+    static string Text(IntPtr window, int size) {
+        var text = new StringBuilder(size + 1);
+        GetWindowText(window, text, text.Capacity);
+        return text.ToString();
+    }
+    static bool FileNameEdit(IntPtr control, IntPtr dialog) {
+        // cmb13 (1148) is the combo containing the edit. Older dialogs
+        // expose edt1 (1152). Do not touch the location or search boxes.
+        for (var p = control; p != dialog && p != IntPtr.Zero && Own(p); p = GetParent(p)) {
+            int id = GetDlgCtrlID(p);
+            if (id == 1148 || id == 1152) return true;
         }
         return false;
     }
-    static bool Act(IntPtr handle, string path, bool cancel) {
-        var dialog = AutomationElement.FromHandle(handle);
-        if (dialog.Current.ProcessId != owner || dialog.Current.Name != Title ||
-            dialog.Current.ClassName != "#32770") return false;
-        stage = "waiting for file name";
-        if (!cancel && !Fill(dialog, path)) return false;
-        stage = cancel ? "waiting for Cancel" : "waiting for Open";
-        var button = Find(dialog, cancel ? "2" : "1");
-        object command;
-        if (button == null || !button.Current.IsEnabled ||
-            !button.TryGetCurrentPattern(InvokePattern.Pattern, out command)) return false;
-        if (button.Current.ControlType != ControlType.Button &&
-            button.Current.ControlType != ControlType.SplitButton) return false;
-        stage = "invoking button";
-        ((InvokePattern)command).Invoke();
+    static void Act(string path, bool cancel) {
+        IntPtr dialog = IntPtr.Zero, edit = IntPtr.Zero, button = IntPtr.Zero;
+        EnumThreadWindows(thread, (hwnd, state) => {
+            if (!Own(hwnd) || Class(hwnd) != "#32770" || Text(hwnd, 160) != Title) return true;
+            dialog = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        if (dialog == IntPtr.Zero) { Mark("waiting-dialog"); return; }
+        var controls = new StringBuilder();
+        EnumChildWindows(dialog, (hwnd, state) => {
+            if (!Own(hwnd) || !IsWindowVisible(hwnd)) return true;
+            int id = GetDlgCtrlID(hwnd);
+            var kind = Class(hwnd);
+            if (!reported && (kind == "Button" || kind == "Edit" || kind == "ComboBox"))
+                controls.Append(" " + kind + "=" + id + "/" + GetDlgCtrlID(GetParent(hwnd)));
+            if (kind == "Edit" && FileNameEdit(hwnd, dialog)) edit = hwnd;
+            if (kind == "Button" && id == (cancel ? 2 : 1)) button = hwnd;
+            return true;
+        }, IntPtr.Zero);
+        if (!reported && controls.Length != 0) { Mark("controls" + controls); reported = true; }
+        if (!cancel) {
+            if (edit == IntPtr.Zero || !IsWindowEnabled(edit)) { Mark("waiting-name"); return; }
+            if (!filled) {
+                Mark("setting-name");
+                if (!SetWindowText(edit, path)) return;
+                filled = true;
+                return; // let the dialog process the change before clicking
+            }
+            if (Text(edit, path.Length + 1) != path) { Mark("name-mismatch"); return; }
+        }
+        if (button == IntPtr.Zero || !IsWindowEnabled(button)) { Mark("waiting-button"); return; }
+        Mark(cancel ? "cancel-button" : "open-button");
+        if (!PostMessage(button, BM_CLICK, IntPtr.Zero, IntPtr.Zero)) return;
         clicked = true;
-        return true;
     }
     public static void Start(string path, bool cancel) {
-        uint thread = GetCurrentThreadId();
-        worker = new Thread(() => {
-            var time = Stopwatch.StartNew();
-            while (time.ElapsedMilliseconds < 20000) {
-                Thread.Sleep(150);
-                IntPtr window = IntPtr.Zero;
-                EnumThreadWindows(thread, (hwnd, unused) => {
-                    var title = new StringBuilder(160);
-                    GetWindowText(hwnd, title, title.Capacity);
-                    if (title.ToString() != Title) return true;
-                    window = hwnd;
-                    return false;
-                }, IntPtr.Zero);
-                if (window == IntPtr.Zero) continue;
-                try { if (Act(window, path, cancel)) return; }
-                catch (Exception ex) { stage += " (" + ex.GetType().Name + ")"; }
-            }
-            Console.Error.WriteLine("Picker timeout: " + stage);
-            Environment.Exit(2);
-        });
-        worker.IsBackground = true;
-        worker.SetApartmentState(ApartmentState.MTA);
-        worker.Start();
+        thread = GetCurrentThreadId();
+        elapsed.Start();
+        timer.Tick += (sender, args) => {
+            timer.Stop();
+            if (elapsed.ElapsedMilliseconds > 20000) { Mark("dialog-timeout"); Environment.Exit(2); }
+            try { if (!clicked) Act(path, cancel); }
+            catch (Exception ex) { Mark("driver-error-" + ex.GetType().Name); Environment.Exit(3); }
+            timer.Start();
+        };
+        timer.Start();
+        Mark("timer-started");
     }
     public static void Finish() {
-        if (!worker.Join(4000) || !clicked) throw new InvalidOperationException("Picker did not finish: " + stage);
+        timer.Stop();
+        timer.Dispose();
+        Mark("dialog-returned");
+        if (!clicked) throw new InvalidOperationException("No button was clicked.");
     }
 }
 '@
 $setup = @'
 $ErrorActionPreference = 'Stop'
+[IO.File]::AppendAllText($env:TW_TRACE, "powershell-started`n")
 if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') { throw 'Expected STA.' }
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
-$refs = @('System.dll', [Windows.Automation.AutomationElement].Assembly.Location,
-    [Windows.Automation.AutomationElementIdentifiers].Assembly.Location, [Windows.Rect].Assembly.Location)
+Add-Type -AssemblyName System.Windows.Forms
+$refs = @('System.dll', [Windows.Forms.Timer].Assembly.Location)
 $driverSource = [IO.File]::ReadAllText([IO.Path]::Combine($env:TMPDIR, 'Picker.cs'))
+[IO.File]::AppendAllText($env:TW_TRACE, "compiling-driver`n")
 Add-Type -TypeDefinition $driverSource -ReferencedAssemblies $refs
 [ThreadWarpPickerTest]::Start($env:TW_FILE, ($env:TW_ACTION -eq 'cancel'))
 '@
@@ -164,19 +193,25 @@ function Test-PickerAction([string]$Action) {
     $info.Environment['RECAP_DISABLE_OS_CLIPBOARD'] = '1'
     $info.Environment['TW_FILE'] = $selected
     $info.Environment['TW_ACTION'] = $Action
+    $trace = Join-Path $work ($Action + '.trace')
+    $info.Environment['TW_TRACE'] = $trace
     $process = [Diagnostics.Process]::Start($info)
     $bytes = [IO.MemoryStream]::new()
     try {
         $output = $process.StandardOutput.BaseStream.CopyToAsync($bytes)
         $errors = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit(40000)) {
+        $finished = $process.WaitForExit(40000)
+        if (!$finished) {
             $process.Kill()
             $null = $process.WaitForExit(3000)
-            throw "Native picker exceeded the time limit for $Action."
         }
-        $null = $output.GetAwaiter().GetResult()
-        $err = $errors.GetAwaiter().GetResult()
-        if ($process.ExitCode -ne 0 -or $err) { throw "Picker $Action failed. $err" }
+        # The trace contains control IDs and fixed milestones only. Never print
+        # stderr, which can contain a full path from PowerShell or a compiler.
+        $stages = if (Test-Path -LiteralPath $trace) { Get-Content -LiteralPath $trace } else { 'no-start' }
+        Write-Host "Picker $Action -- $($stages -join ', ')"
+        if (!$finished) { throw "Native picker exceeded the time limit for $Action." }
+        if (!$output.Wait(3000) -or !$errors.Wait(3000)) { throw "Picker $Action stream timeout." }
+        if ($process.ExitCode -ne 0 -or $errors.Result) { throw "Picker $Action failed (exit $($process.ExitCode))." }
         $expected = if ($Action -eq 'open') { $selected } else { '' }
         if ([Convert]::ToBase64String($bytes.ToArray()) -cne
             [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($expected))) {

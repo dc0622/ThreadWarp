@@ -25,7 +25,7 @@ function verifyKit(kit) {
   assert(fs.lstatSync(kit).isDirectory(),'Expected a fresh unpacked Windows kit');
   const expected=new Map();
   for(const rel of [...files.map(name=>'plugin/'+name),'scripts/preview.mjs',
-    'scripts/windows/launch.mjs','scripts/windows/manage-windows.mjs','scripts/windows/reader.mjs'])
+    'scripts/windows/launch.mjs','scripts/windows/manage-windows.mjs','scripts/windows/paths.mjs','scripts/windows/reader.mjs'])
     expected.set(rel,source(rel));
   const crlf=path=>source(path).toString().replace(/\r?\n/g,'\r\n');
   const template=crlf('scripts/windows/launcher.cmd');
@@ -256,6 +256,7 @@ async function browser({url,origin,id}) {
 async function testReader(kit) {
   const {startReader}=await import(pathToFileURL(join(kit,'scripts/windows/reader.mjs')));
   const {walkthroughRows}=await import(pathToFileURL(join(kit,'scripts/preview.mjs')));
+  const {localPathMatches}=await import(pathToFileURL(join(kit,'scripts/windows/paths.mjs')));
   const folder=join(homedir(),'会话 日志 (1)');
   fs.mkdirSync(folder);
   const file=join(folder,fullName),other=join(folder,'另一个 文件.JSONL');
@@ -276,6 +277,29 @@ async function testReader(kit) {
   fs.linkSync(file,other);
   await invalid(other,/jsonl/);
   fs.unlinkSync(other);
+  // Do not canonicalize before testing. A real Windows temporary directory
+  // may contain an 8.3 segment and the selected file still has a long name.
+  const canonical=fs.realpathSync.native(file);
+  const shortPath=win && /~[1-9]\d*\\/i.test(file);
+  if(shortPath)assert.notEqual(file.toLowerCase(),canonical.toLowerCase());
+  for(const path of [kit,folder,file,canonical])assert(localPathMatches(path),'Ordinary path rejected');
+  const identity=path=>{
+    const {dev,ino,size,mtimeNs}=fs.lstatSync(path,{bigint:true});
+    return {dev,ino,size,mtimeNs};
+  };
+  const before=identity(file);
+  assert.deepEqual(identity(canonical),before);
+  // Same file identity and depth, even a short-looking name, are insufficient
+  // if a parent directory is a junction. Test the production reader as well.
+  const link=join(homedir(),'ALIAS~1'),throughLink=join(link,fullName);
+  fs.symlinkSync(folder,link,win?'junction':'dir');
+  try {
+    assert(fs.lstatSync(link).isSymbolicLink());
+    assert.deepEqual(identity(throughLink),before);
+    assert(!localPathMatches(link) && !localPathMatches(throughLink));
+    await invalid(throughLink,/jsonl/);
+  } finally {fs.unlinkSync(link);}
+  assert.deepEqual(identity(file),before);
   const view=await startReader(file);
   try {
     const current=session(view.url);
@@ -286,6 +310,9 @@ async function testReader(kit) {
     assert.match(temp,/^tw-read-/);
     assert.deepEqual(fs.readdirSync(join(tmpdir(),temp)),[]);
     assert.equal(fs.readFileSync(file,'utf8'),rows);
+    assert.deepEqual(identity(file),before);
+    console.log(JSON.stringify({shortPath,canonicalMatch:true,selectedFileUnchanged:true,
+      rejectedParent:win?'junction':'symlink'}));
     const replacement=JSON.stringify(walkthroughRows[0])+'\r\n';
     fs.writeFileSync(file,replacement);
     const status=await request('compat');
@@ -326,7 +353,7 @@ async function testReader(kit) {
     const health=await request('health');
     assert(health.readOnly && !health.inferenceEnabled && health.networkCallsMade===0);
     console.log(JSON.stringify({platform:process.platform,snapshotTurns:7,reopenedTurns:1,verifiedTurn:6,
-      unanswered:7,invalidFiles:6,modelCalls:health.networkCallsMade,crossSessionBlocked:true}));
+      unanswered:7,invalidFiles:7,modelCalls:health.networkCallsMade,crossSessionBlocked:true}));
   } finally {await view.close();}
   assert(!fs.readdirSync(tmpdir()).some(name=>name.startsWith('tw-read-')));
 }

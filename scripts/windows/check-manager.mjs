@@ -21,6 +21,8 @@ const exe=opts.has('--agy')?fs.realpathSync(opts.get('--agy')):null;
 const relative='scripts/windows/manage-windows.mjs';
 const current=join(dirname(fileURLToPath(import.meta.url)),'manage-windows.mjs');
 assert(fs.readFileSync(join(source,relative)).equals(fs.readFileSync(current)),'Manager must match the reviewed script');
+assert(fs.readFileSync(join(source,'scripts/windows/paths.mjs')).equals(
+  fs.readFileSync(join(dirname(current),'paths.mjs'))),'Kit paths helper must match source');
 const pkg=inspectKit(source);
 const old=previous?inspectPlugin(previous):null;
 if(old)assert.equal(pkg.known[old.version],old.digest);
@@ -30,7 +32,7 @@ const checks=[];
 function pass(label) { checks.push(label); }
 function copyKit(dest) {
   fs.mkdirSync(join(dest,'scripts','windows'),{recursive:true});
-  for(const file of ['manifest.sha256.json','windows-upgrades.json',relative])
+  for(const file of ['manifest.sha256.json','windows-upgrades.json','scripts/windows/paths.mjs',relative])
     fs.copyFileSync(join(source,file),join(dest,file),fs.constants.COPYFILE_EXCL);
   fs.cpSync(join(source,'plugin'),join(dest,'plugin'),{recursive:true,errorOnExist:true,force:false});
 }

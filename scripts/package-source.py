@@ -18,7 +18,7 @@ COMMANDS = {'安装 ThreadWarp.command', '检查安装状态.command', '恢复�
 DOCS = {'README.md', 'README_EN.md', 'docs/INSTALL_AGENT.md', '安装说明.md', 'LICENSE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'MAINTAINING.md', 'CHANGELOG.md'}
 SCRIPTS = {
     'package-windows.py', 'windows/README.txt', 'windows/launcher.cmd', 'windows/launch.mjs',
-    'windows/check-dialog.ps1', 'windows/check-launchers.mjs', 'windows/reader.mjs', 'windows/manage-windows.mjs', 'windows/check-manager.mjs', 'windows/check-native.mjs',
+    'windows/check-dialog.ps1', 'windows/check-launchers.mjs', 'windows/reader.mjs', 'windows/paths.mjs', 'windows/manage-windows.mjs', 'windows/check-manager.mjs', 'windows/check-native.mjs',
     'build.mjs', 'manage.mjs', 'release.mjs', 'desktop-link.mjs', 'package-mac.py', 'package-source.py', 'test-public.mjs',
     'verify-release.py', 'check-distribution.py', 'check-docs.py', 'check-governance.mjs', 'doc-budgets.json',
     'prepare-next.mjs', 'check-version.mjs', 'doc-images.json', 'test-browser.cjs', 'check-interactions.cjs', 'check-stop.cjs',

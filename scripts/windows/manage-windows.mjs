@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Windows kit. Only the official CLI changes the plugin registry. Only an
 // installation made by this copy of the kit can be undone from this folder.
+import {localPathMatches} from './paths.mjs';
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
@@ -20,7 +21,7 @@ function requireValid(condition,message) {
 }
 function directory(path,create=false) {
   if(create && !stat(path))fs.mkdirSync(path,{mode:0o700});
-  requireValid(stat(path)?.isDirectory() && samePath(fs.realpathSync.native(path),path),
+  requireValid(stat(path)?.isDirectory() && localPathMatches(path),
     '目录缺失或指向了其他位置，已停止。请使用本机普通目录。');
 }
 function file(path) {
@@ -81,7 +82,7 @@ function officialCli() {
   const missing='未找到官方 agy.exe。请先通过 Antigravity 官方安装程序安装 Windows CLI。';
   requireValid(local && isAbsolute(local),missing);
   const exe=join(local,'agy','bin','agy.exe');
-  requireValid(stat(exe)?.isFile() && samePath(fs.realpathSync.native(exe),exe),missing);
+  requireValid(stat(exe)?.isFile() && localPathMatches(exe),missing);
   return exe;
 }
 

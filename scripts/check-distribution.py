@@ -224,7 +224,7 @@ def check(base):
     cmd_files = {'Install.cmd', 'Status.cmd', 'Restore.cmd', 'Preview.cmd', 'Read.cmd'}
     assert win_kit.keys() == {'plugin/'+name for name in packed} | cmd_files | {
         'README.txt', 'windows-upgrades.json', 'manifest.sha256.json', 'scripts/preview.mjs',
-        'scripts/windows/launch.mjs', 'scripts/windows/reader.mjs', 'scripts/windows/manage-windows.mjs'}
+        'scripts/windows/launch.mjs', 'scripts/windows/reader.mjs', 'scripts/windows/paths.mjs', 'scripts/windows/manage-windows.mjs'}
     for filename in cmd_files:
         script = win_kit[filename].decode('ascii')
         assert '\r\n' in script and '\n' not in script.replace('\r\n', '')

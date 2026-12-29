@@ -22,7 +22,7 @@ def crlf(data):
 
 def windows_files(inputs, manifest):
     kit = {name: data for name, data in inputs.items() if name.startswith('plugin/')}
-    for name in ('preview.mjs', 'windows/reader.mjs', 'windows/launch.mjs', 'windows/manage-windows.mjs'):
+    for name in ('preview.mjs', 'windows/reader.mjs', 'windows/paths.mjs', 'windows/launch.mjs', 'windows/manage-windows.mjs'):
         kit['scripts/' + name] = inputs['scripts/' + name]
     kit['manifest.sha256.json'] = manifest
     exports = re.findall(r"(?m)^export const release_(\d+_\d+_\d+)='([0-9a-f]{64})';\r?$",

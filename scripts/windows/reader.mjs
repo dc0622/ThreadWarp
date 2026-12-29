@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A selected log is parsed once, in memory. The random identifier in the URL
 // is new for each view and has no relationship to the original file or chat.
+import {localPathMatches} from './paths.mjs';
 import {execFileSync,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {lstatSync,mkdtempSync,realpathSync,rmSync} from 'node:fs';
@@ -25,7 +26,7 @@ function readSnapshot(input,id) {
   let stat,real;
   try {stat=lstatSync(path);real=realpathSync.native(path);}
   catch {throw new ReaderError('无法打开所选文件。请检查它是否还在本机，以及你是否有读取权限。');}
-  if(!stat.isFile() || stat.nlink!==1 || relative(path,real)!=='')throw new ReaderError(invalid);
+  if(!stat.isFile() || stat.nlink!==1 || !localPathMatches(path))throw new ReaderError(invalid);
   if(stat.size>MAX_TRANSCRIPT_BYTES)throw new ReaderError('这份日志超过 96 MiB。请改选较小的 transcript.jsonl。');
   if(!stat.size)throw new ReaderError('这份日志还是空的。请等一轮对话写完再打开。');
   const read=readSafeFileUtf8(real,stat);
