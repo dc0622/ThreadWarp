@@ -25,7 +25,7 @@ SCRIPTS = {
     'check-updates.mjs', 'check-update-install.mjs', 'check-update-ui.cjs', 'test-shell.cjs',
 }
 IMAGES = {'docs/images/' + name + '.png' for name in
-          ('recap', 'search', 'dark', 'keyword-menu', 'source-highlight', 'entry-wide', 'entry-compact', 'update-prompt', 'workflow')}
+          ('recap', 'search', 'dark', 'keyword-menu', 'source-highlight', 'decisions', 'entry-wide', 'entry-compact', 'update-prompt', 'workflow')}
 PANE = 'plugin/sidecars/recap_pane/'
 inventory = ROOT / 'scripts/plugin-files.json'
 if inventory.resolve() != inventory or not inventory.is_file():

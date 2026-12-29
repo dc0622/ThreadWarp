@@ -1,11 +1,12 @@
 {
-  "docs/images/dark.png": "8b2a483cf95a459c2b52389e1f988ba298eba7aa616e8a51896d052780e2d207",
+  "docs/images/dark.png": "0881510494a268b6a55c78aa5ef0ec81d51a5d19e9556eb106f3423587cb07de",
+  "docs/images/decisions.png": "e89fdf74dbf24a7993b44628e241c3e5c874976042b77159004b482a5da583ba",
   "docs/images/entry-compact.png": "d8ef5ce1a74fbbd0ed034011870042a53e8b074ff71da066948bfbb6e2e6688e",
   "docs/images/entry-wide.png": "9601d3539181b45a527d834de69d9c2719c14cd6b7a7e1ad99a8b86ed567d9c1",
-  "docs/images/keyword-menu.png": "a14d9a1b37c2f9ddffb7422781bfc5d4216c14d59385e380a7f546cc2514a7c8",
-  "docs/images/recap.png": "b7c2df0f790c84fcd426aa69da68d6efaa3679bdb8fec22f91e63f558a9380e3",
-  "docs/images/search.png": "a148e756adb1415012213397d29641984a29d9ac3b34dd889f754303bb24fd87",
-  "docs/images/source-highlight.png": "12b1daec47f682bd7c72bb8680235edd7ad0f0d175485bf5a0d34e8b50cc4077",
-  "docs/images/update-prompt.png": "60b639537d936aa293b5b341c74188cc7daf0af12579c359e1bdc26d82d54e34",
-  "docs/images/workflow.png": "549cc4922516a5eaaab7ce2306ee0ace5643b6c3a74f7a587520eaede9ff2e8d"
+  "docs/images/keyword-menu.png": "18e91107a0121e96f1c82812d54fdd64877210f49249a6567a30322a2ade4710",
+  "docs/images/recap.png": "f25b826a6ed10fb4496a8f0996dfae8dfe0d73a649a8c0f82485cca224f27f9d",
+  "docs/images/search.png": "37b61c851bf794abb871da44639f6c501716f394975bb7772ce33699e02dd349",
+  "docs/images/source-highlight.png": "6c313c635041da53047f9615cbda6bb243560373a68bda881cbc9d29a7266648",
+  "docs/images/update-prompt.png": "78e60374d0f2df0afa6b28aff5d74762de5e00ace6f4e668e2635b3cd5cd734e",
+  "docs/images/workflow.png": "4622698c9109fd76e1c83cc8d76c21b91a182ccec3c10aee3e49e2c8836d24ef"
 }
