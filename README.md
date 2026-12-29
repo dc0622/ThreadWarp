@@ -225,6 +225,12 @@
 
 ---
 
+## 社区致谢
+
+感谢 [LINUX DO](https://linux.do/)，以及所有贡献代码、反馈与建议的朋友。
+
+---
+
 ## 文档与许可
 
 [安装与恢复](安装说明.md) · [安全与隐私](SECURITY.md) · [变更记录](CHANGELOG.md) · [系统架构](docs/architecture.md) · [贡献指南](CONTRIBUTING.md) · [维护手册](MAINTAINING.md) · [反馈问题](https://github.com/dc0622/ThreadWarp/issues)

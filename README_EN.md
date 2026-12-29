@@ -225,6 +225,12 @@ Download [`conversation-recap-sidecar-v0.7.1.zip`](https://github.com/dc0622/Thr
 
 ---
 
+## Community Acknowledgments
+
+Thanks to [LINUX DO](https://linux.do/), as well as everyone who has contributed code, feedback, and suggestions.
+
+---
+
 ## Docs & License
 
 [Install & Recovery (中文)](安装说明.md) · [Security & Privacy](SECURITY.md) · [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md) · [Maintaining](MAINTAINING.md) · [Issues](https://github.com/dc0622/ThreadWarp/issues)
