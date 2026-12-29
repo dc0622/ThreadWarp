@@ -17,6 +17,10 @@ html[data-theme=light]{color-scheme:light}
 html[data-theme=dark]{color-scheme:dark}
 html,body{padding:0;margin:0;background:var(--paper);color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 html{scroll-padding-block:16px}
+/* Keep the focused control clear of a one- or two-line service warning. */
+html[data-reader=offline]:has(#reader-lifetime:not([hidden])){--warning-gap:86px;scroll-padding-block-end:var(--warning-gap)}
+html[data-reader=offline]:has(#toast:not([hidden])){scroll-padding-block-end:calc(var(--warning-gap,0px) + 72px)}
+html[data-reader=offline] #toast{bottom:max(16px,var(--warning-gap,0px))}
 /* Sidecar hosts reset body padding, so reserve the rail in the content wrapper itself. */
 html body{margin:0!important;padding:0!important;min-height:100vh;background:var(--paper)!important}
 .recap-space{display:block;box-sizing:border-box;width:calc(100% - var(--tools));min-width:0;margin:0}
@@ -368,6 +372,10 @@ select{width:100%;background:var(--rail);border:1px solid var(--rule);font-size:
 #export-scope{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
 #export-scope button{padding:7px 1px}
 #export-size{float:right;color:var(--soft);font-variant-numeric:tabular-nums}
+#export-files{display:flex;gap:7px}
+#export-files button{flex:1;min-height:32px;padding-inline:3px}
+#export-files svg{width:14px;height:14px}
+@media(max-width:307px){#export-files:has(#export-page:not([hidden])) svg{display:none}}
 #export-preview summary{color:var(--teal);font-size:12px}
 #export-text{margin:7px 0 0;white-space:pre-wrap;font:11.5px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;overflow:auto;max-height:min(32vh,280px);padding:10px;border-radius:10px;background:var(--rail);color:var(--sub);overscroll-behavior:contain;scrollbar-width:thin;overflow-wrap:anywhere}
 #export-status,#progress-status{scroll-margin-block-end:10px}

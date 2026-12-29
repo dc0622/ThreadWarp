@@ -173,6 +173,40 @@ export async function checkProgress({file,rows,open,chrome,send,js,wait,click,ke
     assert(await js("document.querySelector('#progress-save').disabled"));
     await pick(saved,true);
     await marks();
+    await key('Escape','Escape',27);
+    // Shift+Tab into the preceding card must override the last jump. After a
+    // wheel scroll, the offscreen button must not intercept the next shortcut.
+    await click('[data-panel=turns]');
+    await click('.turn-pill[data-jump-turn="5"]');
+    await wait("document.activeElement.id==='turn-5' && document.querySelector('#turn-counter').textContent==='5/7'");
+    await key('Tab','Tab',9,8);
+    assert(await js("document.activeElement.matches('#turn-4 :focus-visible')"));
+    await key('b','KeyB',66);
+    await key('p','KeyP',80);
+    await marks(4,[4]);
+    await size(320,480);
+    await key('?','Slash',191,8);
+    assert(await js(`(()=>{
+      const tray=document.querySelector('#tool-panel').getBoundingClientRect();
+      const grid=document.querySelector('#shortcuts-help .kbd-grid').getBoundingClientRect();
+      return document.activeElement.matches('#shortcuts-help summary:focus-visible') &&
+        grid.height>0 && grid.top>=tray.top && grid.bottom<=tray.bottom;
+    })()`));
+    await key('Escape','Escape',27);
+    assert(await js("document.activeElement.matches('#turn-4 :focus-visible')"));
+    await size(390);
+    await key('b','KeyB',66);
+    await key('p','KeyP',80);
+    await marks();
+    await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:80,y:190,deltaX:0,deltaY:40000});
+    await wait("document.querySelector('#turn-counter').textContent==='7/7' && document.querySelector('#turn-4').getBoundingClientRect().bottom<0");
+    await key('p','KeyP',80);
+    await marks(0,[7]);
+    await key('?','Slash',191,8);
+    await key('Escape','Escape',27);
+    assert(await js("document.activeElement.matches('#rail [data-panel=turns]')"));
+    await key('p','KeyP',80);
+    await marks();
   });
   fs.unlinkSync(file);
   fs.renameSync(file+'.original',file);
@@ -181,6 +215,10 @@ export async function checkProgress({file,rows,open,chrome,send,js,wait,click,ke
     const broken=join(downloadPath,'broken.json');
     fs.writeFileSync(broken,'{',{flag:'wx'});
     await pick(broken,true);
+    await key('Tab','Tab',9);
+    assert(await js("document.activeElement.id==='tray-close'"));
+    await key('Tab','Tab',9,8);
+    assert(await js("document.activeElement.id==='progress-pick'"));
     await pick();
     await marks();
     await click('#progress-cancel');
@@ -216,10 +254,18 @@ export async function checkProgress({file,rows,open,chrome,send,js,wait,click,ke
     await pick();
     await layout('progress');
     await merge(7,[2,6,7]);
+    await size(320,256);
+    await clock(300000);
     await panel();
     await pick();
     assert(await js("document.querySelector('#progress-confirm').hidden"));
+    assert(await js(`(()=>{
+      const tray=document.querySelector('#tool-panel').getBoundingClientRect();
+      const note=document.querySelector('#progress-status').getBoundingClientRect();
+      return note.height>0 && note.top>=tray.top && note.bottom<=tray.bottom;
+    })()`));
     await marks(7,[2,6,7]);
+    await size(390);
   });
 
   // A newly completed reply must remain unread. An independent newer mark wins.
@@ -286,7 +332,21 @@ export async function checkProgress({file,rows,open,chrome,send,js,wait,click,ke
     // A checked, unchanged preview may still be merged without the service.
     await clock(-1);
     assert(await js("document.activeElement.id==='progress-report' && document.querySelector('#progress-confirm').checkVisibility()"));
+    await size(320,320);
+    // A keyboard user must be able to browse and keep the last checked preview.
+    for (const [id,shift] of [['progress-cancel'],['progress-confirm'],['tray-close'],['progress-confirm',8]]) {
+      await key('Tab','Tab',9,shift);
+      assert.equal(await js("document.activeElement.id"),id);
+    }
     await merge(5,[2,7]);
+    assert(await js(`(()=>{
+      const next=document.activeElement,box=next.getBoundingClientRect();
+      const message=document.querySelector('#toast').getBoundingClientRect();
+      const warning=document.querySelector('#reader-lifetime').getBoundingClientRect();
+      return next.matches('[data-action=continue-reading]') && box.top>=0 && box.height>0 &&
+        message.height>0 && warning.height>0 && box.bottom<=message.top && message.bottom<=warning.top;
+    })()`));
+    await size(390);
   });
   // Rehearse the README example after restarting the service and moving the log.
   // The original file is still the same one, unlike the byte-identical copy.
@@ -297,6 +357,8 @@ export async function checkProgress({file,rows,open,chrome,send,js,wait,click,ke
     await click('#turn-6 [data-pin]');
     await marks(4,[6]);
     await click('#progress-open');
+    await wait("document.querySelector('#progress-fold').open && document.activeElement.id==='progress-toggle'");
+    await layout('save-file');
     await downloadFile('#progress-save');
     const next=JSON.parse(fs.readFileSync(saved,'utf8'));
     assert.notEqual(next.salt,salt);

@@ -91,6 +91,7 @@ function bindProgress() {
     sync();
     $('progress-report').focus({preventScroll:true});
     $('tool-panel').scrollTop=0;
+    if (!plan.canApply) status.scrollIntoView({block:'nearest',behavior:'instant'});
   }
   async function run(file) {
     if (!active() || busy || readerExpired() || shown) return;
@@ -128,6 +129,16 @@ function bindProgress() {
     if (file) void run(file);
   };
   const focusPick=()=> (readerExpired()?$('progress-toggle'):pick).focus();
+  // Tabbing past a checked preview must not throw it away or focus a hidden
+  // control underneath the tray. Close and Escape both return to the caller.
+  $('tool-panel').addEventListener('keydown',e=>{
+    if (!active() || e.key!=='Tab' || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    const first=$('tray-close');
+    const last=[...fold.querySelectorAll('summary,button:enabled')].filter(el=>el.getClientRects().length).at(-1);
+    if (!last || e.target!==(e.shiftKey?first:last)) return;
+    e.preventDefault();
+    (e.shiftKey?last:first).focus();
+  });
   $('progress-cancel').onclick=()=>{reset();focusPick();};
   $('progress-confirm').onclick=()=>{
     if (!active() || !shown?.canApply) return;
@@ -147,9 +158,9 @@ function bindProgress() {
     render();
     const next=$('resume-panel').querySelector('[data-action=continue-reading]') ||
       $('sub-controls').querySelector('[data-cfilter=pinned]') || $('btn-export');
-    next.focus();
     toast(mark && state.delta?.newTurns.length?'进度已合并到本页，按 R 续读':
       mark?'进度已合并到本页':'收藏已合并到本页');
+    next.focus();
   };
   function open(owner) {
     if (active()) return closePanel();

@@ -13,12 +13,13 @@ ThreadWarp  |  Windows x64 便携阅读器  /  Portable Reader
 文件路径可能进入终端历史，介意时请直接双击 Read.cmd。
 
 按 Ctrl+F 查原话，B 标记已读，R 继续，P 收藏。
+在「导出」选范围，点「下载离线网页」。双击 .html 阅读，按 Ctrl+P 打印。分享前请核对正文。
 进度默认只留在本页。Read.cmd 打开的原日志可手动保存进度。
   关闭前点「阅读进度 → 保存进度」，在浏览器下载列表确认 threadwarp-progress.json 已保存。
   重开同一原件，点「阅读进度 → 恢复进度」，选择进度文件，核对已读和收藏再合并。
   副本或替换后的日志不能恢复。进度文件含轮数和收藏位置，不含正文，请妥善保管。
 浏览器未自动打开时，复制窗口中的 127.0.0.1 地址。只在可信电脑使用，勿分享地址。
-保持窗口开启，按 Ctrl+C 停止。服务最多运行 30 分钟，结束前请下载需要的 Markdown。
+保持窗口开启，按 Ctrl+C 停止。服务最多运行 30 分钟。
 本版只供本地阅读，不安装桌面插件，不调用模型，不自动更新。
 Node.js 及第三方许可见 runtime\LICENSE。ThreadWarp 许可见 LICENSE.md。
 
@@ -34,7 +35,9 @@ Check the position and stars, then click 合并到本页. Copies and replacement
 Keep progress files private. They include turn counts and star positions, without text.
 Keep the console open and use the printed 127.0.0.1 address
 if the browser does not open. Do not share that address. Ctrl+C stops the local server.
-Export any Markdown before the 30-minute timeout. No plugin setup, AI or automatic updates.
+The server closes after 30 minutes. No plugin setup, AI or automatic updates.
+Under 导出, select a scope and choose 下载离线网页. Open the .html file offline.
+Press Ctrl+P to print. Check the text before sharing it.
 See runtime\LICENSE for Node.js and third-party notices, and LICENSE.md for ThreadWarp.
 
 To open the local URL yourself, run Preview.cmd --no-open or

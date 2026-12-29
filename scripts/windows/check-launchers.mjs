@@ -362,7 +362,8 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
     chrome.on('Browser.downloadProgress',event=>{download=event.state;});
     chrome.on('Runtime.exceptionThrown',event=>errors.push(event.exceptionDetails.text));
     chrome.on('Network.webSocketCreated',()=>external.push('WebSocket'));
-    const local=address=>address.startsWith(origin+'/') || address.startsWith('blob:'+origin+'/') || address.startsWith('data:');
+    let reportUrl;
+    const local=address=>address===reportUrl || address.startsWith(origin+'/') || address.startsWith('blob:'+origin+'/') || address.startsWith('data:');
     chrome.on('Network.requestWillBeSent',({request})=>{
       if(request.url===origin+'/api/copy')copies.push(JSON.parse(request.postData));
       if(!local(request.url))external.push('non-local request');
@@ -660,6 +661,7 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
     assert.deepEqual(fs.readdirSync(downloadPath),['threadwarp-delta.md']);
     await size(390);
     await click('#export-draft');
+    assert(await js("document.querySelector('#export-page').matches('[hidden]:disabled')"));
     const source=()=>js("document.querySelector('#export-text').textContent");
     const all=await source();
     assert.deepEqual(all.match(/^- 第 .+$/gm),[
@@ -708,6 +710,13 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
     assert.deepEqual(fs.readdirSync(downloadPath).sort(),['threadwarp-delta-follow-up.md','threadwarp-delta.md']);
     await click('#export-draft');
     assert.equal(await source(),markdown);
+    await downloadFile('#export-page');
+    assert.equal(await source(),markdown);
+    assert(await js("document.activeElement.id==='export-page' && document.querySelector('#export-status').innerText.includes('threadwarp-delta.html')"));
+    assert.deepEqual(fs.readdirSync(downloadPath).sort(),['threadwarp-delta-follow-up.md','threadwarp-delta.html','threadwarp-delta.md']);
+    const reportFile=join(downloadPath,'threadwarp-delta.html');
+    const report=fs.readFileSync(reportFile);
+    for(const hidden of [id.slice(0,8),'JWT','Redis','out_trade_no','PDF 对账单','http://','https://'])assert(!report.includes(hidden));
     assert.match(await js("document.querySelector('#resume-panel').innerText"),/2 轮待跟进/);
     assert.deepEqual(errors,[]);
     assert.deepEqual(external,[]);
@@ -737,6 +746,36 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
     assert.deepEqual(copies.map(c=>[c.turn,c.mode,c.text,c.verifyOnly]),[[6,'raw',quote,true]]);
     await click('#drawer-close');
     await checkReaderDeadline('Read.cmd');
+    // Permit exactly this downloaded file. A data: URL blocks fragment navigation.
+    const beforeReport=routes.length;
+    reportUrl=pathToFileURL(reportFile).href;
+    await send('Page.navigate',{url:reportUrl});
+    await wait("document.querySelector('#turn-7')");
+    assert.deepEqual(await js("[...document.querySelectorAll('h3')].map(el=>'### '+el.textContent)"),markdown.match(/^### 第 .+$/gm));
+    assert.deepEqual(await js("[...document.querySelectorAll('h2')].map(el=>'## '+el.textContent)"),markdown.match(/^## .+$/gm));
+    assert.deepEqual(await js("[...document.querySelectorAll('.pair p')].map(el=>'- **'+el.textContent[0]+'**：'+el.textContent.slice(1))"),
+      markdown.match(/^- \*\*[问答]\*\*：.+$/gm));
+    assert(!await js("Boolean(document.querySelector('script,link,img,iframe,form,object,embed,[src]'))"));
+    assert(await js("[...document.links].every(a=>a.getAttribute('href').startsWith('#') && document.getElementById(a.hash.slice(1)))"));
+    assert(await js("document.querySelector('meta[http-equiv=Content-Security-Policy]').content.includes(`default-src 'none'`)"));
+    for(const width of [900,280]) {
+      await size(width);
+      await frames();
+      assert(await js("document.documentElement.scrollWidth<=innerWidth && document.querySelector('.follow').innerText.includes('生产环境尚未验证')"));
+      await screenshot('report-'+width);
+    }
+    await key('Tab','Tab',9);
+    assert(await js("document.activeElement.matches('.skip:focus-visible') && document.activeElement.clientWidth>40"));
+    await key('Enter','Enter',13);
+    await wait("document.activeElement.id==='content' && document.querySelector(':target').id==='content'");
+    await js("document.querySelector('.follow a').focus();true");
+    await key('Enter','Enter',13);
+    await wait("document.activeElement.id==='turn-6' && document.querySelector(':target').id==='turn-6'");
+    assert.equal(routes.length,beforeReport);
+    const pdf=await send('Page.printToPDF',{preferCSSPageSize:true,paperWidth:8.27,paperHeight:11.69});
+    const printed=Buffer.from(pdf.data,'base64');
+    assert(printed.length>10000 && printed.subarray(0,5).toString()==='%PDF-' && printed.includes('%%EOF'));
+    console.log(JSON.stringify({offlineReportBytes:report.length,keyboardTurn:6,skipLink:true,selected:[5,6,7],pdfBytes:printed.length}));
     assert(!routes.includes('/api/assist'));
     assert.deepEqual(errors,[]);
     assert.deepEqual(external,[]);

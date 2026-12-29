@@ -16,6 +16,7 @@ https://nodejs.org/  无需 npm install 或管理员权限。
 
 浏览器未自动打开时，复制窗口中的 127.0.0.1 地址。仅在可信电脑使用，不要共享地址。
 Ctrl+F 查原句，B 标记已读，R 继续，P 收藏。点待跟进轮数，再点「选问题」挑出要追问的事项。
+在「导出」选范围，点「下载离线网页」。双击 .html 阅读，按 Ctrl+P 打印。分享前请核对正文。
 进度默认只留在本页。Read.cmd 打开的原日志可手动保存进度。
   关闭前点「阅读进度 → 保存进度」，在浏览器下载列表确认 threadwarp-progress.json 已保存。
   重开同一原件，点「阅读进度 → 恢复进度」，选择进度文件，核对已读和收藏再合并。
@@ -38,7 +39,9 @@ as a read-only snapshot (96 MiB maximum). Click 刷新文件 to check for change
 Updates are manual. If reading fails, your previous snapshot remains available.
 Run Read.cmd again to switch files or to reopen one that has been replaced.
 Use the printed loopback URL if your browser does not open. Keep the window open.
-Stop with Ctrl+C. The server closes after 30 minutes. Export Markdown before leaving.
+Stop with Ctrl+C. The server closes after 30 minutes.
+Under 导出, select a scope and choose 下载离线网页. Open the .html file offline.
+Press Ctrl+P to print. Check the text before sharing it.
 No AI or in-app updates.
 
 Progress stays in the tab by default. When using Read.cmd, choose 阅读进度 → 保存进度

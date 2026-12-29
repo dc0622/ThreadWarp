@@ -11,7 +11,7 @@
 
 [单文件阅读器](../../scripts/windows/reader.mjs)将手选文件绑定到临时会话，禁用轮询和模型。手动刷新先同步快照，重读时核对文件身份，解析与分析成功才替换。[会话管理](../../plugin/sidecars/recap_pane/web/session.js)在变化后重查检索和引用。标记默认限本页。
 
-[进度工具](../../plugin/sidecars/recap_pane/web/progress-panel.js)凭临时编号和随机盐向本机核对文件身份。[读写与合并](../../plugin/sidecars/recap_pane/web/progress.js)核对已读前缀和收藏。确认后才合并，取较晚读点。刷新取消预览。[服务到期](../../plugin/sidecars/recap_pane/web/reader-time.js)后保留已核对的预览和 Markdown。
+[进度工具](../../plugin/sidecars/recap_pane/web/progress-panel.js)凭临时编号和随机盐向本机核对文件身份。[读写与合并](../../plugin/sidecars/recap_pane/web/progress.js)核对已读前缀和收藏。确认后才合并，取较晚读点。刷新取消预览。[服务到期](../../plugin/sidecars/recap_pane/web/reader-time.js)后保留已核对的预览和导出。
 
 ## 从已读位置继续
 
@@ -41,6 +41,7 @@
 - [Markdown 导出](../../plugin/sidecars/recap_pane/web/export.js)可选完整复盘、仅收藏或自选轮次。自选按原序去重。决定清单单列生效、待确认、暂缓、已过期和已替代或否决的事项。「隐藏会话编号」只移除标题和文件名中的短编号，分享前请核对正文。
 - 增量简报要求有未读轮次及已读标记，收录新增问答与变化的决定，含已替代或否决的事项。过期的单轮要求只在决定清单中单列。交接简报汇总全会话的生效、待确认和暂缓事项，附收藏问答。
 - [追问草稿](../../plugin/sidecars/recap_pane/web/follow-up.js)按待核对原句或未答问题勾选，简报仍按轮统计。内容或已读位置改变后须重新核对。选择只在当前面板和范围内有效，不会自动发送。
+- 独立阅读器可将同范围的 Markdown 字段另存为[离线网页](../../plugin/sidecars/recap_pane/web/report.js)。仅链接文件内的问答。草稿仍用 Markdown。
 - 离线服务核对原句，浏览器复制。关闭面板、切换会话或改变导出内容会停止后续复制尝试，已提交的写入无法撤回。
 - 「导出」下自检版本与日志，Mac 另查 CLI 与桥接。换会话丢弃旧结果。
 

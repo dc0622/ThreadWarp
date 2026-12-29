@@ -219,7 +219,7 @@ async function checkBrowser(baseUrl,{path:viewPath,title},conversationId,appendT
     const headings=md=>md.match(/^### 第 .+$/gm);
     assert.deepEqual(headings(await preview()),['### 第 02 轮 ★']);
     await click('[data-export-scope=custom]');
-    assert(await js("document.querySelector('#export-download').disabled"));
+    assert(await js("document.querySelector('#export-download').disabled && document.querySelector('#export-page').disabled"));
     await click('#export-range');
     await send('Input.insertText',{text:'4，2-3,2'});
     await click('#export-preview summary');

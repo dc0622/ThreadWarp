@@ -109,7 +109,7 @@
   </div>
 </aside>
 <div class="tray" id="tool-panel" role="region" aria-labelledby="tool-title" hidden>
-  <header><h2 id="tool-title"></h2><button type="button" id="tray-close" aria-label="收起工具栏" class="icon-btn"><svg><use href="#ic-close"/></svg></button></header>
+  <header><h2 id="tool-title"></h2><button type="button" id="tray-close" aria-label="收起工具栏" aria-keyshortcuts="Escape" title="收起工具栏 · Esc" class="icon-btn"><svg><use href="#ic-close"/></svg></button></header>
   <section data-tools="search">
     <label class="search-box"><svg><use href="#ic-search"/></svg>
       <input id="search-input" type="search" maxlength="256" autocomplete="off" spellcheck="false" aria-label="搜索原文或描述想找的结论" placeholder="想找哪次修改？">
@@ -207,7 +207,10 @@
       <pre id="export-text" tabindex="0" aria-label="将要保存的 Markdown 源码" hidden></pre>
     </details>
     <button type="button" class="primary-btn full" id="export-copy"><svg><use href="#ic-copy"/></svg>复制 Markdown</button>
-    <button type="button" class="quiet full" id="export-download"><svg><use href="#ic-export"/></svg>下载 .md 文件</button>
+    <div id="export-files">
+      <button type="button" class="quiet" id="export-download"><svg aria-hidden="true"><use href="#ic-export"/></svg>下载 .md 文件</button>
+      <button type="button" class="quiet" id="export-page" title="下载单个 .html 文件，双击即可离线阅读或打印" hidden disabled><svg aria-hidden="true"><use href="#ic-export"/></svg>下载离线网页</button>
+    </div>
     <p class="hint" id="export-status" role="status" aria-live="polite"></p>
     <details class="fold" id="shortcuts-help">
       <summary>快捷键速查（按 ? 打开）</summary>

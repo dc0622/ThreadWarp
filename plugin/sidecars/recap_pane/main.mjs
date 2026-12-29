@@ -48,7 +48,7 @@ const STATIC_ROUTES = new Map([
 // The native plugin:// view needs a classic script. Embed only these local, static
 // sources, keeping the clipboard helper identical to the one covered by Node tests.
 function readStaticAsset(asset, {
-  nativeUpdates=false, offlineReader=windows, readerSnapshot=false, readerCanRefresh=false, readerProgress=false, windowsExample=false,
+  nativeUpdates=false, offlineReader=windows, readerSnapshot=false, readerCanRefresh=false, readerProgress=false, windowsExample=false, browserReport=false,
 } = {}) {
   if (!asset.bundle) return readFileSync(asset.file);
   return [
@@ -65,6 +65,7 @@ function readStaticAsset(asset, {
     modelKey.toString(),
     computeDeltaSinceTurn.toString(),
     readFileSync(join(WEB_DIR,'follow-up.js'),'utf8'),
+    browserReport ? readFileSync(join(WEB_DIR,'report.js'),'utf8') : '',
     readFileSync(join(WEB_DIR,'export.js'),'utf8'),
     readFileSync(join(WEB_DIR,'features.js'),'utf8'),
     readFileSync(join(WEB_DIR,'conversation.js'),'utf8'),
@@ -649,7 +650,7 @@ export async function startStandaloneServer({
     Boolean(defaultConversationId) && typeof progressWitness==='function';
   const preload=STANDALONE_PRELOAD_STUB + (offlineReader && Number.isSafeInteger(readerExpiresAt) && readerExpiresAt>0 ?
     'window.sidecar.readerExpiresAt='+readerExpiresAt+';' : '');
-  const view = {offlineReader,readerSnapshot,readerCanRefresh,readerProgress,
+  const view = {offlineReader,readerSnapshot,readerCanRefresh,readerProgress,browserReport:offlineReader,
     windowsExample:windowsExample===true && offlineReader && !readerSnapshot};
   const server = createServer(async (req, res) => {
     try {

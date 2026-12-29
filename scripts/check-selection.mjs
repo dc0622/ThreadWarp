@@ -29,12 +29,12 @@ function createPane(sidecar,recap) {
   const nodes=new Map();
   for(const [,id] of read('index.html').matchAll(/\bid="([^"]+)"/g)){
     const children=new Map(),classes=new Set(),attributes=new Map();
-    nodes.set(id,{id,options:[],classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);}},
+    nodes.set(id,Object.assign(new EventTarget(),{id,options:[],classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);}},
       setAttribute(name,value){attributes.set(name,String(value));},
       getAttribute(name){return attributes.get(name)??null;},
       querySelector(key){if(!children.has(key))children.set(key,{});return children.get(key);},
       getElementsByClassName(){return [];},prepend(item){this.options.unshift(item);},
-      replaceChildren(...items){this.options=items;}});
+      replaceChildren(...items){this.options=items;}}));
   }
   const element=id=>{assert(nodes.has(id),id);return nodes.get(id);};
   const records=new Map();

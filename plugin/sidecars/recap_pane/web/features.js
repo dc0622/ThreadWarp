@@ -1033,8 +1033,14 @@ function installFeatures() {
         continueReading();
       } else if (k === '?') {
         e.preventDefault();
-        setPanel('export', document.querySelector('[data-panel="export"]'));
-        if ($('shortcuts-help')) $('shortcuts-help').open = true;
+        // Esc should return to the caller unless scrolling left it offscreen.
+        const owner=e.target?.closest?.('button,summary,[tabindex]') || $('btn-export');
+        const box=owner.getBoundingClientRect();
+        setPanel('export',box.bottom>0 && box.top<innerHeight?owner:$('turn-counter').closest('button'));
+        const help=$('shortcuts-help');
+        help.open=true;
+        help.querySelector('summary').focus({preventScroll:true});
+        help.scrollIntoView({block:'start',behavior:'instant'});
       } else if (state.phase === 'ready' && state.view === 'chat' && !smart.results) {
         if (k === 'j' || k === 'k') {
           const cards = Array.from($('content').getElementsByClassName('turn'));
@@ -1068,6 +1074,18 @@ function installFeatures() {
     }
   });
   const manualRead=()=>{++smart.readRevision;smart.readingTarget=0;updateReading();};
+  // Tab can focus a button on a different card without scrolling. Follow that
+  // keyboard selection until the next manual scroll, just like a J/K jump.
+  $('content').addEventListener('focusin',e=>{
+    const card=e.target.closest('.turn');
+    if (!card || card===e.target || !e.target.matches(':focus-visible')) return;
+    const n=Number(card.dataset.index);
+    if (smart.readingTarget===n) return;
+    $('content').querySelector('.kbd-focus')?.classList.remove('kbd-focus');
+    ++smart.readRevision;
+    smart.readingTarget=n;
+    updateReading();
+  });
   for (const type of ['wheel','touchstart','pointerdown']) window.addEventListener(type,e=>{
     if(!e.target.closest?.('#rail,#tool-panel,#drawer,#anchor-menu'))manualRead();
   },{passive:true});

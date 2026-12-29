@@ -1,4 +1,6 @@
-function buildMarkdownExport(scope = state.exportScope, followUps = null) {
+// Collect structured, visible fields only for an explicit offline page request.
+// Never parse a user's Markdown-looking text as a heading or navigation target.
+function buildMarkdownExport(scope = state.exportScope, followUps = null, page = null) {
   const {recap} = state;
   if (!recap) return '';
   const bm = getBookmark();
@@ -6,13 +8,23 @@ function buildMarkdownExport(scope = state.exportScope, followUps = null) {
   if (selection.error) return '';
   const {turns, title} = selection;
   const shortId = state.boundConvId ? state.boundConvId.slice(0, 8) : 'session';
-  const lines = ['# ThreadWarp '+title+(state.exportPrivate?'':' (#'+shortId+')'), '',
+  const caption=title+(state.exportPrivate?'':' (#'+shortId+')');
+  const lines = ['# ThreadWarp '+caption, '',
     '- 轮次：共 '+recap.analyzedThroughTurn+' 轮'+(bm > 0 ? ' · 已读基准 T'+bm : '')];
   if (recap.completeness !== 'full_history_complete') lines.push('- 仅基于当前可读日志，早期内容可能不完整。');
   if (recap.hasRunningTurn && !['custom','pinned'].includes(scope)) lines.push('- 末轮尚未答完。');
   const checked = turns.filter(ts => publishedEntry(ts)?.pairs?.length).length;
   lines.push(checked && smart.entriesModel?.label ?
     '- 复盘引擎：'+smart.entriesModel.label+'（含 AI 复盘 '+checked+' 轮）' : '- 复盘引擎：本地离线摘要', '');
+  page?.push({kind:'title',caption,meta:lines.slice(2,-1).map(line=>line.slice(2))});
+  const section=text=>{
+    lines.push('## '+text,'');
+    page?.push({kind:'section',text});
+  };
+  const note=text=>{
+    lines.push(text,'');
+    page?.push({kind:'note',text});
+  };
 
   if (['decisions','delta','handoff'].includes(scope)) {
     const view = recap.effectiveDecisionsView || {};
@@ -26,7 +38,7 @@ function buildMarkdownExport(scope = state.exportScope, followUps = null) {
       const subset = items.filter(it => idSet.has(it.id));
       if (!subset.length) continue;
       decisionCount += subset.length;
-      lines.push('## '+heading+'（'+subset.length+'）','');
+      section(heading+'（'+subset.length+'）');
       for (const it of subset) {
         const same = text => String(text || '').trim().replace(/[。！？.!?]+$/u,'');
         const title = same(it.title)===same(it.currentStatement) ? '' : it.title;
@@ -35,35 +47,47 @@ function buildMarkdownExport(scope = state.exportScope, followUps = null) {
         const stateLabel = [execution[it.status4D?.executionStatus],verification[it.status4D?.verificationStatus]].filter(Boolean);
         if (scope==='delta') stateLabel.unshift(it.introducedAtTurn>bm?'新增':'更新');
         const suffix = stateLabel.length ? ' · '+stateLabel.join(' · ') : '';
-        lines.push('- **['+it.module+']'+(title?' '+title:'')+'**（T'+it.lastUpdatedAtTurn+suffix+'）：'+it.currentStatement);
+        const label='['+it.module+']'+(title?' '+title:'');
+        lines.push('- **'+label+'**（T'+it.lastUpdatedAtTurn+suffix+'）：'+it.currentStatement);
+        page?.push({kind:'decision',turn:it.lastUpdatedAtTurn,label,suffix,text:it.currentStatement});
       }
       lines.push('');
     }
-    if (!decisionCount && scope !== 'delta') lines.push('当前没有生效、待确认或暂缓的决定。','');
+    if (!decisionCount && scope !== 'delta') note('当前没有生效、待确认或暂缓的决定。');
     if (scope === 'decisions') return lines.join('\n').trim() + '\n';
   }
 
   if (scope === 'handoff' || scope === 'delta') {
-    const follow = followUpQuestions(followUps || followUpGroups(scope==='delta' ? turns : recap.turnSummaries))
-      .map(q=>'- T'+q.turn+' · '+q.issue+' · '+q.text);
-    lines.push('## 需要跟进（'+follow.length+'）','',...(follow.length ? follow : ['当前没有标记为待跟进的轮次。']),'');
+    const follow = followUpQuestions(followUps || followUpGroups(scope==='delta' ? turns : recap.turnSummaries));
+    section('需要跟进（'+follow.length+'）');
+    for (const {turn,issue,text} of follow) {
+      lines.push('- T'+turn+' · '+issue+' · '+text);
+      page?.push({kind:'follow',turn,label:issue,text});
+    }
+    if (follow.length) lines.push('');
+    else note('当前没有标记为待跟进的轮次。');
     if (!turns.length) return lines.join('\n').trim() + '\n';
   }
   const heading = scope === 'delta' ? '第 '+bm+' 轮后新增问答' :
     scope === 'pinned' || scope === 'handoff' ? '收藏问答' : scope === 'custom' ? '自选问答' : '逐轮问答';
-  lines.push('## '+heading+'（'+turns.length+' 轮）', '');
+  section(heading+'（'+turns.length+' 轮）');
+  const pair=(ask,answer)=>{
+    lines.push('- **问**：'+ask,'- **答**：'+answer);
+    page?.push({kind:'pair',ask,answer});
+  };
   for (const ts of turns) {
     const entry = publishedEntry(ts);
     const pairs = entry?.pairs?.length ? entry.pairs : ts.localPairs;
-    lines.push('### 第 '+String(ts.turnIndex).padStart(2,'0')+' 轮'+(isPinned(ts.turnIndex)?' ★':''));
+    const text='第 '+String(ts.turnIndex).padStart(2,'0')+' 轮'+(isPinned(ts.turnIndex)?' ★':'');
+    lines.push('### '+text);
+    page?.push({kind:'turn',turn:ts.turnIndex,text});
     if (pairs?.length) {
-      for (const pair of pairs) {
-        const tag = pair.label ? '['+pair.label+'] ' : '';
-        lines.push('- **问**：'+pair.ask, '- **答**：'+tag+pair.answer);
+      for (const row of pairs) {
+        const tag = row.label ? '['+row.label+'] ' : '';
+        pair(row.ask,tag+row.answer);
       }
     } else {
-      lines.push('- **问**：'+(ts.userSide[state.tier] || ts.userSide.medium));
-      lines.push('- **答**：'+(ts.aiSide[state.tier] || ts.aiSide.medium));
+      pair(ts.userSide[state.tier] || ts.userSide.medium,ts.aiSide[state.tier] || ts.aiSide.medium);
     }
     lines.push('');
   }
@@ -116,7 +140,7 @@ function resetExport() {
   $('export-status').textContent = '';
 }
 
-function syncExportControls() {
+function syncExportControls(page=null) {
   smart.progressPanel?.sync();
   const focused=document.activeElement;
   const inTray=smart.panel==='export' && $('tool-panel').contains(focused);
@@ -139,14 +163,17 @@ function syncExportControls() {
   const active=draft && !blocked;
   prepareChoices(bundle,active);
   const md = blocked ? '' : active ? buildFollowUpDraft(followUpQuestions(bundle,draftChoice.excluded)) :
-    buildMarkdownExport(scope,bundle);
+    buildMarkdownExport(scope,bundle,page);
   const error=blocked || (active && !md ? '请至少选一项再复制或下载。' :
     active && draftChoice.review ? '原文或范围已变化，请核对所选问题再确认。' : '');
   const toggle=$('export-draft');
   toggle.hidden=!draft && (!rounds || Boolean(error));
   toggle.setAttribute('aria-pressed',String(draft));
   toggle.textContent=draft?'返回'+(scope==='delta'?'增量':'交接')+'简报':'查看追问草稿 · '+rounds+' 轮';
-  $('export-title').textContent=draft?'追问草稿':'预览 Markdown';
+  const offlinePage=$('export-page');
+  offlinePage.hidden=draft || window.sidecar?.browserDownloads!==true || typeof readingReport!=='function';
+  offlinePage.disabled=offlinePage.hidden || !md || Boolean(error);
+  $('export-title').textContent=draft?'追问草稿':offlinePage.hidden?'预览 Markdown':'预览导出内容';
   $('export-private').parentElement.hidden=draft;
   $('export-copy').lastChild.textContent=draft?'复制追问草稿':'复制 Markdown';
   const purpose = {
@@ -274,13 +301,17 @@ function bindExport() {
     $('export-status').textContent = res.ok ? '已复制 Markdown，可直接粘贴。' : '剪贴板写入受限，请使用「下载 .md 文件」。';
     if (res.ok) toast(state.exportDraft?'已复制草稿，未发送':'已复制 Markdown 复盘');
   };
-  $('export-download').onclick = () => {
-    const md = syncExportControls();
-    if (!md) return;
+  function save(page=null) {
+    const md=syncExportControls(page);
+    if (!md || (page && $('export-page').disabled)) return;
     ++state.copySeq;
     const shortId = state.boundConvId.slice(0,8).replace(/[^a-zA-Z0-9_-]/g,'');
-    const name=state.exportDraft?'threadwarp-'+state.exportScope+'-follow-up.md':'threadwarp-'+(state.exportPrivate?'':shortId+'-')+state.exportScope+'.md';
-    $('export-status').textContent = downloadExport(new Blob([md],{type:'text/markdown;charset=utf-8'}),name);
+    const name=state.exportDraft?'threadwarp-'+state.exportScope+'-follow-up.md':
+      'threadwarp-'+(state.exportPrivate?'':shortId+'-')+state.exportScope+(page?'.html':'.md');
+    const blob=page ? readingReport(page) : new Blob([md],{type:'text/markdown;charset=utf-8'});
+    $('export-status').textContent=downloadExport(blob,name);
     $('export-status').scrollIntoView({block:'nearest',behavior:'instant'});
-  };
+  }
+  $('export-download').onclick=()=>save();
+  $('export-page').onclick=()=>save([]);
 }
