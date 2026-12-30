@@ -116,7 +116,7 @@ export function hostedEdge() {
   for(const folder of ['Desktop','Documents','Downloads','Pictures','Music','Videos','Links','Favorites']) {
     fs.mkdirSync(join(homedir(),folder),{recursive:true});
   }
-  return async dir=>{
+  return async (dir,variant='standard')=>{
     assert.equal(dirname(dir),tmpdir());
     const profile=freshProfile(dir),profileArg='--user-data-dir='+profile;
     assert.equal(createHash('sha256').update(fs.readFileSync(bin)).digest('hex'),sha256);
@@ -127,16 +127,36 @@ export function hostedEdge() {
     await once(sink,'listening');
     let proc;
     try {
-      proc=spawn(bin,['--headless=new','--enable-automation',profileArg,'--remote-debugging-pipe',
+      const extra= ['standard','shell','folders','desktop'].includes(variant) ?
+        ['--no-service-autorun','--disable-edgeupdater','--disable-breakpad','--disable-field-trial-config',
+          '--disable-component-extensions-with-background-pages','--disable-updater-scheduler','--disable-back-forward-cache',
+          '--disable-features=OptimizationHints,NetworkTimeServiceQuerying,MediaRouter,PreconnectToSearch',
+          '--optimization-guide-performance-class=8','--password-store=basic','--no-default-browser-check'] : [];
+      const mode=variant==='desktop'?[]:[['original','windowless'].includes(variant)?'--headless=new':'--headless'];
+      const startup=['original','shell','desktop'].includes(variant)?'about:blank':'--no-startup-window';
+      const flags=[...mode,'--enable-automation','--enable-logging=stderr',profileArg,'--remote-debugging-pipe',...extra,
         '--no-first-run','--no-default-browser-check','--disable-extensions',
         '--disable-background-timer-throttling','--disable-backgrounding-occluded-windows',
         '--disable-renderer-backgrounding',
         '--disable-sync','--disable-component-update','--disable-default-apps','--disable-background-networking',
         '--disable-gpu','--disable-quic','--metrics-recording-only','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
-        '--proxy-server=http://127.0.0.1:'+sink.address().port,'--proxy-bypass-list=127.0.0.1','about:blank'],
-        {stdio:['ignore','pipe','pipe','pipe','pipe'],windowsHide:true});
+        '--proxy-server=http://127.0.0.1:'+sink.address().port,'--proxy-bypass-list=127.0.0.1',startup];
+      proc=spawn(bin,flags,{stdio:['ignore','pipe','pipe','pipe','pipe'],windowsHide:variant!=='desktop'});
       proc.stdout.resume();
-      proc.stderr.resume();
+      const sites=new Set(),words=new Set();
+      let stderrBytes=0;
+      proc.stderr.on('data',b=>{
+        stderrBytes+=b.length;
+        for(const match of b.toString().matchAll(/([a-z0-9_]{1,52}\.(?:cc|cpp))[(\x3a]([0-9]{1,6})/ig)) {
+          if(sites.size<16)sites.add(match[1]+':'+match[2]);
+        }
+        for(const token of ['crash','DevTools','policy','denied','error','profile','startup','failed','singleton','sandbox','proxy','sign-in','first run','timeout','extension']) {
+          if(b.toString().toLowerCase().includes(token.toLowerCase()))words.add(token);
+        }
+      });
+      const diagnostics=()=>({stderrBytes,sites:[...sites],words:[...words],
+        defaultFolder:fs.existsSync(join(profile,'Default')),prefs:fs.existsSync(join(profile,'Default','Preferences')),
+        state:fs.existsSync(join(profile,'Local State')),phase:proc.exitCode});
       const guard=setTimeout(()=>proc.kill(),45000);
       proc.once('close',()=>{clearTimeout(guard);sink.close();});
       await once(proc,'spawn');
@@ -144,7 +164,7 @@ export function hostedEdge() {
         const {processInfo}=await cdp.send('SystemInfo.getProcessInfo');
         assert.deepEqual(processInfo.filter(p=>p.type==='browser').map(p=>p.id),[proc.pid]);
         const {arguments:args}=await cdp.send('Browser.getBrowserCommandLine');
-        assert(args.includes(profileArg) && args.includes('--headless=new'));
+        assert(args.includes(profileArg) && mode.every(flag=>args.includes(flag)) && args.includes('--remote-debugging-pipe'));
         // Some headless releases report the Chromium engine in product.
         // Check the process and signed executable, never rely on UA alone.
         assert.match(product,/^(?:Headless)?(?:Edg(?:e)?|Chrome)\/\d+(\.\d+){3}$/);
@@ -152,7 +172,7 @@ export function hostedEdge() {
         clearTimeout(guard);
         console.log(JSON.stringify({checkedProcess:true,version,sha256,product}));
       }
-      return {proc,transport:edgePipe(proc),identify};
+      return {proc,transport:edgePipe(proc),identify,diagnostics};
     } catch(error) {
       if(proc?.pid && proc.exitCode===null)proc.kill();
       if(!proc)sink.close();

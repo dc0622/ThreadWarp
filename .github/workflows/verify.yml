@@ -117,8 +117,14 @@ jobs:
           "THREADWARP_READER=$reader" >> $env:GITHUB_ENV
           Get-FileHash -LiteralPath $archive -Algorithm SHA256 | Format-List Hash
 
-      - name: 手动复核两种 Windows 阅读器在 Microsoft Edge 中的阅读、续读和导出
+      - name: Measure first response in separate blank Edge profiles
+        timeout-minutes: 5
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: pwsh
+        run: node scripts/windows/measure-start.mjs
 
+      - name: 手动复核两种 Windows 阅读器在 Microsoft Edge 中的阅读、续读和导出
         timeout-minutes: 9
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
