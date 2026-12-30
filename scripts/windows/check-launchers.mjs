@@ -184,8 +184,8 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
     assert.equal(await js("document.querySelector('#refresh-result').hasAttribute('data-failed')"),fail);
   };
   // Only hold delivery of the real response. Help keeps focus while open,
-  // but its Escape key must return to the same card after a refresh.
-  const resumeDuringSync=async(turn,total,help=false)=>{
+  // but its Escape key must return to a surviving card or to navigation.
+  const resumeDuringRefresh=async(turn,total,{help=false,removed=false}={})=>{
     const before=count();
     await js(`(()=>{
       const get=window.sidecar.fetch;
@@ -207,12 +207,16 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
       await wait("document.activeElement.matches('#shortcuts-help summary')");
     }
     await js("window.resumeResponse();delete window.resumeResponse;true");
-    await wait("document.querySelector('#refresh-file[aria-busy=false]') && document.querySelector('#refresh-result').textContent.includes('已同步另一页面的快照')");
+    const message=removed?'日志缩短到 3 轮':'已同步另一页面的快照';
+    await wait("document.querySelector('#refresh-file[aria-busy=false][aria-disabled=false]') && document.querySelector('#refresh-result').textContent.includes("+JSON.stringify(message)+")");
     if (help) {
       assert(await js("document.activeElement.matches('#shortcuts-help summary')"));
       await key('Escape','Escape',27);
     }
-    assert.equal(await js('document.activeElement.id'),'turn-'+turn);
+    if (removed) {
+      assert(await js("document.activeElement.matches('#rail [data-panel=turns]') && document.activeElement.checkVisibility()"));
+      assert(!await js("document.querySelector('#content [data-pin][aria-pressed=true]')"));
+    } else assert.equal(await js('document.activeElement.id'),'turn-'+turn);
     assert.equal(count(),before+1);
     assert(!await js("document.querySelector('#refresh-result').hasAttribute('data-failed')"));
   };
@@ -321,7 +325,7 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   await find(quote.replace('190','160'));
   await click('#drawer-close');
   await switchTab(first);
-  await resumeDuringSync(6,7,true);
+  await resumeDuringRefresh(6,7,{help:true});
   await marked(5,8);
   await key('p','KeyP',80);
   assert.deepEqual(await js("[...document.querySelectorAll('#content [data-pin][aria-pressed=true]')].map(b=>+b.dataset.pin)"),[6]);
@@ -329,7 +333,7 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   assert(!await js("document.querySelector('#content [data-pin][aria-pressed=true]')"));
   const shorter=encode(rows.slice(0,6));
   fs.writeFileSync(file,shorter);
-  await refresh('日志缩短到 3 轮');
+  await resumeDuringRefresh(6,8,{help:true,removed:true});
   await marked(3,3);
   assert.equal(await js("document.querySelectorAll('.turn').length"),3);
   assert.match(await js("document.querySelector('#banner-slot').innerText"),/已读位置已回退到第 3 轮/);
@@ -431,7 +435,7 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   await switchTab(next);
   await size(1440,1200);
   await marked(4,8);
-  await resumeDuringSync(5,8);
+  await resumeDuringRefresh(5,8);
   await key('p','KeyP',80);
   assert.deepEqual(await js("[...document.querySelectorAll('#content [data-pin][aria-pressed=true]')].map(b=>+b.dataset.pin)"),[2,5]);
 
@@ -462,7 +466,7 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   assert.deepEqual(external,[]);
   assert(!routes.includes('/api/assist'));
   assert.equal(count(),18,'The explicit sync is the only additional refresh');
-  console.log(JSON.stringify({refreshTabs:2,resumeTarget:5,helpReturnTarget:6,tierTarget:5,manualRequests:count(),bookmark:[7,6,5,3,0],secondTabBookmark:4,
+  console.log(JSON.stringify({refreshTabs:2,resumeTarget:5,helpReturnTarget:6,tierTarget:5,retiredTarget:'turns',manualRequests:count(),bookmark:[7,6,5,3,0],secondTabBookmark:4,
     staleCopyBlocked:true,searchUpdated:true,focusRetained:true,drawerFocus:true,externalRequests:external.length}));
 }
 

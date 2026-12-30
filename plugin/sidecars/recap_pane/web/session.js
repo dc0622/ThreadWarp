@@ -202,8 +202,7 @@ function captureReaderTarget(next=state.recap) {
   if (smart.panel && !help) return;
   const owner=help ? smart.panelOwner : document.activeElement;
   const card=$('turn-'+n), old=previous.turnSummaries[n-1], now=next.turnSummaries[n-1];
-  if (!card?.contains(owner) || !old?.turnFingerprint || !old.prefixHash ||
-      old.turnFingerprint!==now?.turnFingerprint || old.prefixHash!==now.prefixHash) return;
+  if (!card?.contains(owner) || !old?.turnFingerprint || !old.prefixHash) return;
   const control=owner.matches('[data-pin]')?'[data-pin]':owner.matches('[data-bookmark]')?'[data-bookmark]':'';
   if (!control && owner!==card) return;
   const visible=el=>{
@@ -211,16 +210,20 @@ function captureReaderTarget(next=state.recap) {
     return box?.height>0 && box.top<innerHeight && box.bottom>0;
   };
   if (!visible(owner)) return;
+  // A changed prefix invalidates the old position. Leave the keyboard on
+  // navigation so Esc can never return to a detached or rewritten card.
+  const same=old.turnFingerprint===now?.turnFingerprint && old.prefixHash===now.prefixHash;
+  if (!same) smart.readingTarget=0;
   return ()=>{
-    const replacement=$('turn-'+n);
-    const target=control?replacement?.querySelector(control):replacement;
+    const replacement=same ? $('turn-'+n) : null;
+    const target=same ? (control?replacement?.querySelector(control):replacement) : $('turn-counter').closest('button');
     const interrupted=help ? smart.panelOwner!==owner : document.activeElement!==document.body;
     if (!visible(target) || interrupted) {
       smart.readingTarget=0;
       return;
     }
-    if (!control) target.tabIndex=-1;
-    if (card.classList.contains('kbd-focus')) replacement.classList.add('kbd-focus');
+    if (same && !control) target.tabIndex=-1;
+    if (same && card.classList.contains('kbd-focus')) replacement.classList.add('kbd-focus');
     if (help) smart.panelOwner=target;
     else target.focus({preventScroll:true});
   };
