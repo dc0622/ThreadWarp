@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import {createServer} from 'node:net';
 import {homedir,tmpdir} from 'node:os';
 import {dirname,isAbsolute,join} from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {freshProfile} from '../test-shell.cjs';
 
@@ -71,10 +70,37 @@ export function signedEdgeEnvironment(kit) {
   return {...env,TW_EDGE_VERSION:version,TW_EDGE_SHA256:sha256.toLowerCase()};
 }
 
-function endpoint(text) {
-  const m=/^([1-9]\d{0,4})\r?\n(\/devtools\/browser\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\r?\n?$/i.exec(text);
-  assert(m && +m[1]<=65535,'Unexpected Edge debugging endpoint');
-  return 'ws://127.0.0.1:'+m[1]+m[2];
+// Chromium's standard pipe transport is private to the child we just started.
+// Each UTF-8 JSON message ends in NUL. Buffer partial frames, including split
+// multibyte characters, without opening a second listening socket.
+function edgePipe(proc) {
+  const input=proc.stdio[3],output=proc.stdio[4];
+  const events=new EventTarget();
+  let pending='';
+  output.setEncoding('utf8');
+  output.on('data',chunk=>{
+    const frames=(pending+chunk).split('\0');
+    pending=frames.pop();
+    for(const data of frames)events.dispatchEvent(new MessageEvent('message',{data}));
+  });
+  let closed=false;
+  function end() {
+    if(closed)return;
+    closed=true;
+    input.destroy();
+    output.destroy();
+    events.dispatchEvent(new Event('close'));
+  }
+  input.once('error',end);
+  output.once('error',end);
+  output.once('end',end);
+  proc.once('exit',end);
+  events.send=data=>{
+    if(closed)throw Error('Edge pipe closed');
+    input.write(data+'\0');
+  };
+  events.close=end;
+  return events;
 }
 
 export function hostedEdge() {
@@ -101,51 +127,32 @@ export function hostedEdge() {
     await once(sink,'listening');
     let proc;
     try {
-      proc=spawn(bin,['--headless=new','--enable-automation',profileArg,'--remote-debugging-address=127.0.0.1',
-        '--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--disable-extensions',
+      proc=spawn(bin,['--headless=new','--enable-automation',profileArg,'--remote-debugging-pipe',
+        '--no-first-run','--no-default-browser-check','--disable-extensions',
+        '--disable-background-timer-throttling','--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
         '--disable-sync','--disable-component-update','--disable-default-apps','--disable-background-networking',
         '--disable-gpu','--disable-quic','--metrics-recording-only','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
         '--proxy-server=http://127.0.0.1:'+sink.address().port,'--proxy-bypass-list=127.0.0.1','about:blank'],
-        {stdio:['ignore','ignore','pipe'],windowsHide:true});
-      const sites=new Set();
-      let logs=0,listening=false;
-      proc.stderr.on('data',chunk=>{
-        logs+=chunk.length;
-        for(const match of chunk.toString().matchAll(/(?:^|[:\\/])([a-z0-9_]{1,60}\.(?:cc|cpp))\((\d{1,6})\)\]/gim))
-          if(sites.size<16)sites.add(match[1]+':'+match[2]);
-        if(/(devtools|remote debugging).*(policy|disabled|disallowed)/i.test(chunk.toString()))sites.add('restricted');
-        if(chunk.includes('DevTools listening'))listening=true;
-      });
-      const guard=setTimeout(()=>proc.kill(),120000);
+        {stdio:['ignore','pipe','pipe','pipe','pipe'],windowsHide:true});
+      proc.stdout.resume();
+      proc.stderr.resume();
+      const guard=setTimeout(()=>proc.kill(),45000);
       proc.once('close',()=>{clearTimeout(guard);sink.close();});
       await once(proc,'spawn');
-      const portFile=join(profile,'DevToolsActivePort');
-      for(let i=0;i<1150;i++) {
-        assert(proc.exitCode===null && proc.signalCode===null,'Edge exited before startup');
-        if(fs.existsSync(portFile)) {
-          assert(fs.lstatSync(portFile).isFile());
-          const text=fs.readFileSync(portFile,'utf8');
-          if(text.includes('/devtools/browser/')) {
-            const browserWsUrl=endpoint(text);
-            async function identify(cdp,product) {
-              const {processInfo}=await cdp.send('SystemInfo.getProcessInfo');
-              assert.deepEqual(processInfo.filter(p=>p.type==='browser').map(p=>p.id),[proc.pid]);
-              const {arguments:args}=await cdp.send('Browser.getBrowserCommandLine');
-              assert(args.includes(profileArg) && args.includes('--headless=new'));
-              // Some headless releases report the Chromium engine in product.
-              // Check the process and signed executable, never rely on UA alone.
-              assert.match(product,/^(?:Headless)?(?:Edg(?:e)?|Chrome)\/\d+(\.\d+){3}$/);
-              assert.equal(product.split('/')[1].split('.')[0],version.split('.')[0]);
-              console.log(JSON.stringify({checkedProcess:true,version,sha256,product}));
-            }
-            return {proc,browserWsUrl,identify};
-          }
-        }
-        await delay(50);
+      async function identify(cdp,product) {
+        const {processInfo}=await cdp.send('SystemInfo.getProcessInfo');
+        assert.deepEqual(processInfo.filter(p=>p.type==='browser').map(p=>p.id),[proc.pid]);
+        const {arguments:args}=await cdp.send('Browser.getBrowserCommandLine');
+        assert(args.includes(profileArg) && args.includes('--headless=new'));
+        // Some headless releases report the Chromium engine in product.
+        // Check the process and signed executable, never rely on UA alone.
+        assert.match(product,/^(?:Headless)?(?:Edg(?:e)?|Chrome)\/\d+(\.\d+){3}$/);
+        assert.equal(product.split('/')[1].split('.')[0],version.split('.')[0]);
+        clearTimeout(guard);
+        console.log(JSON.stringify({checkedProcess:true,version,sha256,product}));
       }
-      const flags=[logs>0,listening,fs.existsSync(join(profile,'Default')),
-        fs.existsSync(join(profile,'Local State')),fs.existsSync(portFile)].map(Number);
-      throw Error('EDGE_START_'+flags.join('')+' sites='+[...sites].join(','));
+      return {proc,transport:edgePipe(proc),identify};
     } catch(error) {
       if(proc?.pid && proc.exitCode===null)proc.kill();
       if(!proc)sink.close();
@@ -166,11 +173,10 @@ function run(kit,portable) {
     // Do not print temporary URLs, file paths or the inner test transcript.
     const output=String(error.stderr);
     const where=output.match(/(?:check-(?:launchers|portable|progress|edge)\.mjs|test-shell\.cjs):\d+:\d+/g);
-    const kind=output.match(/\b(?:EDGE_START_[01]{5}|ERR_[A-Z_]+|ETIMEDOUT|EACCES|ENOENT|EBUSY|EPERM|ENOTEMPTY|ECONNRESET)\b/)?.[0];
-    const sites=output.match(/EDGE_START_[01]{5} sites=([a-z0-9_:.,]{0,600})/)?.[1]||'';
+    const kind=output.match(/\b(?:ERR_[A-Z_]+|ETIMEDOUT|EACCES|ENOENT|EBUSY|EPERM|ENOTEMPTY|ECONNRESET)\b/)?.[0];
     const checked=String(error.stdout).split(/\r?\n/).filter(line=>line.startsWith('{"checkedProcess":true')).length;
     throw Error('Edge '+(portable?'portable':'kit')+' after '+checked+' starts: '+(kind || 'check failed')+
-      ' at '+(where?.slice(0,5).join(', ') || error.code || 'startup')+' sources='+sites);
+      ' at '+(where?.slice(0,5).join(', ') || error.code || 'startup'));
   }
   const rows=stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line));
   const get=key=>{

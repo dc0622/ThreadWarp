@@ -470,12 +470,16 @@ async function runBrowser(launch,{url,origin,id,refresh,example,checkpoints},lon
   const prefix=long?'long-':example?'example-':refresh?'refresh-':checkpoints?'progress-':'';
   const downloadPath=join(tmpdir(),prefix+'下载');
   fs.mkdirSync(downloadPath);
-  const {proc,browserWsUrl,identify}=await launch(join(tmpdir(),prefix+'profile'));
+  const {proc,browserWsUrl,transport,identify}=await launch(join(tmpdir(),prefix+'profile'));
   const exit=once(proc,'exit');
   let chrome,ws,owned=!identify;
   try {
-    ws=await connectWs(browserWsUrl);
+    ws=transport || await connectWs(browserWsUrl);
     chrome=new CDPClient(ws);
+    if(transport)transport.addEventListener('close',()=>{
+      for(const request of chrome.pending.values())request.reject(Error('Edge pipe closed'));
+      chrome.pending.clear();
+    },{once:true});
     const {product}=await chrome.send('Browser.getVersion');
     if(identify) {
       await identify(chrome,product);
