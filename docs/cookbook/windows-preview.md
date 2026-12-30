@@ -1,6 +1,6 @@
 # Windows 预览版
 
-**Windows x64 直接阅读** 选便携版，内含 Node.js。已有 [Node.js](https://nodejs.org/) 22.4+ 或需安装插件，选轻量套件。
+**Windows x64** 选便携版，自带 Node.js。已有 [Node.js](https://nodejs.org/) 22.4+ 或需安装插件，选轻量套件。
 
 | 想做什么 | 双击 | 需要 |
 | --- | --- | --- |
@@ -72,4 +72,4 @@
 
 ## 验证范围
 
-[自动检查](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)覆盖命令行启停、选取与取消、变动提醒、双页刷新、恢复进度、下载重试和各支持版本的 CLI 升级与恢复。**[待验证]** 默认浏览器接管、客户端权限提示、[侧栏加载](https://antigravity.google/docs/sidecars/)和系统保存框。反馈请附版本与复现步骤，勿附个人日志。Windows 预览不提供 AI、桌面增强或应用内更新。
+[自动检查](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml)覆盖启动、选文件、刷新提醒、进度、下载和 CLI 升级恢复。手动运行还测 Chrome 系统另存为的取消与改名。**[待验证]** 默认浏览器接管、客户端授权和[侧栏加载](https://antigravity.google/docs/sidecars/)。反馈请附版本与复现步骤，勿附个人日志。Windows 预览不提供 AI、桌面增强或应用内更新。

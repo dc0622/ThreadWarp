@@ -32,7 +32,7 @@
 4. 使用 macOS、Node.js 24 LTS、Python 3.10 以上、Git、`zip`、`unzip`、官方 `agy` 和独立的 `chrome-headless-shell` 完成发布检查。无需安装 npm 包。按[发布清单](docs/cookbook/release-checklist.md)准备官方 Windows Node.js ZIP 并导出 `THREADWARP_NODE_ZIP`，顺序构建五个 ZIP，使用上一版的可信 Mac 包在隔离环境验证升级、调用者中断、恢复和启停状态。
 5. 在真实 Mac 客户端的非敏感测试会话中分别验证普通与增强启动、输入框展开收起、首尾轮定位、模型跟随与手选、停止和重开。客户端改版时另查多窗口冲突、历史链接、窄输入框、折叠长文和定位不确定的情况，见[适配手册](docs/cookbook/adapt-antigravity-upgrade.md)。真实推理会消耗额度，应由获授权的测试账号单独验证。
 6. [Verify ThreadWarp](https://github.com/dc0622/ThreadWarp/actions/workflows/verify.yml) 在推送主线、向主线提交拉取请求或手动触发时运行。Ubuntu 分别用 Node 22.4 和 24 检查治理规则、八组核心测试、公开样例、版本工具、文档和打包。Windows 作业接收 Ubuntu 的 Node 24 构建产物 `threadwarp-standard`，核对标准 ZIP、两种 Windows 包和 `manifest.sha256.json`。六组用例、本地服务、五个入口和独立浏览器都从解压目录运行。便携版校验 OpenJS Foundation 签名，在 PATH 中没有 Node.js 时验证。固定官方 Windows CLI 与旧版附件摘要，分别在临时用户中验证安装与恢复。CI 不登录或发布插件。
-7. [Windows 预览](docs/cookbook/windows-preview.md)按实际平台记录结果。CI 覆盖原生文件选择器、中文路径、CRLF 日志、原文高亮、收藏和 Markdown 下载。Windows 版 Antigravity 的权限确认、侧栏加载和系统保存对话框仍需单独实测。未验证时保留预览标记，勿将浏览器通过写成宿主通过。
+7. [Windows 预览](docs/cookbook/windows-preview.md)按实际平台记录结果。CI 覆盖原生文件选择器、中文路径、CRLF 日志、原文高亮、收藏和 Markdown 下载。手动运行工作流时还会在独立 Chrome for Testing 中复核两个包的系统另存为窗口。确认两份 `nativeSaveAs` 回执中取消零文件、中文文件名、退出后校验及清理均通过。默认浏览器接管、Windows 版 Antigravity 的权限确认和侧栏加载仍需单独实测。未验证时保留预览标记，勿将浏览器通过写成宿主通过。
 
 已知问题未解决、验收与提交不一致或文档使用过时实测结果时，保留本地候选，暂缓创建公开标签与发布附件。修复后用同一份最终源码重建和复验。
 

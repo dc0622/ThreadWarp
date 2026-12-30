@@ -194,6 +194,23 @@ jobs:
           "THREADWARP_READER=$reader" >> $env:GITHUB_ENV
           Get-FileHash -LiteralPath $archive -Algorithm SHA256 | Format-List Hash
 
+      - name: 手动复核两个阅读器在 Windows 系统另存为窗口取消与改名
+        if: "github.event_name == 'workflow_dispatch' && !cancelled() && steps.portable.outcome == 'success'"
+        timeout-minutes: 8
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'chrome-win64.zip'
+          $url = 'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-win64.zip'
+          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 2 -RetryIntervalSec 3
+          foreach ($kit in @($env:THREADWARP_KIT, $env:THREADWARP_READER)) {
+            Write-Host "Testing Save As in $(Split-Path -Leaf $kit)"
+            pwsh -NoProfile -NonInteractive -File scripts/windows/check-save-as.ps1 -Kit $kit -ChromeZip $archive
+            if ($LASTEXITCODE -ne 0) { throw 'Windows Save As could not be verified.' }
+          }
+
       - name: 移除 PATH 中的系统 Node.js，验证便携版两个入口、文件刷新和实际下载
         if: "!cancelled() && steps.portable.outcome == 'success'"
         shell: pwsh
