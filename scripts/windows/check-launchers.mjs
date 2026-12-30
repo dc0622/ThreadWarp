@@ -387,9 +387,34 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   assert(await js("document.querySelector('#file-alerts:disabled:not(:checked)') && !document.querySelector('#btn-top[data-alert]')"));
   assert.equal(checks(),3);
 
-  // The second tab still owns an enabled Refresh. Disabling it before
-  // redirecting focus leaves the keyboard on BODY as the service ends.
+  assert.equal(count(),17,'Only an explicit gesture can refresh the selected file');
+  // Hold the real response until R reaches the fifth turn. That question
+  // did not change. P must still star it even when several cards fit on screen.
   await switchTab(next);
+  await size(1440,1200);
+  await marked(4,8);
+  await js(`(()=>{
+    const get=window.sidecar.fetch;
+    window.sidecar.fetch=async(path,options)=>{
+      const reply=await get(path,options);
+      if(path==='/api/refresh'){
+        window.sidecar.fetch=get;
+        await new Promise(resolve=>window.resumeResponse=resolve);
+      }
+      return reply;
+    };
+  })()`);
+  await click('#refresh-file');
+  await wait("window.resumeResponse && document.querySelector('#refresh-file[aria-busy=true]')");
+  await key('r','KeyR',82);
+  await wait("document.activeElement.id==='turn-5' && document.getElementById('turn-counter').innerText==='5/8'");
+  await js("window.resumeResponse();true");
+  await wait("document.querySelector('#refresh-file[aria-busy=false]') && document.querySelector('#refresh-result').textContent.includes('已同步另一页面')");
+  assert.equal(await js('document.activeElement.id'),'turn-5');
+  await key('p','KeyP',80);
+  assert.deepEqual(await js("[...document.querySelectorAll('#content [data-pin][aria-pressed=true]')].map(b=>+b.dataset.pin)"),[2,5]);
+
+  // Disabling Refresh before redirecting focus leaves the keyboard on BODY.
   await js("document.querySelector('#refresh-file').focus();true");
   assert.equal(await js('document.activeElement.id'),'refresh-file');
   const beforeExpiry=routes.length;
@@ -404,8 +429,8 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);
   assert(!routes.includes('/api/assist'));
-  assert.equal(count(),17,'Only an explicit gesture can refresh the selected file');
-  console.log(JSON.stringify({refreshTabs:2,manualRequests:count(),bookmark:[7,6,5,3,0],secondTabBookmark:4,
+  assert.equal(count(),18,'The explicit sync is the only additional refresh');
+  console.log(JSON.stringify({refreshTabs:2,resumeTarget:5,manualRequests:count(),bookmark:[7,6,5,3,0],secondTabBookmark:4,
     staleCopyBlocked:true,searchUpdated:true,focusRetained:true,drawerFocus:true,externalRequests:external.length}));
 }
 

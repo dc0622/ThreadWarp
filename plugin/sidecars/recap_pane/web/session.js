@@ -191,6 +191,35 @@ function revisionMessage(previous,next,resynced) {
   return prefix+description+(addition?'，'+addition:'')+'。';
 }
 
+// A keyboard jump may finish while a slow file refresh is in flight.
+// Rebind only the same visible card or its mark button. A removed or edited
+// row, a manual scroll and a change of view must cancel the old target.
+function readerTargetBeforeRefresh(previous,next) {
+  const n=smart.readingTarget, owner=document.activeElement;
+  if (!n || state.query || smart.panel || smart.source || state.view!=='chat') return;
+  const card=$('turn-'+n), old=previous.turnSummaries[n-1], now=next.turnSummaries[n-1];
+  if (!card?.contains(owner) || !old?.turnFingerprint || !old.prefixHash ||
+      old.turnFingerprint!==now?.turnFingerprint || old.prefixHash!==now.prefixHash) return;
+  const control=owner.matches('[data-pin]')?'[data-pin]':owner.matches('[data-bookmark]')?'[data-bookmark]':'';
+  if (!control && owner!==card) return;
+  const visible=el=>{
+    const box=el?.getBoundingClientRect();
+    return box?.height>0 && box.top<innerHeight && box.bottom>0;
+  };
+  if (!visible(owner)) return;
+  return ()=>{
+    const replacement=$('turn-'+n);
+    const target=control?replacement?.querySelector(control):replacement;
+    if (!visible(target) || document.activeElement!==document.body) {
+      smart.readingTarget=0;
+      return;
+    }
+    if (!control) target.tabIndex=-1;
+    if (card.classList.contains('kbd-focus')) replacement.classList.add('kbd-focus');
+    target.focus({preventScroll:true});
+  };
+}
+
 function applyRecap(data,reloadFile) {
   const previous=state.recap;
   const recap=data.recap;
@@ -199,11 +228,12 @@ function applyRecap(data,reloadFile) {
     fileFeedback('文件内容没有变化。');
     return;
   }
+  const restore=reloadFile && changed && readerTargetBeforeRefresh(previous,recap);
   if (changed) {
     resetSource();
     state.readUndo=null;
     state.bookmarkNotice='';
-    smart.readingTarget=0;
+    if (!restore) smart.readingTarget=0;
     if (smart.offline) leaveSearch();
   }
   state.recap=recap;
@@ -226,6 +256,7 @@ function applyRecap(data,reloadFile) {
   else if (changed) state.lastCacheNote=revisionMessage(previous,recap,false);
   else state.lastCacheNote='本地离线已生成 '+recap.analyzedThroughTurn+' 轮';
   retainPlace();
+  if (restore) restore();
   afterRecap(previous?.fingerprint);
 }
 

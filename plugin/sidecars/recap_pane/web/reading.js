@@ -9,7 +9,9 @@ function readingMotion(distance) {
     ? 'instant' : 'smooth';
 }
 function scrollToCard(card) {
-  card.scrollIntoView({block:'start',behavior:readingMotion(card.getBoundingClientRect().top)});
+  // A pending file refresh can replace the card before smooth scrolling reaches it.
+  const pending=smart.canRefresh && $('refresh-file').getAttribute('aria-busy')==='true';
+  card.scrollIntoView({block:'start',behavior:pending?'instant':readingMotion(card.getBoundingClientRect().top)});
   card.tabIndex=-1;
   card.focus({preventScroll:true});
   updateReading();
