@@ -10,7 +10,7 @@ import {homedir,tmpdir} from 'node:os';
 import {basename,dirname,isAbsolute,join,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {hostedEdge,hostedEdgeEnvironment} from './check-edge.mjs';
+import {hostedEdge,hostedEdgeEnvironment,signedEdgeEnvironment} from './check-edge.mjs';
 import {checkProgress} from './check-progress.mjs';
 import {resolveTestShell} from '../test-shell.cjs';
 import {launchChrome,connectWs,CDPClient,evalJs,waitFor} from '../test-browser.cjs';
@@ -474,12 +474,16 @@ async function runBrowser(launch,{url,origin,id,refresh,example,checkpoints},lon
   const prefix=long?'long-':example?'example-':refresh?'refresh-':checkpoints?'progress-':'';
   const downloadPath=join(tmpdir(),prefix+'下载');
   fs.mkdirSync(downloadPath);
-  const {proc,browserWsUrl,identify}=await launch(join(tmpdir(),prefix+'profile'));
+  const {proc,browserWsUrl,transport,identify}=await launch(join(tmpdir(),prefix+'profile'));
   const exit=once(proc,'exit');
   let chrome,ws,owned=!identify;
   try {
-    ws=await connectWs(browserWsUrl);
+    ws=transport || await connectWs(browserWsUrl);
     chrome=new CDPClient(ws);
+    if(transport)transport.addEventListener('close',()=>{
+      for(const request of chrome.pending.values())request.reject(Error('Edge pipe closed'));
+      chrome.pending.clear();
+    },{once:true});
     const {product}=await chrome.send('Browser.getVersion');
     if(identify) {
       await identify(chrome,product);
@@ -1356,7 +1360,7 @@ export function prepareReaderProof(env) {
   env.THREADWARP_PROOF_DIR=dir;
 }
 function run(kit,edge) {
-  const browserEnv=edge?hostedEdgeEnvironment(kit):{CHROME_BIN:resolveTestShell()};
+  const browserEnv=edge?signedEdgeEnvironment(kit):{CHROME_BIN:resolveTestShell()};
   const work=fs.mkdtempSync(join(edge?browserEnv.RUNNER_TEMP:fs.realpathSync(tmpdir()),'tw-'));
   try {
     const home=join(work,'home'),temp=join(work,'temp'),copy=join(work,'中文 目录');

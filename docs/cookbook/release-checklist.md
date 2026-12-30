@@ -81,7 +81,7 @@ git rev-parse HEAD
 
 核对该提交的 **Verify ThreadWarp**，确认 Ubuntu 两个 Node 版本和 Windows 作业均通过。
 
-Windows 检查 Ubuntu 产出的三包与清单。核对 `win32` 六组用例、运行时签名、命令行启停、选取和取消、双页刷新、进度恢复、下载取消与重试、简报与草稿下载、模型和页面外部请求为零、每个已登记 Windows 旧版的 CLI 升级与恢复。比对 ZIP 摘要，差异须逐项排查。手动运行时另核对两包系统保存回执。按[Windows 预览说明](windows-preview.md)单独记录宿主结果。
+Windows 检查 Ubuntu 产出的三包与清单。核对 `win32` 六组用例、运行时签名、命令行启停、选取和取消、双页刷新、进度恢复、下载取消与重试、简报与草稿下载、模型和页面外部请求为零、每个已登记 Windows 旧版的 CLI 升级与恢复。比对 ZIP 摘要，差异须逐项排查。手动运行时另核对两包的 `nativeSaveAs` 和 `edgeReader` 回执。按[Windows 预览说明](windows-preview.md)单独记录宿主结果。
 
 确认提交与验收源码一致后在干净工作树创建带注释标签。
 

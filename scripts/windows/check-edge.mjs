@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import {createServer} from 'node:net';
 import {homedir,tmpdir} from 'node:os';
 import {dirname,isAbsolute,join} from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {freshProfile} from '../test-shell.cjs';
 
@@ -37,12 +36,18 @@ export function hostedEdgeEnvironment(kit) {
   return {...hosted,RUNNER_TEMP:base};
 }
 
-function installedEdge() {
-  const {RUNNER_TEMP}=hostedEdgeEnvironment();
-  assert.equal(dirname(process.cwd()),RUNNER_TEMP);
+function systemEdgePath() {
   const bin=installed.find(path=>fs.existsSync(path));
   assert(bin && fs.realpathSync.native(bin).toLowerCase()===bin.toLowerCase() &&
     fs.lstatSync(bin).isFile(),'Missing system installation of Microsoft Edge');
+  return bin;
+}
+
+// Verify the publisher in the hosted runner's PowerShell environment. The
+// reader receives a version and digest, never a browser path or runner profile.
+export function signedEdgeEnvironment(kit) {
+  const env=hostedEdgeEnvironment(kit);
+  const bin=systemEdgePath();
   const inspect=String.raw`
     $ErrorActionPreference = 'Stop'
     $sig = Get-AuthenticodeSignature -LiteralPath $env:TW_BINARY
@@ -52,25 +57,72 @@ function installedEdge() {
     $version = $info.FileMajorPart,$info.FileMinorPart,$info.FileBuildPart,$info.FilePrivatePart -join '.'
     @{version=$version; sha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $env:TW_BINARY).Hash} | ConvertTo-Json -Compress
   `;
-  const powershell=String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`;
+  const powershell=String.raw`C:\Program Files\PowerShell\7\pwsh.exe`;
   const {version,sha256}=JSON.parse(execFileSync(powershell,['-NoProfile','-NonInteractive','-Command',inspect],
-    {env:{...process.env,TW_BINARY:bin},encoding:'utf8',windowsHide:true,timeout:30000,stdio:'pipe'}));
+    {env:{...process.env,TW_BINARY:bin},encoding:'utf8',windowsHide:true,timeout:90000,stdio:'pipe'}));
   assert.match(version,/^\d+(\.\d+){3}$/);
   assert.match(sha256,/^[0-9A-F]{64}$/);
-  return {bin,version,sha256:sha256.toLowerCase()};
+  // Keep the same minimum Windows environment used by the native Save As test.
+  for(const key of ['SystemDrive','ProgramFiles','ProgramFiles(x86)','ProgramData',
+      'CommonProgramFiles','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS']) {
+    if(process.env[key])env[key]=process.env[key];
+  }
+  return {...env,TW_EDGE_VERSION:version,TW_EDGE_SHA256:sha256.toLowerCase()};
 }
 
-function endpoint(text) {
-  const m=/^([1-9]\d{0,4})\r?\n(\/devtools\/browser\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\r?\n?$/i.exec(text);
-  assert(m && +m[1]<=65535,'Unexpected Edge debugging endpoint');
-  return 'ws://127.0.0.1:'+m[1]+m[2];
+// Chromium's standard pipe transport is private to the child we just started.
+// Each UTF-8 JSON message ends in NUL. Buffer partial frames, including split
+// multibyte characters, without opening a second listening socket.
+function edgePipe(proc) {
+  const input=proc.stdio[3],output=proc.stdio[4];
+  const events=new EventTarget();
+  let pending='';
+  output.setEncoding('utf8');
+  output.on('data',chunk=>{
+    const frames=(pending+chunk).split('\0');
+    pending=frames.pop();
+    for(const data of frames)events.dispatchEvent(new MessageEvent('message',{data}));
+  });
+  let closed=false;
+  function end() {
+    if(closed)return;
+    closed=true;
+    input.destroy();
+    output.destroy();
+    events.dispatchEvent(new Event('close'));
+  }
+  input.once('error',end);
+  output.once('error',end);
+  output.once('end',end);
+  proc.once('exit',end);
+  events.send=data=>{
+    if(closed)throw Error('Edge pipe closed');
+    input.write(data+'\0');
+  };
+  events.close=end;
+  return events;
 }
 
 export function hostedEdge() {
   assert.equal(homedir(),join(process.cwd(),'home'));
   assert.equal(tmpdir(),join(process.cwd(),'temp'));
   assert.equal(process.env.RECAP_DISABLE_OS_CLIPBOARD,'1');
-  const {bin,version,sha256}=installedEdge();
+  const {RUNNER_TEMP}=hostedEdgeEnvironment();
+  assert.equal(dirname(process.cwd()),RUNNER_TEMP);
+  const bin=systemEdgePath();
+  const {TW_EDGE_VERSION:version,TW_EDGE_SHA256:sha256}=process.env;
+  assert.match(version,/^\d+(\.\d+){3}$/);
+  assert.match(sha256,/^[0-9a-f]{64}$/);
+  // Match Windows' profile layout without inheriting the runner's browser
+  // settings. Only Edge gets native locale defaults and the system PATH.
+  const env={...process.env,PATH:join(process.env.SystemRoot,'System32'),
+    APPDATA:join(homedir(),'AppData','Roaming'),LOCALAPPDATA:join(homedir(),'AppData','Local')};
+  delete env.TZ;
+  delete env.LANG;
+  for(const path of [env.APPDATA,env.LOCALAPPDATA])fs.mkdirSync(path,{recursive:true});
+  for(const folder of ['Desktop','Documents','Downloads','Pictures','Music','Videos','Links','Favorites']) {
+    fs.mkdirSync(join(homedir(),folder),{recursive:true});
+  }
   return async dir=>{
     assert.equal(dirname(dir),tmpdir());
     const profile=freshProfile(dir),profileArg='--user-data-dir='+profile;
@@ -82,40 +134,36 @@ export function hostedEdge() {
     await once(sink,'listening');
     let proc;
     try {
-      proc=spawn(bin,['--headless=new','--enable-automation',profileArg,'--remote-debugging-address=127.0.0.1',
-        '--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--disable-extensions',
+      proc=spawn(bin,['--headless','--enable-automation','--enable-logging=stderr',profileArg,'--remote-debugging-pipe',
+        '--no-service-autorun','--disable-edgeupdater','--disable-breakpad','--disable-field-trial-config',
+        '--disable-component-extensions-with-background-pages','--disable-updater-scheduler','--disable-back-forward-cache',
+        '--disable-features=OptimizationHints,NetworkTimeServiceQuerying,MediaRouter,PreconnectToSearch',
+        '--optimization-guide-performance-class=8','--password-store=basic',
+        '--no-first-run','--no-default-browser-check','--disable-extensions',
+        '--disable-background-timer-throttling','--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
         '--disable-sync','--disable-component-update','--disable-default-apps','--disable-background-networking',
         '--disable-gpu','--disable-quic','--metrics-recording-only','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
-        '--proxy-server=http://127.0.0.1:'+sink.address().port,'--proxy-bypass-list=127.0.0.1','about:blank'],
-        {stdio:'ignore',windowsHide:true});
-      const guard=setTimeout(()=>proc.kill(),60000);
+        '--proxy-server=http://127.0.0.1:'+sink.address().port,'--proxy-bypass-list=127.0.0.1','--no-startup-window'],
+        {env,stdio:['ignore','pipe','pipe','pipe','pipe'],windowsHide:true});
+      proc.stdout.resume();
+      proc.stderr.resume();
+      const guard=setTimeout(()=>proc.kill(),45000);
       proc.once('close',()=>{clearTimeout(guard);sink.close();});
       await once(proc,'spawn');
-      const portFile=join(profile,'DevToolsActivePort');
-      for(let i=0;i<400;i++) {
-        assert(proc.exitCode===null && proc.signalCode===null,'Edge exited before startup');
-        if(fs.existsSync(portFile)) {
-          assert(fs.lstatSync(portFile).isFile());
-          const text=fs.readFileSync(portFile,'utf8');
-          if(text.includes('/devtools/browser/')) {
-            const browserWsUrl=endpoint(text);
-            async function identify(cdp,product) {
-              const {processInfo}=await cdp.send('SystemInfo.getProcessInfo');
-              assert.deepEqual(processInfo.filter(p=>p.type==='browser').map(p=>p.id),[proc.pid]);
-              const {arguments:args}=await cdp.send('Browser.getBrowserCommandLine');
-              assert(args.includes(profileArg) && args.includes('--headless=new'));
-              // Some headless releases report the Chromium engine in product.
-              // Check the process and signed executable, never rely on UA alone.
-              assert.match(product,/^(?:Headless)?(?:Edg(?:e)?|Chrome)\/\d+(\.\d+){3}$/);
-              assert.equal(product.split('/')[1].split('.')[0],version.split('.')[0]);
-              console.log(JSON.stringify({checkedProcess:true,version,sha256,product}));
-            }
-            return {proc,browserWsUrl,identify};
-          }
-        }
-        await delay(50);
+      async function identify(cdp,product) {
+        const {processInfo}=await cdp.send('SystemInfo.getProcessInfo');
+        assert.deepEqual(processInfo.filter(p=>p.type==='browser').map(p=>p.id),[proc.pid]);
+        const {arguments:args}=await cdp.send('Browser.getBrowserCommandLine');
+        assert([profileArg,'--headless','--no-startup-window','--remote-debugging-pipe'].every(flag=>args.includes(flag)));
+        // Some headless releases report the Chromium engine in product.
+        // Check the process and signed executable, never rely on UA alone.
+        assert.match(product,/^(?:Headless)?(?:Edg(?:e)?|Chrome)\/\d+(\.\d+){3}$/);
+        assert.equal(product.split('/')[1].split('.')[0],version.split('.')[0]);
+        clearTimeout(guard);
+        console.log(JSON.stringify({checkedProcess:true,version,sha256,product}));
       }
-      throw Error('Edge did not report a local debugging endpoint');
+      return {proc,transport:edgePipe(proc),identify};
     } catch(error) {
       if(proc?.pid && proc.exitCode===null)proc.kill();
       if(!proc)sink.close();
@@ -134,8 +182,12 @@ function run(kit,portable) {
       {env:{...process.env,THREADWARP_PROOF_DIR:''},encoding:'utf8',stdio:'pipe',windowsHide:true,timeout:255000});
   } catch(error) {
     // Do not print temporary URLs, file paths or the inner test transcript.
-    const where=String(error.stderr).match(/check-(?:launchers|portable|progress|edge)\.mjs:\d+:\d+/)?.[0];
-    throw Error('Edge '+(portable?'portable':'kit')+' failed at '+(where || error.code || 'startup'));
+    const output=String(error.stderr);
+    const where=output.match(/(?:check-(?:launchers|portable|progress|edge)\.mjs|test-shell\.cjs):\d+:\d+/g);
+    const kind=output.match(/\b(?:ERR_[A-Z_]+|ETIMEDOUT|EACCES|ENOENT|EBUSY|EPERM|ENOTEMPTY|ECONNRESET)\b/)?.[0];
+    const checked=String(error.stdout).split(/\r?\n/).filter(line=>line.startsWith('{"checkedProcess":true')).length;
+    throw Error('Edge '+(portable?'portable':'kit')+' after '+checked+' starts: '+(kind || 'check failed')+
+      ' at '+(where?.slice(0,5).join(', ') || error.code || 'startup'));
   }
   const rows=stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line));
   const get=key=>{

@@ -9,7 +9,7 @@ import {homedir,tmpdir} from 'node:os';
 import {dirname,isAbsolute,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {resolveTestShell} from '../test-shell.cjs';
-import {hostedEdgeEnvironment} from './check-edge.mjs';
+import {hostedEdgeEnvironment,signedEdgeEnvironment} from './check-edge.mjs';
 import {prepareReaderProof,testReader} from './check-launchers.mjs';
 
 const script=fileURLToPath(import.meta.url),root=resolve(dirname(script),'../..');
@@ -111,7 +111,7 @@ async function smoke(kit,edge) {
 }
 
 function run(kit,edge) {
-  const browserEnv=edge?hostedEdgeEnvironment(kit):{CHROME_BIN:resolveTestShell()};
+  const browserEnv=edge?signedEdgeEnvironment(kit):{CHROME_BIN:resolveTestShell()};
   verify(kit);
   const work=fs.mkdtempSync(join(edge?browserEnv.RUNNER_TEMP:fs.realpathSync(tmpdir()),'tw-portable-'));
   try {
