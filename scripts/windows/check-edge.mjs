@@ -45,7 +45,7 @@ function systemEdgePath() {
 }
 
 // Verify the publisher in the hosted runner's PowerShell environment. The
-// reader gets only two additional values, never a path or the runner profile.
+// reader receives a version and digest, never a browser path or runner profile.
 export function signedEdgeEnvironment(kit) {
   const env=hostedEdgeEnvironment(kit);
   const bin=systemEdgePath();
@@ -63,6 +63,11 @@ export function signedEdgeEnvironment(kit) {
     {env:{...process.env,TW_BINARY:bin},encoding:'utf8',windowsHide:true,timeout:90000,stdio:'pipe'}));
   assert.match(version,/^\d+(\.\d+){3}$/);
   assert.match(sha256,/^[0-9A-F]{64}$/);
+  // Keep the same minimum Windows environment used by the native Save As test.
+  for(const key of ['SystemDrive','ProgramFiles','ProgramFiles(x86)','ProgramData',
+      'CommonProgramFiles','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS']) {
+    if(process.env[key])env[key]=process.env[key];
+  }
   return {...env,TW_EDGE_VERSION:version,TW_EDGE_SHA256:sha256.toLowerCase()};
 }
 
@@ -82,6 +87,9 @@ export function hostedEdge() {
   const {TW_EDGE_VERSION:version,TW_EDGE_SHA256:sha256}=process.env;
   assert.match(version,/^\d+(\.\d+){3}$/);
   assert.match(sha256,/^[0-9a-f]{64}$/);
+  for(const folder of ['Desktop','Documents','Downloads','Pictures','Music','Videos','Links','Favorites']) {
+    fs.mkdirSync(join(homedir(),folder),{recursive:true});
+  }
   return async dir=>{
     assert.equal(dirname(dir),tmpdir());
     const profile=freshProfile(dir),profileArg='--user-data-dir='+profile;
@@ -98,7 +106,12 @@ export function hostedEdge() {
         '--disable-sync','--disable-component-update','--disable-default-apps','--disable-background-networking',
         '--disable-gpu','--disable-quic','--metrics-recording-only','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
         '--proxy-server=http://127.0.0.1:'+sink.address().port,'--proxy-bypass-list=127.0.0.1','about:blank'],
-        {stdio:'ignore',windowsHide:true});
+        {stdio:['ignore','ignore','pipe'],windowsHide:true});
+      let logs=0,listening=false;
+      proc.stderr.on('data',chunk=>{
+        logs+=chunk.length;
+        if(chunk.includes('DevTools listening'))listening=true;
+      });
       const guard=setTimeout(()=>proc.kill(),60000);
       proc.once('close',()=>{clearTimeout(guard);sink.close();});
       await once(proc,'spawn');
@@ -126,7 +139,9 @@ export function hostedEdge() {
         }
         await delay(50);
       }
-      throw Error('Edge did not report a local debugging endpoint');
+      const flags=[logs>0,listening,fs.existsSync(join(profile,'Default')),
+        fs.existsSync(join(profile,'Local State')),fs.existsSync(portFile)].map(Number);
+      throw Error('EDGE_START_'+flags.join(''));
     } catch(error) {
       if(proc?.pid && proc.exitCode===null)proc.kill();
       if(!proc)sink.close();
@@ -147,7 +162,7 @@ function run(kit,portable) {
     // Do not print temporary URLs, file paths or the inner test transcript.
     const output=String(error.stderr);
     const where=output.match(/(?:check-(?:launchers|portable|progress|edge)\.mjs|test-shell\.cjs):\d+:\d+/g);
-    const kind=output.match(/\b(?:ERR_[A-Z_]+|ETIMEDOUT|EACCES|ENOENT|EBUSY|EPERM|ENOTEMPTY|ECONNRESET)\b/)?.[0];
+    const kind=output.match(/\b(?:EDGE_START_[01]{5}|ERR_[A-Z_]+|ETIMEDOUT|EACCES|ENOENT|EBUSY|EPERM|ENOTEMPTY|ECONNRESET)\b/)?.[0];
     const checked=String(error.stdout).split(/\r?\n/).filter(line=>line.startsWith('{"checkedProcess":true')).length;
     throw Error('Edge '+(portable?'portable':'kit')+' after '+checked+' starts: '+(kind || 'check failed')+
       ' at '+(where?.slice(0,5).join(', ') || error.code || 'startup'));
