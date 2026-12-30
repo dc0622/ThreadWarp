@@ -161,6 +161,7 @@ async function stepMatch(direction, localGroup = null) {
     readBoundConversationId()===boundConvId && state.view==='chat' && !smart.results &&
     !$('drawer').open && !smart.source && state.searchHits.get(turn)?.[side]===hit;
   const atStart=smart.readRevision, position=window.scrollY;
+  let scrolled=false;
   if (occurrence==='last' && !hit.hitCountCapped) occurrence=hit.hitCount;
   if (occurrence!==hit.occurrence) {
     const params = new URLSearchParams({conversationId:boundConvId,search:query,fingerprint:recap.fingerprint,
@@ -171,6 +172,9 @@ async function stepMatch(direction, localGroup = null) {
       const next = result.hits?.[0];
       if (!next || next.turnIndex!==turn || next.speaker!==side ||
           (occurrence!=='last' && next.occurrence!==occurrence)) throw Error('该处原文已变化，请刷新复盘。');
+      // Read the scroll position before our redraw. A shorter excerpt can
+      // clamp scrollY at the bottom even when the reader did not move.
+      scrolled=Math.abs(window.scrollY-position)>2;
       state.searchHits.get(turn)[side]=next;
       retainPlace();
     } catch (error) {
@@ -183,7 +187,7 @@ async function stepMatch(direction, localGroup = null) {
   currentMatch=key;
   for (const el of $('content').querySelectorAll('[data-hit][aria-current]')) el.removeAttribute('aria-current');
   target.setAttribute('aria-current','true');
-  if (smart.readRevision!==atStart || Math.abs(window.scrollY-position)>2 || smart.panel) return;
+  if (smart.readRevision!==atStart || scrolled || smart.panel) return;
   const focus = localGroup ? target.querySelector('[data-occurrence="'+direction+'"]') : target.querySelector('.search-hit');
   focus?.focus({preventScroll:true});
   target.querySelector('mark')?.scrollIntoView({block:'nearest',behavior:'instant'});

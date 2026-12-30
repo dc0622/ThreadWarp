@@ -699,11 +699,29 @@ async function runBrowser(launch,{url,origin,id,refresh,example,checkpoints},lon
       assert(await js("document.activeElement.id==='turn-6' && document.querySelectorAll('.turn').length===7 && !document.querySelector('#search-input').value"));
       assert(Math.abs(await js("document.querySelector('#turn-6').getBoundingClientRect().top")-before)<=1);
       assert.equal(routes.length,submitted);
+      // A shorter second excerpt can reduce the page height while already at
+      // the bottom. The resulting scroll clamp must not cancel Shift+F3.
+      await size(960,600);
+      await key('f','KeyF',70,2);
+      await send('Input.insertText',{text:'刷新'});
+      await wait("document.querySelector('#turn-2 .ai .search-hit mark')");
+      await key('Escape','Escape',27);
+      await js('window.scrollTo({top:document.documentElement.scrollHeight,behavior:"instant"})');
+      await frames();
+      assert(await js('scrollY>0 && scrollY+innerHeight>=document.documentElement.scrollHeight'));
+      await key('F3','F3',114,8);
+      await wait("document.querySelector('#turn-2 .ai .hit-group[aria-current=true] [role=status]')?.textContent==='第 2 处'");
+      assert(await js("document.activeElement.matches('#turn-2 .ai .search-hit')"),'Shift+F3 should focus the shorter excerpt');
+      await key('Enter','Enter',13);
+      await wait("document.querySelector('#drawer[open] #drawer-body mark')?.textContent==='刷新'");
+      await key('Escape','Escape',27);
+      await key('Escape','Escape',27);
+      await size(280);
       await checkReaderDeadline('Preview.cmd');
       assert(!routes.includes('/api/assist') && !routes.includes('/api/copy'));
       assert.deepEqual(errors,[]);
       assert.deepEqual(external,[]);
-      console.log(JSON.stringify({previewTurns:7,fileHelp:true,selectablePaths:2,keyboardTools:true,keywordTurn:6,findReturn:6,externalRequests:external.length}));
+      console.log(JSON.stringify({previewTurns:7,fileHelp:true,selectablePaths:2,keyboardTools:true,keywordTurn:6,findReturn:6,lastMatchFocused:true,externalRequests:external.length}));
       return;
     }
     if(refresh) {
