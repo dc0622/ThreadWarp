@@ -1110,7 +1110,9 @@ function installFeatures() {
           state.tier = tiers[k];
           try { localStorage.setItem('recap:tier:v1', state.tier); } catch {}
           e.preventDefault();
+          const restore=captureReaderTarget();
           retainPlace();
+          restore?.();
         }
       }
     }

@@ -182,6 +182,39 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
     assert.equal(await js('document.activeElement.id'),'refresh-file');
     assert.equal(await js("document.querySelector('#refresh-result').hasAttribute('data-failed')"),fail);
   };
+  // Only hold delivery of the real response. Help keeps focus while open,
+  // but its Escape key must return to the same card after a refresh.
+  const resumeDuringSync=async(turn,total,help=false)=>{
+    const before=count();
+    await js(`(()=>{
+      const get=window.sidecar.fetch;
+      window.sidecar.fetch=async(path,options)=>{
+        const reply=await get(path,options);
+        if(path==='/api/refresh'){
+          window.sidecar.fetch=get;
+          await new Promise(resolve=>window.resumeResponse=resolve);
+        }
+        return reply;
+      };
+    })()`);
+    await click('#refresh-file');
+    await wait("window.resumeResponse && document.querySelector('#refresh-file[aria-busy=true]')");
+    await key('r','KeyR',82);
+    await wait("document.activeElement.id==='turn-"+turn+"' && document.getElementById('turn-counter').innerText==='"+turn+"/"+total+"'");
+    if (help) {
+      await key('?','Slash',191,8);
+      await wait("document.activeElement.matches('#shortcuts-help summary')");
+    }
+    await js("window.resumeResponse();delete window.resumeResponse;true");
+    await wait("document.querySelector('#refresh-file[aria-busy=false]') && document.querySelector('#refresh-result').textContent.includes('已同步另一页面的快照')");
+    if (help) {
+      assert(await js("document.activeElement.matches('#shortcuts-help summary')"));
+      await key('Escape','Escape',27);
+    }
+    assert.equal(await js('document.activeElement.id'),'turn-'+turn);
+    assert.equal(count(),before+1);
+    assert(!await js("document.querySelector('#refresh-result').hasAttribute('data-failed')"));
+  };
   const find=async text=>{
     await key('f','KeyF',70,2);
     await wait("document.activeElement.id==='search-input'");
@@ -287,8 +320,12 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   await find(quote.replace('190','160'));
   await click('#drawer-close');
   await switchTab(first);
-  await refresh('已同步另一页面的快照');
+  await resumeDuringSync(6,7,true);
   await marked(5,8);
+  await key('p','KeyP',80);
+  assert.deepEqual(await js("[...document.querySelectorAll('#content [data-pin][aria-pressed=true]')].map(b=>+b.dataset.pin)"),[6]);
+  await key('p','KeyP',80);
+  assert(!await js("document.querySelector('#content [data-pin][aria-pressed=true]')"));
   const shorter=encode(rows.slice(0,6));
   fs.writeFileSync(file,shorter);
   await refresh('日志缩短到 3 轮');
@@ -393,26 +430,20 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   await switchTab(next);
   await size(1440,1200);
   await marked(4,8);
-  await js(`(()=>{
-    const get=window.sidecar.fetch;
-    window.sidecar.fetch=async(path,options)=>{
-      const reply=await get(path,options);
-      if(path==='/api/refresh'){
-        window.sidecar.fetch=get;
-        await new Promise(resolve=>window.resumeResponse=resolve);
-      }
-      return reply;
-    };
-  })()`);
-  await click('#refresh-file');
-  await wait("window.resumeResponse && document.querySelector('#refresh-file[aria-busy=true]')");
-  await key('r','KeyR',82);
-  await wait("document.activeElement.id==='turn-5' && document.getElementById('turn-counter').innerText==='5/8'");
-  await js("window.resumeResponse();true");
-  await wait("document.querySelector('#refresh-file[aria-busy=false]') && document.querySelector('#refresh-result').textContent.includes('已同步另一页面')");
-  assert.equal(await js('document.activeElement.id'),'turn-5');
+  await resumeDuringSync(5,8);
   await key('p','KeyP',80);
   assert.deepEqual(await js("[...document.querySelectorAll('#content [data-pin][aria-pressed=true]')].map(b=>+b.dataset.pin)"),[2,5]);
+
+  // Changing summary length redraws the same visible card. Keep the next
+  // keyboard action on that turn, including after reopening shortcut help.
+  await key('3','Digit3',51);
+  assert(await js("document.querySelector('#tier-switch [data-tier=detailed][aria-pressed=true]') && document.activeElement.id==='turn-5'"));
+  await key('?','Slash',191,8);
+  await wait("document.activeElement.matches('#shortcuts-help summary')");
+  await key('Escape','Escape',27);
+  assert.equal(await js('document.activeElement.id'),'turn-5');
+  await key('p','KeyP',80);
+  assert.deepEqual(await js("[...document.querySelectorAll('#content [data-pin][aria-pressed=true]')].map(b=>+b.dataset.pin)"),[2]);
 
   // Disabling Refresh before redirecting focus leaves the keyboard on BODY.
   await js("document.querySelector('#refresh-file').focus();true");
@@ -430,7 +461,7 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
   assert.deepEqual(external,[]);
   assert(!routes.includes('/api/assist'));
   assert.equal(count(),18,'The explicit sync is the only additional refresh');
-  console.log(JSON.stringify({refreshTabs:2,resumeTarget:5,manualRequests:count(),bookmark:[7,6,5,3,0],secondTabBookmark:4,
+  console.log(JSON.stringify({refreshTabs:2,resumeTarget:5,helpReturnTarget:6,tierTarget:5,manualRequests:count(),bookmark:[7,6,5,3,0],secondTabBookmark:4,
     staleCopyBlocked:true,searchUpdated:true,focusRetained:true,drawerFocus:true,externalRequests:external.length}));
 }
 

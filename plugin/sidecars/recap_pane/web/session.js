@@ -191,12 +191,16 @@ function revisionMessage(previous,next,resynced) {
   return prefix+description+(addition?'，'+addition:'')+'。';
 }
 
-// A keyboard jump may finish while a slow file refresh is in flight.
+// A file refresh or a keyboard change of summary length replaces the cards.
 // Rebind only the same visible card or its mark button. A removed or edited
 // row, a manual scroll and a change of view must cancel the old target.
-function readerTargetBeforeRefresh(previous,next) {
-  const n=smart.readingTarget, owner=document.activeElement;
-  if (!n || state.query || smart.panel || smart.source || state.view!=='chat') return;
+function captureReaderTarget(next=state.recap) {
+  const previous=state.recap, n=smart.readingTarget;
+  if (!previous || !n || state.query || smart.source || state.view!=='chat') return;
+  // While shortcut help is open, rebind the return target without taking focus.
+  const help=smart.panel==='export' && $('shortcuts-help').open;
+  if (smart.panel && !help) return;
+  const owner=help ? smart.panelOwner : document.activeElement;
   const card=$('turn-'+n), old=previous.turnSummaries[n-1], now=next.turnSummaries[n-1];
   if (!card?.contains(owner) || !old?.turnFingerprint || !old.prefixHash ||
       old.turnFingerprint!==now?.turnFingerprint || old.prefixHash!==now.prefixHash) return;
@@ -210,13 +214,15 @@ function readerTargetBeforeRefresh(previous,next) {
   return ()=>{
     const replacement=$('turn-'+n);
     const target=control?replacement?.querySelector(control):replacement;
-    if (!visible(target) || document.activeElement!==document.body) {
+    const interrupted=help ? smart.panelOwner!==owner : document.activeElement!==document.body;
+    if (!visible(target) || interrupted) {
       smart.readingTarget=0;
       return;
     }
     if (!control) target.tabIndex=-1;
     if (card.classList.contains('kbd-focus')) replacement.classList.add('kbd-focus');
-    target.focus({preventScroll:true});
+    if (help) smart.panelOwner=target;
+    else target.focus({preventScroll:true});
   };
 }
 
@@ -228,7 +234,7 @@ function applyRecap(data,reloadFile) {
     fileFeedback('文件内容没有变化。');
     return;
   }
-  const restore=reloadFile && changed && readerTargetBeforeRefresh(previous,recap);
+  const restore=reloadFile && changed && captureReaderTarget(recap);
   if (changed) {
     resetSource();
     state.readUndo=null;
