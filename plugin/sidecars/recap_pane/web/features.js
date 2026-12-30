@@ -296,14 +296,10 @@ function switchSearch(mode) {
   if (state.query || q || state.view!=='chat') smart.readingTarget=0;
   leaveSearch();
   smart.mode=mode;
-  if (mode==='smart') {
-    state.searchSpeaker='all';
-    state.matchCase=false;
-  }
+  if (mode==='smart') resetSearchOptions();
   syncSearchMode();
-  state.query=q;
   if (mode==='smart') state.view='chat';
-  searchOriginals(true);
+  refreshQuery({query:q,reveal:true});
   render();
   $('search-input').focus({preventScroll:true});
 }
@@ -809,10 +805,9 @@ async function startJob(action,focus=0,sinceTurn=0,selection=null) {
   smart.results=null;smart.searchBack=null;smart.pausedSearch=null;
   state.view='chat';
   if (!focus) {
-    smart.pendingOnly=false;state.query='';state.sinceBookmark=sinceTurn>0;
+    smart.pendingOnly=false;state.sinceBookmark=sinceTurn>0;
     if (sinceTurn || selection) state.chatFilter='all';
-    if (action!=='search') $('search-input').value='';
-    searchOriginals();
+    discardQuery({keepInput:action==='search'});
   }
   setPanel('');
   if (!focus) window.scrollTo(0,0);
@@ -1050,7 +1045,7 @@ function installFeatures() {
                  state.query && state.view==='chat' && smart.mode==='literal' && !smart.pendingOnly && !smart.results &&
                  state.boundConvId===readBoundConversationId()) {
         e.preventDefault();
-        clearLiteralQuery();
+        exitFind();
       }
     } else if ((e.metaKey||e.ctrlKey) && !e.altKey && !e.shiftKey && k==='f' && !$('drawer').open) {
       e.preventDefault(); setPanel('search');

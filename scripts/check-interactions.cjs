@@ -412,7 +412,8 @@ async function run() {
       await ranking();
       await js("window.scrollTo({top:document.body.scrollHeight,behavior:'instant'})");
       await frames();
-      const read=()=>js("({text:document.querySelector('.matches').innerText,top:window.scrollY,notice:document.querySelector('#ai-notice').innerText})");
+      const read=()=>js(`({text:document.querySelector('.matches').innerText,top:window.scrollY,
+        notice:document.querySelector('#ai-notice').innerText,input:document.querySelector('#search-input').value})`);
       const before=await read(), submitted=searches.length;
       await click('.matches .match:last-of-type [data-jump-turn]');
       await delay(850);
@@ -422,7 +423,7 @@ async function run() {
       await frames();
       const after=await read(), restored=await snapshot();
       check('窄窗看这轮可原位返回完整排序和来源，不重复提交或遮挡标题',
-        before.top>0 && before.text.includes('本地相似结果') && before.text.includes('第 02 轮') &&
+        before.top>0 && before.input==='索引' && before.text.includes('本地相似结果') && before.text.includes('第 02 轮') &&
         allTurns(card) && card.counter==='2/5' && layout.overflow<=0 && layout.bar<=layout.turn &&
         submitted>start && searches.length===submitted && searches.slice(start).includes('local') &&
         after.top===before.top && after.text===before.text && after.notice===before.notice && restored.input==='索引',
@@ -572,6 +573,67 @@ async function run() {
         Math.abs(after.lastTop-before.lastTop)<=1 && await js("document.activeElement.id==='turn-4'"),
         {before,label,after});
     },780,1000);
+    const searchOptions=()=>js(`({
+      speaker:document.querySelector('#search-speaker').value,
+      sensitive:document.querySelector('#match-case').getAttribute('aria-pressed')==='true'
+    })`);
+    async function selectSpeaker(side) {
+      await js("document.querySelector('#search-speaker').focus()");
+      const label=side==='user'?'我':'A';
+      await send('Input.dispatchKeyEvent',{type:'char',key:label,text:label,unmodifiedText:label});
+    }
+    async function exactBySpeaker(side) {
+      await click('#rail [data-panel=search]');
+      await click('[data-match=literal]');
+      await click('#match-case');
+      await selectSpeaker(side);
+      await wait("document.querySelector('#search-speaker').value==='"+side+"'");
+      await typeOver('#search-input','索引');
+    }
+    await scenario('搜索期间切换阅读目标',async()=>{
+      hold={match:data=>data.search==='索引' && data.speaker==='assistant' && data.matchCase==='1'};
+      await exactBySpeaker('assistant');
+      await until(()=>hold.event,'未收到限定 AI 回复的精确查找');
+      await latest();
+      const response=await release({aborted:true});
+      await wait(`document.activeElement.id==='turn-5' && document.querySelector('#turn-counter').textContent==='5/5' &&
+        document.querySelector('#turn-5').getBoundingClientRect().top<innerHeight`);
+      const card=await snapshot();
+      await click('#rail [data-panel=search]');
+      const kept=await searchOptions();
+      await typeOver('#search-input','索引');
+      await wait("document.querySelector('#turn-2 .ai .search-hit mark')");
+      const sides=await js("Array.from(document.querySelectorAll('.hit-group'),g=>g.dataset.side)");
+      check('跳到末轮取消旧词的原文请求，下一次仍按原发言方和大小写查找',
+        allTurns(card) && card.lastVisible && kept.speaker==='assistant' && kept.sensitive &&
+        sides.join()==='assistant',{card,response,kept,sides});
+      await click('#tool-panel [data-action=reset-filters]');
+      await frames();
+      const reset=await snapshot();
+      await click('#rail [data-panel=search]');
+      const cleared=await searchOptions();
+      await typeOver('#search-input','pdf');
+      await wait("document.querySelector('#turn-4 .ai .search-hit mark')?.textContent==='PDF'");
+      check('清除搜索与筛选同时复位发言方和大小写，下一次可匹配大写原话',
+        allTurns(reset) && cleared.speaker==='all' && !cleared.sensitive,{reset,cleared});
+    });
+    await scenario('搜索视图往返',async()=>{
+      await exactBySpeaker('user');
+      await wait("document.querySelector('#turn-2 .mine .search-hit mark') && document.querySelector('[data-action=back-to-reading]')");
+      await readingKey('F3');
+      const before=await currentHit(), count=searches.length;
+      await click('#rail [data-view=decisions]');
+      await click('#rail [data-view=chat]');
+      await wait("document.querySelector('#turn-2 .ai .search-hit mark')");
+      const fresh=await js("!document.querySelector('.hit-group[aria-current],[data-action=back-to-reading]')");
+      await readingKey('F3');
+      const after=await currentHit();
+      await click('#rail [data-panel=search]');
+      const options=await searchOptions(), view=await snapshot();
+      check('跨视图沿用搜索词和大小写，恢复全部发言，F3 从首处开始且不复活旧阅读位置',
+        before==='2-user' && fresh && after==='2-user' && options.speaker==='all' && options.sensitive &&
+        view.input==='索引' && searches.slice(count).join()==='original',{before,fresh,after,options,view});
+    });
     await scenario('按发言方和大小写查找',async()=>{
       await exact('4.6.1');
       const sequence=[];
@@ -585,9 +647,7 @@ async function run() {
         // Use the native select's label type-ahead, allowing Blink to forget
         // the preceding prefix before typing the next option.
         if(side==='assistant') await delay(1100);
-        await js("document.querySelector('#search-speaker').focus()");
-        const label=side==='user'?'我':'A';
-        await send('Input.dispatchKeyEvent',{type:'char',key:label,text:label,unmodifiedText:label});
+        await selectSpeaker(side);
         await wait("document.querySelector('#search-speaker').value==='"+side+"' && document.querySelector('.hit-group[data-side="+side+"] mark')");
         speakers.push(await js("Array.from(document.querySelectorAll('.hit-group'),g=>g.dataset.side)"));
       }
@@ -2540,7 +2600,7 @@ async function run() {
   }
 }
 run().catch(e=>report.errors.push(e.message)).finally(()=>{
-  const expected=150;
+  const expected=153;
   report.passed=!report.errors.length && report.checks.length===expected &&
     new Set(report.checks.map(c=>c.name)).size===expected && report.checks.every(c=>c.ok);
   fs.mkdirSync(path.dirname(output),{recursive:true});

@@ -68,18 +68,34 @@ function restoreReadingPlace(place) {
     card.focus({preventScroll:true});
   }
 }
-function clearLiteralQuery() {
+// Esc and the result bar can return to the original reading position.
+function exitFind() {
   $('search-input').value='';
   filterSearch();
 }
-function searchOriginals(reveal=false) {
+function resetSearchOptions() {
+  state.searchSpeaker='all';
+  state.matchCase=false;
+}
+// Navigation supplies its own destination. A semantic search keeps its
+// input for editing even though it no longer filters the conversation.
+function discardQuery({resetOptions=false,keepInput=false}={}) {
+  if (resetOptions) resetSearchOptions();
+  if (!keepInput) $('search-input').value='';
+  refreshQuery({query:''});
+}
+// Changing the filter retires its original-text lookup and F3 cursor together.
+// View and transcript refreshes use the applied filter even with a draft in the input.
+function refreshQuery({query=state.query,reveal=false}={}) {
+  state.query=query;
+  if (state.view!=='chat') state.searchSpeaker='all';
   clearTimeout(searchTimer);
   searchController?.abort();
   occurrenceController?.abort();
   currentMatch = '';
   state.searchHits.clear();
   state.searchNote = '';
-  const {query, boundConvId, recap, view, searchSpeaker, matchCase} = state;
+  const {boundConvId, recap, view, searchSpeaker, matchCase} = state;
   if (!query || view!=='chat' || smart.mode!=='literal' || recap?.fingerprint!==smart.findPlace?.fingerprint) {
     smart.findPlace=null;
   }
@@ -244,8 +260,7 @@ function filterSearch() {
   smart.pendingOnly=false;
   leaveSearch();
   if (state.query || query) smart.readingTarget=0;
-  state.query=query;
-  searchOriginals(true);
+  refreshQuery({query,reveal:true});
   render();
   if (place) restoreReadingPlace(place);
 }

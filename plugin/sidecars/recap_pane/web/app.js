@@ -600,9 +600,7 @@ function jumpToTurnCard(turnNum, fromResults=false) {
     cancelPendingQuick();
     state.sinceBookmark = false;
   }
-  state.query = '';
-  searchOriginals();
-  $('search-input').value = '';
+  discardQuery();
   if (reusable) {
     closeKeyword();
     $('content').querySelector('.kbd-focus')?.classList.remove('kbd-focus');
@@ -913,8 +911,7 @@ document.addEventListener('click', (e) => {
     smart.pendingOnly=false;
     smart.viewScroll[state.view]=window.scrollY;
     state.view = d.view;
-    if (state.view !== 'chat') state.searchSpeaker = 'all';
-    searchOriginals();
+    refreshQuery();
     render();
     window.scrollTo(0, smart.viewScroll[state.view]||0);
     return;
@@ -925,7 +922,7 @@ document.addEventListener('click', (e) => {
     retainPlace();
     return;
   }
-  if (d.action==='clear-follow-query' || d.action==='back-to-reading') return clearLiteralQuery();
+  if (d.action==='clear-follow-query' || d.action==='back-to-reading') return exitFind();
   if (d.cfilter || d.action==='leave-follow') {
     smart.pendingOnly = false;
     smart.readingTarget = 0;
@@ -986,11 +983,7 @@ document.addEventListener('click', (e) => {
     cancelPendingQuick();
     smart.pendingOnly=false;
     state.chatFilter = 'all';
-    state.searchSpeaker = 'all';
-    state.matchCase = false;
-    state.query = '';
-    searchOriginals();
-    $('search-input').value = '';
+    discardQuery({resetOptions:true});
     state.sinceBookmark = false;
     state.decisionFilter = 'all';
     state.moduleFilter = 'all';

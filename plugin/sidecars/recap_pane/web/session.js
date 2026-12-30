@@ -61,8 +61,6 @@ function resetForSessionSwitch(nextConvId) {
   state.pins.clear();
   state.readUndo=null;
   state.resumeExpanded=false;
-  state.searchSpeaker = 'all';
-  state.matchCase = false;
   resetExport();
   state.boundConvId = nextConvId;
   state.phase = 'boot';
@@ -77,10 +75,8 @@ function resetForSessionSwitch(nextConvId) {
   state.decisionFilter = 'active';
   state.moduleFilter = 'all';
   state.lastCacheNote = '';
-  state.query = '';
-  searchOriginals();
+  discardQuery({resetOptions:true});
   state.links = [];
-  $('search-input').value = '';
   $('turn-find').value = '';
   // Synchronously wipe old session DOM immediately before any async fetch!
   $('banner-slot').innerHTML = '';
@@ -251,7 +247,7 @@ function applyRecap(data,reloadFile) {
   state.phase='ready';
   state.errorText='';
   refreshPins(true);
-  searchOriginals();
+  refreshQuery();
   const feedback=reloadFile ? revisionMessage(previous,recap,data.resynced) : '';
   const {effectiveTurn}=reconcileBookmarkWithRecap(state.boundConvId,recap,feedback);
   state.delta=computeDeltaSinceTurn(recap,effectiveTurn);

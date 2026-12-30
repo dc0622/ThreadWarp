@@ -90,7 +90,10 @@ async function run(){
     const controller=installedVersion=>createUpdates({current,installedVersion,home:fs.realpathSync(dir),lookup:deny,activity:deny,download:deny,install:deny});
     let local=controller();
     const allowed=new Set(['status','poll','check','configure','install','skip','later','shown']);
-    let delayed,expectedFeedMode;
+    let delayed,expectedFeedMode,preferenceRead;
+    chrome.on(sid+':Network.loadingFinished',e=>{
+      if(preferenceRead?.networkId===e.requestId)preferenceRead.finished=true;
+    });
     chrome.on(sid+':Network.loadingFailed',e=>{
       if(delayed?.networkId===e.requestId && e.canceled && e.errorText==='net::ERR_ABORTED')delayed.cancelled=true;
     });
@@ -112,6 +115,10 @@ async function run(){
       if(feed && expectedFeedMode)expected.mode=expectedFeedMode;
       assert.deepEqual(data,expected,'只能携带动作、目标版本或开关');
       requests.push(data);
+      if(mode==='preferences' && (action==='poll' || action==='status')){
+        assert(networkId);
+        preferenceRead={action,networkId,finished:false};
+      }
       if(['preferences','restore','receipt','community'].includes(mode)){
         const result=await local.handle(data);
         if(mode==='community' && action==='configure')enabled=result.enabled;
@@ -151,6 +158,22 @@ async function run(){
       await send('Page.navigate',{url:base+'/?conversationId='+cid+'&case='+name});
       await wait('new URLSearchParams(location.search).get("case")==='+JSON.stringify(name)+' && document.querySelectorAll(".turn").length===5');
       await frames();
+    }
+    // The switch can show a default or a previous value while the new read
+    // is in flight. Let that response reach this page before a click or reload.
+    async function openPreferences(){
+      async function completed(action){
+        for(let i=0;i<200;i++){
+          if(preferenceRead?.action===action && preferenceRead.finished)return frames();
+          await delay(20);
+        }
+        throw Error('未收到当前页面的更新设置响应 '+action);
+      }
+      preferenceRead=null;
+      await open('preferences');
+      await completed('poll');
+      await click('#update-brand');
+      await completed('status');
     }
     await size(378,560);
     await open('standalone');
@@ -349,8 +372,7 @@ async function run(){
     await capture('restored');
     local.dispose();
     local=controller();
-    await open('preferences');
-    await click('#update-brand');
+    await openPreferences();
     await wait('document.getElementById("update-auto").checked');
     await click('#update-auto');
     await wait('!document.getElementById("update-auto").checked && document.getElementById("update-auto").getAttribute("aria-disabled")==="false"');
@@ -358,8 +380,7 @@ async function run(){
     await check('真实控制器已保存关闭自动检查','document.querySelector("#update-card").dataset.state==="idle"');
     local.dispose();
     local=controller();
-    await open('preferences');
-    await click('#update-brand');
+    await openPreferences();
     await wait('document.getElementById("update-auto").getAttribute("aria-disabled")==="false"');
     await check('重建真实控制器并重开网页后仍保留关闭选择','!document.getElementById("update-auto").checked');
     local.dispose();
