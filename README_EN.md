@@ -1,17 +1,14 @@
 <h1 align="center"><img src="plugin/assets/logo.svg" width="38" height="38" alt="" /> ThreadWarp</h1>
 
-<p align="center"><strong>Resume long Antigravity chats</strong></p>
+<p align="center">Resume long Antigravity chats</p>
 
-<p align="center">
-  <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-mac-v0.12.0.zip"><strong>Mac&nbsp;sidebar</strong></a>&emsp;<a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-portable-x64-v0.12.0.zip"><strong>Windows&nbsp;x64&nbsp;reader</strong></a><br />
-  <a href="#try-the-seven-turn-example">Offline&nbsp;demo</a>&ensp;·&ensp;<a href="#install-and-update">Install</a>&ensp;·&ensp;<a href="README.md">中文</a>
-</p>
+<p align="center"><a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-mac-v0.12.0.zip"><strong>Mac</strong></a> · <a href="https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-portable-x64-v0.12.0.zip"><strong>Windows&nbsp;x64</strong></a> · <a href="#try-the-seven-turn-example">Try</a> · <a href="README.md">中文</a></p>
 
 <p align="center"><picture><source media="(max-width: 560px)" srcset="docs/images/workflow-mobile.png" /><img src="docs/images/workflow.png" width="100%" alt="Turn 4 is marked as read. Of the three unread turns, two need follow-up. Turn 6 reports a P99 improvement with production verification still pending." /></picture></p>
 
-In the [seven-turn example](#try-the-seven-turn-example), P99 drops from **1,840 ms to 190 ms**. Click the blue figure and choose [查看原文](docs/images/workflow.png). The very next sentence says the result was still unverified in production.
+**P99 dropped from 1,840 ms to 190 ms. Can we ship?** In the [seven-turn example](#try-the-seven-turn-example), click the blue figure and choose **查看原文**. The next sentence says production testing is still pending.
 
-ThreadWarp reads the current chat or a log you choose. Summaries, exact search, decisions, follow-up drafts and exports run locally without a model. The UI is in Simplified Chinese.
+The [Mac sidebar and Windows preview](#install-and-update) can find quotes, track decisions, draft follow-ups and export handoffs locally. These actions need no model. The UI is in Simplified Chinese.
 
 ## You left at turn 4. What changed?
 
@@ -35,31 +32,6 @@ Mark turn 7 as read while waiting for a reply. When you refresh after the answer
 
 </details>
 
-### When does AI help?
-
-If a single turn covers several questions, choose **复盘这轮** in the Mac pane to group answers by question. Click keywords to check the source. If evidence is missing, the pane flags the match for review or keeps a local excerpt.
-
-**Need just the audit and query performance updates?** Imagine a chat like the seven-turn example.
-
-1. Open **模型 → 自选轮次** and enter `1, 5-7`. You can also start with starred turns (**填入收藏**) or open follow-ups (**填入待跟进**) and edit the numbers.
-2. Turn 7 is still waiting for a reply. Click **只复盘所选 3 轮** to review turns 1, 5 and 6. If you marked turn 4 as read and selected **只看新增**, the same range includes only turns 5 and 6.
-3. Click a turn number to check the original audit or production verification claim. Choose **导出所选** to preview those turns in Markdown.
-4. Choose **查看追问草稿**. The draft also skips turn 7. If several questions are listed, use **选问题** to keep only the production check from turn 6. Drafting runs locally without another model call.
-
-**A few turns still need review?** Choose **选出待复查的 N 轮** to fill in those turn numbers. The list includes partial matches and turns with local excerpts. Edit the list before confirming a new recap. Opening the list sends no request.
-
-**已核对 2/3 轮** means two of the three turns have complete source matches for the current model. A production claim still needs test evidence. A new request can use your quota. The pane shows **未发起模型推理** only when the whole result came from the cache and the run processed zero batches.
-
-| Action | What goes to the model |
-| --- | --- |
-| Selection · 自选轮次 | Selected questions and their final answers |
-| One turn · 复盘这轮 | The current question and reply. Each rerun makes a fresh request |
-| Unread · AI 复盘新增 | Questions and final answers after the reading marker |
-| Full · 显示全部 → AI 复盘 | All visible questions with final answers |
-| Search · AI 语义 | Query plus visible questions, answers and progress across the **whole chat**, including hidden turns |
-
-**只看新增** limits regular, selected and quick recaps. Other filters only change the display. Quick mode changes the recap model independently of the main chat. Batch estimates assume an empty cache. A long reply can take several batches. Stopping cancels future work, though submitted batches may still count against your quota.
-
 ## Try the seven-turn example
 
 **Windows x64**　Extract the [portable reader](https://github.com/dc0622/ThreadWarp/releases/download/v0.12.0/conversation-recap-windows-portable-x64-v0.12.0.zip) and double-click **Preview.cmd**. The runtime is included. No account or plugin setup is required.
@@ -71,6 +43,42 @@ node scripts/preview.mjs
 ```
 
 Open the local URL printed in your terminal. Click **1840 毫秒降到 190 毫秒** to inspect the source. Mark turn 4 as read and try **查看变化** and **2 轮待跟进**. The [sample data](scripts/preview.mjs) stays in a temporary directory. The demo skips personal chats, AI, desktop integration and update checks. Stop with `Ctrl+C`. The server closes after 30 minutes.
+
+## Use AI for the turns you choose
+
+Turn 1 covered audit logs. Turns 5 and 6 investigated a slow query. A few days later, you want the latest on both.
+
+1. In the **Mac sidebar**, open **模型 → 自选轮次**. Enter `1, 5-7`, or start from stars (**填入收藏**) or follow-ups (**填入待跟进**). Turn 7 has no final answer yet, so the pane skips it.
+2. Review the questions and click **只复盘所选 3 轮**. If turn 4 is marked as read and **只看新增** is on, the same input selects only turns 5 and 6.
+3. Click a turn number to check the original. Choose **导出所选 → 查看追问草稿**. If the audit question is resolved, use **选问题** to keep only the production check from turn 6. Copy the local draft or download it as Markdown.
+
+<details>
+<summary><strong>Compare the previews</strong>　Why does 1, 5-7 select three turns in one case and two in the other?</summary>
+
+<p align="center"><img src="docs/images/selection.png" width="318" alt="Turns 1, 5 and 6 are selected. Turn 7 has no final answer." /> <img src="docs/images/selection-unread.png" width="318" alt="With unread only enabled after turn 4, the selection includes just turns 5 and 6." /></p>
+
+The light preview includes turns 1, 5 and 6. Turn 1 is already read, so the dark preview excludes it. Both show the public example before submission. No model was called. The offline reader has no AI features.
+
+</details>
+
+**已核对 2/3 轮** means the current model’s output matched the source text in full for two turns. A production claim still needs test evidence. Choose **选出待复查的 1 轮** to fill in the remaining turn. You can edit the selection before confirming a new request.
+
+<details>
+<summary><strong>Scope and quota</strong>　What goes to the model for each action?</summary>
+
+| Action | What goes to the model |
+| --- | --- |
+| Selection · 自选轮次 | Selected questions and their final answers |
+| One turn · 复盘这轮 | The current question and reply. Each rerun makes a fresh request |
+| Unread · AI 复盘新增 | Questions and final answers after the reading marker |
+| Full · 显示全部 → AI 复盘 | All visible questions with final answers |
+| Search · AI 语义 | Query plus visible questions, answers and progress across the **whole chat**, including hidden turns |
+
+Use **复盘这轮** if one long reply covers several questions. **只看新增** limits regular, selected and quick recaps. Other filters only affect the display. Quick mode changes the recap model independently of your chat.
+
+Batch estimates assume an empty cache. Long replies may take several batches. The pane shows **未发起模型推理** when the entire result came from the cache and no batches ran. New requests use your quota. Submitted batches may count even after you stop.
+
+</details>
 
 ## Find the source and share the result
 
@@ -91,7 +99,7 @@ Press `Tab`, then `Enter` to jump to the toolbar. From turn 6 press `⌘F` or `C
 
 Click the turn counter and enter `T6`, `第 06 轮`, a heading copied from an export such as `### 第 06 轮 ★`, or part of a question. When several turns match, press `Tab` to choose one, then `Enter`.
 
-<p align="center"><img src="docs/images/search.png" width="665" alt="Exact search for 刷新, with the second of two occurrences highlighted" /></p>
+<p align="center"><picture><source media="(max-width: 560px)" srcset="docs/images/search-mobile.png" /><img src="docs/images/search.png" width="665" alt="Exact search for 刷新, with the second of two occurrences highlighted" /></picture></p>
 
 </details>
 
