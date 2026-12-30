@@ -37,12 +37,18 @@ export function hostedEdgeEnvironment(kit) {
   return {...hosted,RUNNER_TEMP:base};
 }
 
-function installedEdge() {
-  const {RUNNER_TEMP}=hostedEdgeEnvironment();
-  assert.equal(dirname(process.cwd()),RUNNER_TEMP);
+function systemEdgePath() {
   const bin=installed.find(path=>fs.existsSync(path));
   assert(bin && fs.realpathSync.native(bin).toLowerCase()===bin.toLowerCase() &&
     fs.lstatSync(bin).isFile(),'Missing system installation of Microsoft Edge');
+  return bin;
+}
+
+// Verify the publisher in the hosted runner's PowerShell environment. The
+// reader gets only two additional values, never a path or the runner profile.
+export function signedEdgeEnvironment(kit) {
+  const env=hostedEdgeEnvironment(kit);
+  const bin=systemEdgePath();
   const inspect=String.raw`
     $ErrorActionPreference = 'Stop'
     $sig = Get-AuthenticodeSignature -LiteralPath $env:TW_BINARY
@@ -52,12 +58,12 @@ function installedEdge() {
     $version = $info.FileMajorPart,$info.FileMinorPart,$info.FileBuildPart,$info.FilePrivatePart -join '.'
     @{version=$version; sha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $env:TW_BINARY).Hash} | ConvertTo-Json -Compress
   `;
-  const powershell=String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`;
+  const powershell=String.raw`C:\Program Files\PowerShell\7\pwsh.exe`;
   const {version,sha256}=JSON.parse(execFileSync(powershell,['-NoProfile','-NonInteractive','-Command',inspect],
-    {env:{...process.env,TW_BINARY:bin},encoding:'utf8',windowsHide:true,timeout:30000,stdio:'pipe'}));
+    {env:{...process.env,TW_BINARY:bin},encoding:'utf8',windowsHide:true,timeout:90000,stdio:'pipe'}));
   assert.match(version,/^\d+(\.\d+){3}$/);
   assert.match(sha256,/^[0-9A-F]{64}$/);
-  return {bin,version,sha256:sha256.toLowerCase()};
+  return {...env,TW_EDGE_VERSION:version,TW_EDGE_SHA256:sha256.toLowerCase()};
 }
 
 function endpoint(text) {
@@ -70,7 +76,12 @@ export function hostedEdge() {
   assert.equal(homedir(),join(process.cwd(),'home'));
   assert.equal(tmpdir(),join(process.cwd(),'temp'));
   assert.equal(process.env.RECAP_DISABLE_OS_CLIPBOARD,'1');
-  const {bin,version,sha256}=installedEdge();
+  const {RUNNER_TEMP}=hostedEdgeEnvironment();
+  assert.equal(dirname(process.cwd()),RUNNER_TEMP);
+  const bin=systemEdgePath();
+  const {TW_EDGE_VERSION:version,TW_EDGE_SHA256:sha256}=process.env;
+  assert.match(version,/^\d+(\.\d+){3}$/);
+  assert.match(sha256,/^[0-9a-f]{64}$/);
   return async dir=>{
     assert.equal(dirname(dir),tmpdir());
     const profile=freshProfile(dir),profileArg='--user-data-dir='+profile;
@@ -134,8 +145,12 @@ function run(kit,portable) {
       {env:{...process.env,THREADWARP_PROOF_DIR:''},encoding:'utf8',stdio:'pipe',windowsHide:true,timeout:255000});
   } catch(error) {
     // Do not print temporary URLs, file paths or the inner test transcript.
-    const where=String(error.stderr).match(/check-(?:launchers|portable|progress|edge)\.mjs:\d+:\d+/)?.[0];
-    throw Error('Edge '+(portable?'portable':'kit')+' failed at '+(where || error.code || 'startup'));
+    const output=String(error.stderr);
+    const where=output.match(/(?:check-(?:launchers|portable|progress|edge)\.mjs|test-shell\.cjs):\d+:\d+/g);
+    const kind=output.match(/\b(?:ERR_[A-Z_]+|ETIMEDOUT|EACCES|ENOENT|EBUSY|EPERM|ENOTEMPTY|ECONNRESET)\b/)?.[0];
+    const checked=String(error.stdout).split(/\r?\n/).filter(line=>line.startsWith('{"checkedProcess":true')).length;
+    throw Error('Edge '+(portable?'portable':'kit')+' after '+checked+' starts: '+(kind || 'check failed')+
+      ' at '+(where?.slice(0,5).join(', ') || error.code || 'startup'));
   }
   const rows=stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line));
   const get=key=>{

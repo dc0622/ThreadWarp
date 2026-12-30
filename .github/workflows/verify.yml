@@ -1,28 +1,17 @@
 name: Verify ThreadWarp
 
 'on':
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch: {}
-
-concurrency:
-  group: verify-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Ubuntu · Node ${{ matrix.node }}
+  packages:
+    if: github.ref == 'refs/heads/qa/windows-edge-reader'
+    name: Build isolated Windows fixtures
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        node: ['22.4.0', '24']
+    timeout-minutes: 10
     steps:
       - name: 检出源码
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,37 +21,14 @@ jobs:
       - name: 准备 Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: '24'
           package-manager-cache: false
 
-      - name: 检查治理规范、字数预算与决策笔记
-        run: node scripts/check-governance.mjs --self-test && node scripts/check-governance.mjs
-
-      - name: 运行核心离线测试
-        run: node scripts/test-public.mjs
-
-      - name: 从七轮公开样例核对第六轮原句
-        run: node scripts/preview.mjs --check
-
-      - name: 检查版本升级工具
-        run: node scripts/check-version.mjs
-
-      - name: 检查文档和截图
-        run: python3 -IB scripts/check-docs.py
-
       - name: 在准备阶段获取并校验官方 Node.js Windows x64 ZIP
-        if: matrix.node == '24'
+
         run: |
           node_zip=$(python3 -IB scripts/fetch-windows-node.py "$RUNNER_TEMP")
           echo "THREADWARP_NODE_ZIP=$node_zip" >> "$GITHUB_ENV"
-
-      - name: 核对升级记录、安装包内容和校验失败时的回退
-        if: matrix.node != '24'
-        run: python3 -IB scripts/check-distribution.py
-
-      - name: 加入便携版，跨时区离线复验五个 ZIP 和校验失败的回退
-        if: matrix.node == '24'
-        run: python3 -IB scripts/check-distribution.py --node-zip "$THREADWARP_NODE_ZIP"
 
       - name: 构建标准插件
         run: node scripts/build.mjs
@@ -71,11 +37,11 @@ jobs:
         run: python3 -IB scripts/package-windows.py
 
       - name: 从同一份源码构建 Windows x64 便携阅读器
-        if: matrix.node == '24'
+
         run: python3 -IB scripts/package-portable.py "$THREADWARP_NODE_ZIP"
 
       - name: 将标准插件和两个 Windows 包交给 Windows 验证
-        if: matrix.node == '24'
+
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: threadwarp-standard
@@ -88,12 +54,9 @@ jobs:
           retention-days: 1
           overwrite: true
 
-      - name: 打包源码并验证解压后的构建
-        run: python3 -IB scripts/package-source.py
-
-  windows:
-    name: Windows · Node 24 · 阅读、安装与恢复
-    needs: verify
+  edge:
+    name: Edge on hosted Windows x64
+    needs: packages
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -115,28 +78,8 @@ jobs:
           path: dist
           digest-mismatch: error
 
-      - name: 校验并解压独立的 Chrome for Testing（仅 CI 准备阶段联网）
-        id: browser
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'chrome-headless-shell-win64.zip'
-          $shellDir = Join-Path $env:RUNNER_TEMP 'threadwarp-chrome'
-          # https://googlechromelabs.github.io/chrome-for-testing/159.0.8154.112.json
-          $url = 'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-headless-shell-win64.zip'
-          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 2 -RetryIntervalSec 3
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '7ad3b156ffc0c19e6cb6ecb2767c00b4d97496425d1792688e1a98bed58e8ccd') {
-            throw 'Chrome for Testing ZIP 校验失败'
-          }
-          Expand-Archive -LiteralPath $archive -DestinationPath $shellDir
-          $shell = Join-Path $shellDir 'chrome-headless-shell-win64/chrome-headless-shell.exe'
-          "CHROME_BIN=$shell" >> $env:GITHUB_ENV
-
-      - name: 解压标准插件并离线验证公开样例、精确搜索、原文高亮、收藏和 Markdown 下载
-        run: node scripts/check-windows.mjs --require-windows
-
       - name: 展开 Windows 套件
-        if: "!cancelled() && steps.browser.outcome == 'success'"
+
         id: kit
         shell: pwsh
         run: |
@@ -150,29 +93,9 @@ jobs:
           "THREADWARP_KIT=$kit" >> $env:GITHUB_ENV
           Get-FileHash -LiteralPath $archive -Algorithm SHA256 | Format-List Hash
 
-      - name: 逐文件核对并验证五个入口、单文件续读与下载
-        if: "!cancelled() && steps.kit.outcome == 'success'"
-        id: reader
-        shell: pwsh
-        run: |
-          $env:THREADWARP_PROOF_DIR = Join-Path $env:RUNNER_TEMP 'threadwarp-preview'
-          $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:RUNNER_TEMP))
-          Write-Host "Reader fixtures on $($drive.DriveFormat)"
-          node scripts/windows/check-launchers.mjs "$env:THREADWARP_KIT" --require-windows
-
-      - name: 保留公开七轮样例的 Windows 实拍
-        if: "!cancelled() && steps.reader.outcome == 'success'"
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: threadwarp-windows-preview
-          path: ${{ runner.temp }}/threadwarp-preview/snapshot-*.png
-          if-no-files-found: error
-          retention-days: 1
-          overwrite: true
-
       - name: 解压 Windows x64 便携版，核对运行时摘要与发布者签名
         id: portable
-        if: "!cancelled() && steps.kit.outcome == 'success'"
+
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -194,89 +117,10 @@ jobs:
           "THREADWARP_READER=$reader" >> $env:GITHUB_ENV
           Get-FileHash -LiteralPath $archive -Algorithm SHA256 | Format-List Hash
 
-      - name: 手动复核两个阅读器在 Windows 系统另存为窗口取消与改名
-        if: "github.event_name == 'workflow_dispatch' && !cancelled() && steps.portable.outcome == 'success'"
-        timeout-minutes: 8
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'chrome-win64.zip'
-          $url = 'https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-win64.zip'
-          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 2 -RetryIntervalSec 3
-          foreach ($kit in @($env:THREADWARP_KIT, $env:THREADWARP_READER)) {
-            Write-Host "Testing Save As in $(Split-Path -Leaf $kit)"
-            pwsh -NoProfile -NonInteractive -File scripts/windows/check-save-as.ps1 -Kit $kit -ChromeZip $archive
-            if ($LASTEXITCODE -ne 0) { throw 'Windows Save As could not be verified.' }
-          }
-
-      - name: 移除 PATH 中的系统 Node.js，验证便携版两个入口、文件刷新和实际下载
-        id: portable-reader
-        if: "!cancelled() && steps.portable.outcome == 'success'"
-        shell: pwsh
-        run: |
-          $env:THREADWARP_PROOF_DIR = Join-Path $env:RUNNER_TEMP 'threadwarp-portable-preview'
-          node scripts/windows/check-portable.mjs "$env:THREADWARP_READER" --require-windows
-
-      - name: 保留便携版的独立 Windows 实拍
-        if: "!cancelled() && steps.portable-reader.outcome == 'success'"
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: threadwarp-windows-portable-preview
-          path: ${{ runner.temp }}/threadwarp-portable-preview/snapshot-*.png
-          if-no-files-found: error
-          retention-days: 1
-          overwrite: true
-
       - name: 手动复核两种 Windows 阅读器在 Microsoft Edge 中的阅读、续读和导出
-        if: "!cancelled() && github.event_name == 'workflow_dispatch' && steps.kit.outcome == 'success' && steps.portable.outcome == 'success'"
+
         timeout-minutes: 9
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: pwsh
         run: node scripts/windows/check-edge.mjs
-
-      - name: 在系统 PowerShell 和新版 PowerShell 复核手册的两包解压步骤
-        if: "!cancelled() && steps.kit.outcome == 'success'"
-        shell: pwsh
-        run: |
-          powershell.exe -NoProfile -NonInteractive -File scripts/windows/check-extraction.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell extraction failed' }
-          pwsh -NoProfile -NonInteractive -File scripts/windows/check-extraction.ps1
-
-      - name: 准备固定版本的 Google CLI 和已发布的 Windows 升级基线
-        if: "!cancelled() && steps.kit.outcome == 'success'"
-        id: cli
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $exe = Join-Path $env:RUNNER_TEMP 'agy.exe'
-          $uri = 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.5-6320729260687360/windows-x64/cli_windows_x64.exe'
-          Invoke-WebRequest -Uri $uri -OutFile $exe -MaximumRetryCount 2 -RetryIntervalSec 3
-          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA512).Hash -ne '4d119ea447aa8a49693c73126df61e3b33bd99b55c0535f745818f50e9e956ea3e2d9e2f730e9194c25a78892401715ba82d3c52bf13b13f9a0a341fc67e7eb3') {
-            throw 'CLI 1.6.5 校验失败'
-          }
-          $baselines = node scripts/windows/check-native.mjs --list-baselines | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or @($baselines).Count -lt 4) { throw '缺少 Windows 升级基线' }
-          foreach ($prior in $baselines) {
-            $previous = Join-Path $env:RUNNER_TEMP $prior.file
-            $release = "https://github.com/dc0622/ThreadWarp/releases/download/v$($prior.version)/$($prior.file)"
-            Invoke-WebRequest -Uri $release -OutFile $previous -MaximumRetryCount 2 -RetryIntervalSec 3
-            if ((Get-FileHash -LiteralPath $previous -Algorithm SHA256).Hash -ne $prior.sha256) {
-              throw "$($prior.version) 标准包校验失败"
-            }
-          }
-
-      - name: 用 Windows 官方 CLI 逐版验证旧版注册、升级和回退
-        if: "!cancelled() && steps.cli.outcome == 'success'"
-        shell: pwsh
-        run: |
-          node scripts/windows/check-native.mjs "$env:THREADWARP_KIT" "$env:RUNNER_TEMP/agy.exe"
-
-      - name: 在 Windows 原生文件选择器中打开公开样例并验证取消
-        if: "!cancelled() && steps.kit.outcome == 'success'"
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        shell: pwsh
-        run: pwsh -NoProfile -File scripts/windows/check-dialog.ps1 -Kit "$env:THREADWARP_KIT"

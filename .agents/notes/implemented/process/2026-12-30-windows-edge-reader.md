@@ -8,7 +8,7 @@ Windows 常规作业的独立 Chrome for Testing 可复现，但无法说明预�
 
 ## Decision
 
-手动触发 Verify ThreadWarp 时，`scripts/windows/check-edge.mjs` 只接受 GitHub 托管的 Windows x64 临时机和本次解压的两个目录。按系统安装路径查找 Edge，核对微软签名、产品名和文件版本，每次启动前复核文件摘要。隔离子进程使用临时用户目录，便携版仍要求包内 Node 和只含 System32 的 PATH。每组用例新建空白资料目录，只从该目录取回环调试地址，核对进程号与启动参数后才进入页面。停用同步及后台更新，让代理拒绝转发，沿用页面请求校验。每个包只输出一条聚合结果。
+手动触发 Verify ThreadWarp 时，`scripts/windows/check-edge.mjs` 只接受 GitHub 托管的 Windows x64 临时机和本次解压的两个目录。在托管机的 PowerShell 7 环境按系统安装路径核对 Edge 的微软签名、产品名和版本，向隔离环境传递版本和 SHA-256。每次启动前按固定位置重新定位并复核文件摘要。隔离子进程使用临时用户目录，便携版仍要求包内 Node 和只含 System32 的 PATH。每组用例新建空白资料目录，只从该目录取回环调试地址，核对进程号与启动参数后才进入页面。停用同步及后台更新，让代理拒绝转发，沿用页面请求校验。每个包只输出一条聚合结果。
 
 ## Alternatives considered
 

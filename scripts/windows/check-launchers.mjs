@@ -10,7 +10,7 @@ import {homedir,tmpdir} from 'node:os';
 import {basename,dirname,isAbsolute,join,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {hostedEdge,hostedEdgeEnvironment} from './check-edge.mjs';
+import {hostedEdge,hostedEdgeEnvironment,signedEdgeEnvironment} from './check-edge.mjs';
 import {checkProgress} from './check-progress.mjs';
 import {resolveTestShell} from '../test-shell.cjs';
 import {launchChrome,connectWs,CDPClient,evalJs,waitFor} from '../test-browser.cjs';
@@ -1334,7 +1334,7 @@ export function prepareReaderProof(env) {
   env.THREADWARP_PROOF_DIR=dir;
 }
 function run(kit,edge) {
-  const browserEnv=edge?hostedEdgeEnvironment(kit):{CHROME_BIN:resolveTestShell()};
+  const browserEnv=edge?signedEdgeEnvironment(kit):{CHROME_BIN:resolveTestShell()};
   const work=fs.mkdtempSync(join(edge?browserEnv.RUNNER_TEMP:fs.realpathSync(tmpdir()),'tw-'));
   try {
     const home=join(work,'home'),temp=join(work,'temp'),copy=join(work,'中文 目录');
