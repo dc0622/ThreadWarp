@@ -107,16 +107,20 @@ export function hostedEdge() {
         '--disable-gpu','--disable-quic','--metrics-recording-only','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
         '--proxy-server=http://127.0.0.1:'+sink.address().port,'--proxy-bypass-list=127.0.0.1','about:blank'],
         {stdio:['ignore','ignore','pipe'],windowsHide:true});
+      const sites=new Set();
       let logs=0,listening=false;
       proc.stderr.on('data',chunk=>{
         logs+=chunk.length;
+        for(const match of chunk.toString().matchAll(/(?:^|[:\\/])([a-z0-9_]{1,60}\.(?:cc|cpp))\((\d{1,6})\)\]/gim))
+          if(sites.size<16)sites.add(match[1]+':'+match[2]);
+        if(/(devtools|remote debugging).*(policy|disabled|disallowed)/i.test(chunk.toString()))sites.add('restricted');
         if(chunk.includes('DevTools listening'))listening=true;
       });
-      const guard=setTimeout(()=>proc.kill(),60000);
+      const guard=setTimeout(()=>proc.kill(),120000);
       proc.once('close',()=>{clearTimeout(guard);sink.close();});
       await once(proc,'spawn');
       const portFile=join(profile,'DevToolsActivePort');
-      for(let i=0;i<400;i++) {
+      for(let i=0;i<1150;i++) {
         assert(proc.exitCode===null && proc.signalCode===null,'Edge exited before startup');
         if(fs.existsSync(portFile)) {
           assert(fs.lstatSync(portFile).isFile());
@@ -141,7 +145,7 @@ export function hostedEdge() {
       }
       const flags=[logs>0,listening,fs.existsSync(join(profile,'Default')),
         fs.existsSync(join(profile,'Local State')),fs.existsSync(portFile)].map(Number);
-      throw Error('EDGE_START_'+flags.join(''));
+      throw Error('EDGE_START_'+flags.join('')+' sites='+[...sites].join(','));
     } catch(error) {
       if(proc?.pid && proc.exitCode===null)proc.kill();
       if(!proc)sink.close();
@@ -163,9 +167,10 @@ function run(kit,portable) {
     const output=String(error.stderr);
     const where=output.match(/(?:check-(?:launchers|portable|progress|edge)\.mjs|test-shell\.cjs):\d+:\d+/g);
     const kind=output.match(/\b(?:EDGE_START_[01]{5}|ERR_[A-Z_]+|ETIMEDOUT|EACCES|ENOENT|EBUSY|EPERM|ENOTEMPTY|ECONNRESET)\b/)?.[0];
+    const sites=output.match(/EDGE_START_[01]{5} sites=([a-z0-9_:.,]{0,600})/)?.[1]||'';
     const checked=String(error.stdout).split(/\r?\n/).filter(line=>line.startsWith('{"checkedProcess":true')).length;
     throw Error('Edge '+(portable?'portable':'kit')+' after '+checked+' starts: '+(kind || 'check failed')+
-      ' at '+(where?.slice(0,5).join(', ') || error.code || 'startup'));
+      ' at '+(where?.slice(0,5).join(', ') || error.code || 'startup')+' sources='+sites);
   }
   const rows=stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line));
   const get=key=>{
