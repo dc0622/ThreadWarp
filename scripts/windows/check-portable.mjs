@@ -9,6 +9,7 @@ import {homedir,tmpdir} from 'node:os';
 import {dirname,isAbsolute,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {resolveTestShell} from '../test-shell.cjs';
+import {hostedEdgeEnvironment} from './check-edge.mjs';
 import {prepareReaderProof,testReader} from './check-launchers.mjs';
 
 const script=fileURLToPath(import.meta.url),root=resolve(dirname(script),'../..');
@@ -56,7 +57,7 @@ function verify(kit) {
   return Object.keys(files).length;
 }
 
-async function smoke(kit) {
+async function smoke(kit,edge) {
   assert.equal(homedir(),join(process.cwd(),'home'));
   assert.equal(tmpdir(),join(process.cwd(),'temp'));
   assert.equal(process.env.RECAP_DISABLE_OS_CLIPBOARD,'1');
@@ -104,21 +105,22 @@ async function smoke(kit) {
   assert.deepEqual(fs.readdirSync(tmpdir()),[]);
   console.log(JSON.stringify({platform:process.platform,node:runtime.version,bundled:win,files:files+1,
     partialChecks:partial.length*actions.length,cmdChecks:win?actions.length:0,missingRuntimeChecks:win?actions.length:0,launchers:actions,sampleTurns:7,verifiedTurn:6,licenseVerified:true}));
-  await testReader(kit);
+  await testReader(kit,edge);
   assert(!fs.existsSync(join(homedir(),'.gemini')));
   assert.equal(verify(kit),files);
 }
 
-function run(kit) {
+function run(kit,edge) {
+  const browserEnv=edge?hostedEdgeEnvironment(kit):{CHROME_BIN:resolveTestShell()};
   verify(kit);
-  const work=fs.mkdtempSync(join(fs.realpathSync(tmpdir()),'tw-portable-'));
+  const work=fs.mkdtempSync(join(edge?browserEnv.RUNNER_TEMP:fs.realpathSync(tmpdir()),'tw-portable-'));
   try {
     const home=join(work,'home'),temp=join(work,'temp'),copy=join(work,'便携 阅读');
     for(const dir of [home,temp])fs.mkdirSync(dir,{mode:0o700});
     fs.cpSync(kit,copy,{recursive:true,errorOnExist:true,force:false});
     verify(copy);
     const env={HOME:home,USERPROFILE:home,TEMP:temp,TMP:temp,TMPDIR:temp,PATH:'',
-      RECAP_DISABLE_OS_CLIPBOARD:'1',CHROME_BIN:resolveTestShell(),TZ:'UTC',LANG:'en_US.UTF-8'};
+      RECAP_DISABLE_OS_CLIPBOARD:'1',...browserEnv,TZ:'UTC',LANG:'en_US.UTF-8'};
     if(win) {
       const system=process.env.SystemRoot,bin=join(system,'System32');
       Object.assign(env,{SystemRoot:system,WINDIR:system,ComSpec:join(bin,'cmd.exe'),PATH:bin,
@@ -126,16 +128,17 @@ function run(kit) {
       for(const dir of [env.APPDATA,env.LOCALAPPDATA])fs.mkdirSync(dir);
     }
     prepareReaderProof(env);
-    execFileSync(win?executable(copy):process.execPath,[script,copy,'--isolated'],
-      {env,cwd:work,stdio:'inherit',windowsHide:true,timeout:180000});
+    execFileSync(win?executable(copy):process.execPath,[script,copy,edge?'--isolated-edge':'--isolated'],
+      {env,cwd:work,stdio:'inherit',windowsHide:true,timeout:edge?240000:180000});
   } finally {fs.rmSync(work,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
 }
 
 const [kit,mode,...extra]=process.argv.slice(2);
 assert(kit && isAbsolute(kit) && !extra.length,
-  'Usage: node scripts/windows/check-portable.mjs <absolute-extracted-reader> [--require-windows]');
-if(mode==='--isolated')await smoke(kit);
+  'Usage: node scripts/windows/check-portable.mjs <absolute-extracted-reader> [--require-windows|--hosted-edge]');
+if(mode==='--isolated-edge')hostedEdgeEnvironment();
+if(mode==='--isolated' || mode==='--isolated-edge')await smoke(kit,mode==='--isolated-edge');
 else {
-  assert(!mode || (mode==='--require-windows' && win),'Native Windows required');
-  run(kit);
+  assert(!mode || (['--require-windows','--hosted-edge'].includes(mode) && win),'Native Windows required');
+  run(kit,mode==='--hosted-edge');
 }

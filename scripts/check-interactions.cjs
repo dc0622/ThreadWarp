@@ -553,7 +553,8 @@ async function run() {
       await click('#rail [data-panel=turns]');
       await typeOver('#turn-find','T4');
       await readingKey('Enter');
-      await wait("document.activeElement.id==='turn-4' && document.querySelector('#turn-counter').textContent==='4/5' && scrollY+innerHeight>=document.documentElement.scrollHeight-2");
+      // Sample the settled page edge. The return check below allows one pixel of drift.
+      await wait("document.activeElement.id==='turn-4' && document.querySelector('#turn-counter').textContent==='4/5' && scrollY+innerHeight>=document.documentElement.scrollHeight");
       const before=await snapshot();
       await click('#rail [data-panel=search]');
       await click('[data-match=literal]');

@@ -10,6 +10,7 @@ import {homedir,tmpdir} from 'node:os';
 import {basename,dirname,isAbsolute,join,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {hostedEdge,hostedEdgeEnvironment} from './check-edge.mjs';
 import {checkProgress} from './check-progress.mjs';
 import {resolveTestShell} from '../test-shell.cjs';
 import {launchChrome,connectWs,CDPClient,evalJs,waitFor} from '../test-browser.cjs';
@@ -465,17 +466,21 @@ async function refreshTabs({file,rows,url,first,switchTab,send,js,wait,click,key
     staleCopyBlocked:true,searchUpdated:true,focusRetained:true,drawerFocus:true,externalRequests:external.length}));
 }
 
-async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
+async function runBrowser(launch,{url,origin,id,refresh,example,checkpoints},long=null) {
   const prefix=long?'long-':example?'example-':refresh?'refresh-':checkpoints?'progress-':'';
   const downloadPath=join(tmpdir(),prefix+'下载');
   fs.mkdirSync(downloadPath);
-  const {proc,browserWsUrl}=await launchChrome(join(tmpdir(),prefix+'profile'));
+  const {proc,browserWsUrl,identify}=await launch(join(tmpdir(),prefix+'profile'));
   const exit=once(proc,'exit');
-  let chrome,ws;
+  let chrome,ws,owned=!identify;
   try {
     ws=await connectWs(browserWsUrl);
     chrome=new CDPClient(ws);
     const {product}=await chrome.send('Browser.getVersion');
+    if(identify) {
+      await identify(chrome,product);
+      owned=true;
+    }
     await chrome.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath,eventsEnabled:true});
     const newTab=async()=>{
       const {targetId}=await chrome.send('Target.createTarget',{url:'about:blank'});
@@ -544,6 +549,8 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
     async function screenshot(name) {
       if(process.env.THREADWARP_PROOF_DIR) {
         await js('document.fonts.ready.then(()=>true)');
+        await wait("!document.getAnimations().some(a=>a instanceof CSSTransition && a.playState==='running')");
+        await frames();
         const image=await send('Page.captureScreenshot',{format:'png'});
         fs.writeFileSync(join(process.env.THREADWARP_PROOF_DIR,'snapshot-'+name+'.png'),
           Buffer.from(image.data,'base64'),{flag:'wx'});
@@ -977,7 +984,7 @@ async function browser({url,origin,id,refresh,example,checkpoints},long=null) {
       reducedMotion:true,manualCopy:true,copyVerifications:copies.length}));
   } finally {
     const reap=setTimeout(()=>proc.kill('SIGKILL'),5000);
-    if(chrome)chrome.send('Browser.close').catch(()=>{});
+    if(chrome && owned)chrome.send('Browser.close').catch(()=>{});
     else proc.kill();
     await exit;
     clearTimeout(reap);
@@ -1154,7 +1161,9 @@ function splitCharacterRow(row) {
   return Buffer.concat([valid.subarray(0,end),valid.subarray(end+1)]);
 }
 
-export async function testReader(kit) {
+export async function testReader(kit,edge=false) {
+  const launch=edge?hostedEdge():launchChrome;
+  const browser=(...args)=>runBrowser(launch,...args);
   const {startReader}=await import(pathToFileURL(join(kit,'scripts/windows/reader.mjs')));
   const {walkthroughRows}=await import(pathToFileURL(join(kit,'scripts/preview.mjs')));
   const {localPathMatches}=await import(pathToFileURL(join(kit,'scripts/windows/paths.mjs')));
@@ -1324,15 +1333,16 @@ export function prepareReaderProof(env) {
   assert(!fs.lstatSync(dir).isSymbolicLink() && !fs.readdirSync(dir).length,'Choose an empty proof directory');
   env.THREADWARP_PROOF_DIR=dir;
 }
-function run(kit) {
-  const work=fs.mkdtempSync(join(fs.realpathSync(tmpdir()),'tw-'));
+function run(kit,edge) {
+  const browserEnv=edge?hostedEdgeEnvironment(kit):{CHROME_BIN:resolveTestShell()};
+  const work=fs.mkdtempSync(join(edge?browserEnv.RUNNER_TEMP:fs.realpathSync(tmpdir()),'tw-'));
   try {
     const home=join(work,'home'),temp=join(work,'temp'),copy=join(work,'中文 目录');
     for(const dir of [home,temp])fs.mkdirSync(dir,{mode:0o700});
     verifyKit(kit);
     fs.cpSync(kit,copy,{recursive:true,errorOnExist:true,force:false});
     const env={HOME:home,USERPROFILE:home,TEMP:temp,TMP:temp,TMPDIR:temp,PATH:dirname(process.execPath),
-      RECAP_DISABLE_OS_CLIPBOARD:'1',CHROME_BIN:resolveTestShell(),TZ:'UTC',LANG:'en_US.UTF-8'};
+      RECAP_DISABLE_OS_CLIPBOARD:'1',...browserEnv,TZ:'UTC',LANG:'en_US.UTF-8'};
     if(win) {
       const system=process.env.SystemRoot,bin=join(system,'System32');
       Object.assign(env,{SystemRoot:system,WINDIR:system,ComSpec:join(bin,'cmd.exe'),PATH:env.PATH+';'+bin,
@@ -1340,25 +1350,26 @@ function run(kit) {
       for(const path of [env.APPDATA,env.LOCALAPPDATA])fs.mkdirSync(path);
     }
     prepareReaderProof(env);
-    execFileSync(process.execPath,[script,copy,'--isolated'],
-      {env,cwd:work,stdio:'inherit',windowsHide:true,timeout:150000});
+    execFileSync(process.execPath,[script,copy,edge?'--isolated-edge':'--isolated'],
+      {env,cwd:work,stdio:'inherit',windowsHide:true,timeout:edge?240000:150000});
   } finally {fs.rmSync(work,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
 }
 
 if(process.argv[1] && fs.realpathSync.native(process.argv[1])===fs.realpathSync.native(script)) {
   const [kit,mode,...extra]=process.argv.slice(2);
   assert(kit && isAbsolute(kit) && !extra.length,
-    'Usage: node scripts/windows/check-launchers.mjs <absolute-extracted-kit> [--require-windows]');
-  if(mode==='--isolated') {
+    'Usage: node scripts/windows/check-launchers.mjs <absolute-extracted-kit> [--require-windows|--hosted-edge]');
+  if(mode==='--isolated-edge')hostedEdgeEnvironment();
+  if(mode==='--isolated' || mode==='--isolated-edge') {
     assert.equal(homedir(),join(process.cwd(),'home'));
     assert.equal(tmpdir(),join(process.cwd(),'temp'));
     assert.equal(process.env.RECAP_DISABLE_OS_CLIPBOARD,'1');
     assert.equal(kit,join(process.cwd(),'中文 目录'));
     launchChecks(kit);
-    await testReader(kit);
+    await testReader(kit,mode==='--isolated-edge');
     verifyKit(kit);
   } else {
-    assert(!mode || (mode==='--require-windows' && win),'Native Windows required');
-    run(kit);
+    assert(!mode || (['--require-windows','--hosted-edge'].includes(mode) && win),'Native Windows required');
+    run(kit,mode==='--hosted-edge');
   }
 }

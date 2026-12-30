@@ -57,7 +57,9 @@ python3 -IB scripts/package-source.py
 | `node scripts/check-navigation.cjs` | 在 macOS 上使用 Chrome for Testing 的独立 `chrome-headless-shell` 和临时用户目录。用 `CHROME_BIN` 指定该测试程序，不使用日常浏览器和系统钥匙串。合成聊天页面覆盖分屏模型识别、中英文标签、输入框按钮、宽窄布局、跨页滚动、高亮、页面重绘、遮挡和会话切换。 |
 | `python3 -IB scripts/package-mac.py` | 在 macOS 上先完成标准构建，准备官方 `agy`、Node.js、Python 及系统命令工具。生成安装包并在隔离环境中检查安装与恢复。 |
 
-Mac 验收检查测试浏览器的本地签名。Windows CI 核对浏览器 ZIP 与可执行文件各自的 SHA-256。两者均要求全新的临时用户目录，校验失败时停止。插件本身无需安装测试浏览器。
+Mac 验收检查测试浏览器的本地签名。Windows CI 核对 Chrome for Testing 的 ZIP 与可执行文件各自的 SHA-256。两者均要求全新的临时用户目录，校验失败时停止。插件本身无需安装测试浏览器。
+
+手动运行 Verify ThreadWarp 时，[Edge 检查](scripts/windows/check-edge.mjs)还会在 GitHub 托管的 Windows x64 临时机上，分别对轻量套件和便携版执行同一组阅读、续读和导出操作。查看两条 `edgeReader` 记录，核对版本、进程数、搜索返回轮次及下载结果。检查只启动通过微软签名验证的预装 Edge，使用新的资料目录。系统默认浏览器接管、资源管理器双击和 Antigravity 桌面端需单独验收。
 
 源码包不含本机历史会话、第三方插件副本、旧版本安装快照、真实模型回放或依赖这些材料的专项脚本。浏览器布局用例不代表真实客户端验收。变更主窗口适配后，还需在受支持的客户端和非敏感会话中检查首末轮跳转、折叠消息、切换会话和增强模式退出。
 

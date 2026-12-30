@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+// Manual Windows CI only. A signed, preinstalled Edge on a disposable runner
+// exercises both unpacked readers. Never probe the default browser or PATH.
+import assert from 'node:assert/strict';
+import {execFileSync,spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {once} from 'node:events';
+import fs from 'node:fs';
+import {createServer} from 'node:net';
+import {homedir,tmpdir} from 'node:os';
+import {dirname,isAbsolute,join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
+import {freshProfile} from '../test-shell.cjs';
+
+const script=fileURLToPath(import.meta.url);
+const installed=[String.raw`C:\Program Files (x86)`,String.raw`C:\Program Files`]
+  .map(root=>root+String.raw`\Microsoft\Edge\Application\msedge.exe`);
+const hosted={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',RUNNER_OS:'Windows',
+  RUNNER_ARCH:'X64',RUNNER_ENVIRONMENT:'github-hosted'};
+
+// Both the outer driver and the isolated child must opt in. The child receives
+// no runner credentials, browser path, shared profile or caller-supplied flags.
+export function hostedEdgeEnvironment(kit) {
+  assert(process.platform==='win32' && process.arch==='x64' &&
+    process.env.SystemRoot?.toLowerCase()==='c:\\windows' &&
+    Object.entries(hosted).every(([name,value])=>process.env[name]===value),
+    'Edge requires a manual run on a GitHub-hosted Windows x64 runner');
+  const temp=process.env.RUNNER_TEMP;
+  assert(temp && isAbsolute(temp),'Missing runner temporary directory');
+  const base=fs.realpathSync.native(temp);
+  if(kit) {
+    assert(isAbsolute(kit) && dirname(dirname(kit))===temp &&
+      fs.realpathSync.native(kit).toLowerCase()===join(base,kit.slice(temp.length)).toLowerCase(),
+      'Use only the freshly extracted runner artifacts');
+  }
+  return {...hosted,RUNNER_TEMP:base};
+}
+
+function installedEdge() {
+  const {RUNNER_TEMP}=hostedEdgeEnvironment();
+  assert.equal(dirname(process.cwd()),RUNNER_TEMP);
+  const bin=installed.find(path=>fs.existsSync(path));
+  assert(bin && fs.realpathSync.native(bin).toLowerCase()===bin.toLowerCase() &&
+    fs.lstatSync(bin).isFile(),'Missing system installation of Microsoft Edge');
+  const inspect=String.raw`
+    $ErrorActionPreference = 'Stop'
+    $sig = Get-AuthenticodeSignature -LiteralPath $env:TW_BINARY
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($env:TW_BINARY)
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Microsoft Corporation' -or
+        $info.ProductName -cne 'Microsoft Edge') { throw 'Invalid Microsoft Edge signature or product' }
+    $version = $info.FileMajorPart,$info.FileMinorPart,$info.FileBuildPart,$info.FilePrivatePart -join '.'
+    @{version=$version; sha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $env:TW_BINARY).Hash} | ConvertTo-Json -Compress
+  `;
+  const powershell=String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`;
+  const {version,sha256}=JSON.parse(execFileSync(powershell,['-NoProfile','-NonInteractive','-Command',inspect],
+    {env:{...process.env,TW_BINARY:bin},encoding:'utf8',windowsHide:true,timeout:30000,stdio:'pipe'}));
+  assert.match(version,/^\d+(\.\d+){3}$/);
+  assert.match(sha256,/^[0-9A-F]{64}$/);
+  return {bin,version,sha256:sha256.toLowerCase()};
+}
+
+function endpoint(text) {
+  const m=/^([1-9]\d{0,4})\r?\n(\/devtools\/browser\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\r?\n?$/i.exec(text);
+  assert(m && +m[1]<=65535,'Unexpected Edge debugging endpoint');
+  return 'ws://127.0.0.1:'+m[1]+m[2];
+}
+
+export function hostedEdge() {
+  assert.equal(homedir(),join(process.cwd(),'home'));
+  assert.equal(tmpdir(),join(process.cwd(),'temp'));
+  assert.equal(process.env.RECAP_DISABLE_OS_CLIPBOARD,'1');
+  const {bin,version,sha256}=installedEdge();
+  return async dir=>{
+    assert.equal(dirname(dir),tmpdir());
+    const profile=freshProfile(dir),profileArg='--user-data-dir='+profile;
+    assert.equal(createHash('sha256').update(fs.readFileSync(bin)).digest('hex'),sha256);
+    // The proxy refuses connections without reading or forwarding anything.
+    // CDP separately observes and blocks non-local page requests in each tab.
+    const sink=createServer(socket=>socket.destroy());
+    sink.listen(0,'127.0.0.1');
+    await once(sink,'listening');
+    let proc;
+    try {
+      proc=spawn(bin,['--headless=new','--enable-automation',profileArg,'--remote-debugging-address=127.0.0.1',
+        '--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--disable-extensions',
+        '--disable-sync','--disable-component-update','--disable-default-apps','--disable-background-networking',
+        '--disable-gpu','--disable-quic','--metrics-recording-only','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+        '--proxy-server=http://127.0.0.1:'+sink.address().port,'--proxy-bypass-list=127.0.0.1','about:blank'],
+        {stdio:'ignore',windowsHide:true});
+      const guard=setTimeout(()=>proc.kill(),60000);
+      proc.once('close',()=>{clearTimeout(guard);sink.close();});
+      await once(proc,'spawn');
+      const portFile=join(profile,'DevToolsActivePort');
+      for(let i=0;i<400;i++) {
+        assert(proc.exitCode===null && proc.signalCode===null,'Edge exited before startup');
+        if(fs.existsSync(portFile)) {
+          assert(fs.lstatSync(portFile).isFile());
+          const text=fs.readFileSync(portFile,'utf8');
+          if(text.includes('/devtools/browser/')) {
+            const browserWsUrl=endpoint(text);
+            async function identify(cdp,product) {
+              const {processInfo}=await cdp.send('SystemInfo.getProcessInfo');
+              assert.deepEqual(processInfo.filter(p=>p.type==='browser').map(p=>p.id),[proc.pid]);
+              const {arguments:args}=await cdp.send('Browser.getBrowserCommandLine');
+              assert(args.includes(profileArg) && args.includes('--headless=new'));
+              // Some headless releases report the Chromium engine in product.
+              // Check the process and signed executable, never rely on UA alone.
+              assert.match(product,/^(?:Headless)?(?:Edg(?:e)?|Chrome)\/\d+(\.\d+){3}$/);
+              assert.equal(product.split('/')[1].split('.')[0],version.split('.')[0]);
+              console.log(JSON.stringify({checkedProcess:true,version,sha256,product}));
+            }
+            return {proc,browserWsUrl,identify};
+          }
+        }
+        await delay(50);
+      }
+      throw Error('Edge did not report a local debugging endpoint');
+    } catch(error) {
+      if(proc?.pid && proc.exitCode===null)proc.kill();
+      if(!proc)sink.close();
+      throw error;
+    }
+  };
+}
+
+function run(kit,portable) {
+  assert(kit,'Missing extracted reader');
+  hostedEdgeEnvironment(kit);
+  const test=join(dirname(script),portable?'check-portable.mjs':'check-launchers.mjs');
+  let stdout;
+  try {
+    stdout=execFileSync(process.execPath,[test,kit,'--hosted-edge'],
+      {env:{...process.env,THREADWARP_PROOF_DIR:''},encoding:'utf8',stdio:'pipe',windowsHide:true,timeout:255000});
+  } catch(error) {
+    // Do not print temporary URLs, file paths or the inner test transcript.
+    const where=String(error.stderr).match(/check-(?:launchers|portable|progress|edge)\.mjs:\d+:\d+/)?.[0];
+    throw Error('Edge '+(portable?'portable':'kit')+' failed at '+(where || error.code || 'startup'));
+  }
+  const rows=stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line));
+  const get=key=>{
+    const matches=rows.filter(row=>key in row);
+    assert.equal(matches.length,1,key);
+    return matches[0];
+  };
+  const starts=rows.filter(row=>row.checkedProcess);
+  assert.equal(starts.length,5);
+  for(const item of starts)assert.deepEqual(item,starts[0]);
+  const {version,sha256,product}=starts[0];
+  const launch=get('cmdChecks'),preview=get('previewTurns'),long=get('longSnapshot'),report=get('offlineReportBytes');
+  assert.equal(launch.platform,'win32');
+  assert.equal(launch.cmdChecks,portable?2:5);
+  if(portable)assert(launch.bundled);
+  assert.equal(get('browser').browser,product);
+  const {manualRequests,resumeTarget,helpReturnTarget,tierTarget}=get('refreshTabs');
+  assert.deepEqual([resumeTarget,helpReturnTarget,tierTarget],[5,6,5]);
+  assert.equal(preview.findReturn,6);
+  assert.equal(long.sourceTurn,1999);
+  assert(report.pdfBytes>10000 && report.printHeading);
+  assert(rows.every(row=>(row.externalRequests??0)===0 && (row.modelCalls??0)===0));
+  return {edgeReader:true,portable,edgeVersion:version,sha256,product,profiles:starts.length,cmdChecks:launch.cmdChecks,
+    findReturn:preview.findReturn,sourceTurn:long.sourceTurn,downloaded:get('browser').downloaded,pdfBytes:report.pdfBytes,
+    sessions:get('progressSessions').progressSessions,refreshes:manualRequests,resumeTarget,helpReturnTarget,tierTarget,
+    externalRequests:get('browser').externalRequests,modelCalls:get('snapshotTurns').modelCalls};
+}
+
+if(process.argv[1] && fs.realpathSync.native(process.argv[1])===fs.realpathSync.native(script)) {
+  assert.equal(process.argv.length,2);
+  hostedEdgeEnvironment();
+  const lite=run(process.env.THREADWARP_KIT,false);
+  const portable=run(process.env.THREADWARP_READER,true);
+  assert.equal(lite.sha256,portable.sha256);
+  for(const result of [lite,portable])console.log(JSON.stringify(result));
+}

@@ -229,6 +229,14 @@ jobs:
           retention-days: 1
           overwrite: true
 
+      - name: 手动复核两种 Windows 阅读器在 Microsoft Edge 中的阅读、续读和导出
+        if: "!cancelled() && github.event_name == 'workflow_dispatch' && steps.kit.outcome == 'success' && steps.portable.outcome == 'success'"
+        timeout-minutes: 9
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: pwsh
+        run: node scripts/windows/check-edge.mjs
+
       - name: 在系统 PowerShell 和新版 PowerShell 复核手册的两包解压步骤
         if: "!cancelled() && steps.kit.outcome == 'success'"
         shell: pwsh
