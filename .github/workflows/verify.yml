@@ -212,9 +212,22 @@ jobs:
           }
 
       - name: 移除 PATH 中的系统 Node.js，验证便携版两个入口、文件刷新和实际下载
+        id: portable-reader
         if: "!cancelled() && steps.portable.outcome == 'success'"
         shell: pwsh
-        run: node scripts/windows/check-portable.mjs "$env:THREADWARP_READER" --require-windows
+        run: |
+          $env:THREADWARP_PROOF_DIR = Join-Path $env:RUNNER_TEMP 'threadwarp-portable-preview'
+          node scripts/windows/check-portable.mjs "$env:THREADWARP_READER" --require-windows
+
+      - name: 保留便携版的独立 Windows 实拍
+        if: "!cancelled() && steps.portable-reader.outcome == 'success'"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: threadwarp-windows-portable-preview
+          path: ${{ runner.temp }}/threadwarp-portable-preview/snapshot-*.png
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
       - name: 在系统 PowerShell 和新版 PowerShell 复核手册的两包解压步骤
         if: "!cancelled() && steps.kit.outcome == 'success'"

@@ -9,7 +9,7 @@ import {homedir,tmpdir} from 'node:os';
 import {dirname,isAbsolute,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {resolveTestShell} from '../test-shell.cjs';
-import {testReader} from './check-launchers.mjs';
+import {prepareReaderProof,testReader} from './check-launchers.mjs';
 
 const script=fileURLToPath(import.meta.url),root=resolve(dirname(script),'../..');
 const source=rel=>fs.readFileSync(join(root,rel));
@@ -125,6 +125,7 @@ function run(kit) {
         APPDATA:join(home,'Roaming'),LOCALAPPDATA:join(home,'Local'),HOMEDRIVE:home.slice(0,2),HOMEPATH:home.slice(2)});
       for(const dir of [env.APPDATA,env.LOCALAPPDATA])fs.mkdirSync(dir);
     }
+    prepareReaderProof(env);
     execFileSync(win?executable(copy):process.execPath,[script,copy,'--isolated'],
       {env,cwd:work,stdio:'inherit',windowsHide:true,timeout:180000});
   } finally {fs.rmSync(work,{recursive:true,force:true,maxRetries:8,retryDelay:200});}

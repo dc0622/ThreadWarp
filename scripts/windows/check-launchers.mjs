@@ -1284,6 +1284,15 @@ export async function testReader(kit) {
   assert(!fs.readdirSync(tmpdir()).some(name=>name.startsWith('threadwarp-preview-')));
 }
 
+// Opt in separately for each kit. Only public fixture screenshots leave
+// the isolated profile. The second run must never replace the first.
+export function prepareReaderProof(env) {
+  if (!process.env.THREADWARP_PROOF_DIR) return;
+  const dir=resolve(process.env.THREADWARP_PROOF_DIR);
+  fs.mkdirSync(dir,{recursive:true});
+  assert(!fs.lstatSync(dir).isSymbolicLink() && !fs.readdirSync(dir).length,'Choose an empty proof directory');
+  env.THREADWARP_PROOF_DIR=dir;
+}
 function run(kit) {
   const work=fs.mkdtempSync(join(fs.realpathSync(tmpdir()),'tw-'));
   try {
@@ -1299,12 +1308,7 @@ function run(kit) {
         APPDATA:join(home,'Roaming'),LOCALAPPDATA:join(home,'Local'),HOMEDRIVE:home.slice(0,2),HOMEPATH:home.slice(2)});
       for(const path of [env.APPDATA,env.LOCALAPPDATA])fs.mkdirSync(path);
     }
-    if(process.env.THREADWARP_PROOF_DIR) {
-      const dir=resolve(process.env.THREADWARP_PROOF_DIR);
-      fs.mkdirSync(dir,{recursive:true});
-      assert(!fs.lstatSync(dir).isSymbolicLink() && !fs.readdirSync(dir).length,'Choose an empty proof directory');
-      env.THREADWARP_PROOF_DIR=dir;
-    }
+    prepareReaderProof(env);
     execFileSync(process.execPath,[script,copy,'--isolated'],
       {env,cwd:work,stdio:'inherit',windowsHide:true,timeout:150000});
   } finally {fs.rmSync(work,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
